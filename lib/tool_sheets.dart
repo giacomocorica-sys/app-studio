@@ -6,6 +6,7 @@ import 'ink_renderer.dart';
 import 'models.dart';
 import 'page_canvas.dart';
 import 'palettes.dart';
+import 'templates.dart';
 
 /// Pannello per modificare una penna o un evidenziatore.
 Future<void> showPenSheet(
@@ -451,72 +452,156 @@ Future<void> showEraserSheet(
   );
 }
 
-/// Scelta del modello di pagina e del colore della carta.
-Future<(PageTemplate, int)?> showTemplateSheet(
+/// Scelta del modello di pagina, del colore della carta e (per agenda e
+/// calendari) della data. Restituisce (modello, carta, data in ms).
+Future<(PageTemplate, int, int)?> showTemplateSheet(
     BuildContext context, PageTemplate initial, int initialPaper,
-    {String title = 'Modello di pagina', String action = 'Applica'}) {
+    {String title = 'Modello di pagina', String action = 'Applica', int initialDate = 0}) {
   var t = initial;
   var paper = initialPaper;
-  return showModalBottomSheet<(PageTemplate, int)>(
+  var date = initialDate;
+  return showModalBottomSheet<(PageTemplate, int, int)>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (ctx, setS) {
+        final theme = Theme.of(ctx);
+        Future<void> pickDate() async {
+          final kind = t.dateKind;
+          if (kind == null) return;
+          final now = DateTime.now();
+          final d = await showDatePicker(
+            context: ctx,
+            initialDate: date == 0 ? now : DateTime.fromMillisecondsSinceEpoch(date),
+            firstDate: DateTime(now.year - 5),
+            lastDate: DateTime(now.year + 10),
+            helpText: kind == 'week'
+                ? 'Scegli un giorno della settimana'
+                : kind == 'month'
+                    ? 'Scegli un giorno del mese'
+                    : kind == 'year'
+                        ? 'Scegli un giorno dell\'anno'
+                        : 'Scegli il giorno',
+          );
+          if (d != null) setS(() => date = normalizeDate(kind, d).millisecondsSinceEpoch);
+        }
+
+        final groups = <String, List<PageTemplate>>{};
+        for (final v in PageTemplate.values) {
+          groups.putIfAbsent(v.group, () => []).add(v);
+        }
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.85,
+          maxChildSize: 0.95,
+          builder: (ctx, scroll) => ListView(
+            controller: scroll,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
             children: [
-              Text(title, style: Theme.of(ctx).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              TemplateGrid(
-                selected: t,
-                paper: paper,
-                onSelected: (v) => setS(() => t = v),
-              ),
-              const SizedBox(height: 12),
-              const Text('Carta'),
+              Text(title, style: theme.textTheme.headlineSmall),
+              const SizedBox(height: 16),
+              for (final g in groups.entries) ...[
+                Text(g.key, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+                const SizedBox(height: 10),
+                TemplateGrid(
+                  templates: g.value,
+                  selected: t,
+                  paper: paper,
+                  onSelected: (v) {
+                    setS(() {
+                      t = v;
+                      if (v.dateKind == null) {
+                        date = 0;
+                      } else if (date == 0) {
+                        date = normalizeDate(v.dateKind!, DateTime.now()).millisecondsSinceEpoch;
+                      } else {
+                        date = normalizeDate(v.dateKind!, DateTime.fromMillisecondsSinceEpoch(date))
+                            .millisecondsSinceEpoch;
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 20),
+              ],
+              if (t.dateKind != null) ...[
+                Text('Data', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.event_outlined),
+                  label: Text(describeDate(t.dateKind!, date)),
+                  onPressed: pickDate,
+                ),
+                const SizedBox(height: 20),
+              ],
+              Text('Carta', style: theme.textTheme.titleSmall),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (var i = 0; i < PaperColors.values.length; i++)
                     ChoiceChip(
                       label: Text(PaperColors.labels[i]),
                       selected: paper == PaperColors.values[i],
-                      avatar: CircleAvatar(
-                          backgroundColor: Color(PaperColors.values[i])),
-                      onSelected: (_) =>
-                          setS(() => paper = PaperColors.values[i]),
+                      avatar: CircleAvatar(backgroundColor: Color(PaperColors.values[i])),
+                      onSelected: (_) => setS(() => paper = PaperColors.values[i]),
                     ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(ctx, (t, paper)),
-                  child: Text(action),
-                ),
+              const SizedBox(height: 24),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                onPressed: () => Navigator.pop(ctx, (t, paper, date)),
+                child: Text(action),
               ),
             ],
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
+}
+
+DateTime normalizeDate(String kind, DateTime d) {
+  switch (kind) {
+    case 'week':
+      final x = DateTime(d.year, d.month, d.day);
+      return x.subtract(Duration(days: x.weekday - 1));
+    case 'month':
+      return DateTime(d.year, d.month, 1);
+    case 'year':
+      return DateTime(d.year, 1, 1);
+    default:
+      return DateTime(d.year, d.month, d.day);
+  }
+}
+
+String describeDate(String kind, int ms) {
+  if (ms == 0) return 'Senza data';
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  switch (kind) {
+    case 'week':
+      return 'Settimana dal ${d.day} ${meseNome(d.month)} ${d.year}';
+    case 'month':
+      return '${meseNome(d.month)} ${d.year}';
+    case 'year':
+      return '${d.year}';
+    default:
+      return '${d.day} ${meseNome(d.month)} ${d.year}';
+  }
 }
 
 class TemplateGrid extends StatelessWidget {
   const TemplateGrid({
     super.key,
+    required this.templates,
     required this.selected,
     required this.paper,
     required this.onSelected,
   });
 
+  final List<PageTemplate> templates;
   final PageTemplate selected;
   final int paper;
   final ValueChanged<PageTemplate> onSelected;
@@ -524,64 +609,81 @@ class TemplateGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        for (final t in PageTemplate.values)
-          GestureDetector(
+    return SizedBox(
+      height: 150,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: templates.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (_, i) {
+          final t = templates[i];
+          final sel = t == selected;
+          return GestureDetector(
             onTap: () => onSelected(t),
             child: Column(
               children: [
-                Container(
-                  width: 70,
-                  height: 99,
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 80,
+                  height: 113,
                   decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: t == selected
-                          ? theme.colorScheme.primary
-                          : theme.dividerColor,
-                      width: t == selected ? 3 : 1,
+                      color: sel ? theme.colorScheme.primary : Colors.transparent,
+                      width: 2.5,
                     ),
-                    borderRadius: BorderRadius.circular(6),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(sel ? 0.18 : 0.10),
+                        blurRadius: sel ? 10 : 5,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: CustomPaint(
-                      painter: TemplateThumbPainter(t, paper),
-                    ),
+                    borderRadius: BorderRadius.circular(6),
+                    child: CustomPaint(painter: TemplateThumbPainter(t, paper)),
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 SizedBox(
-                  width: 76,
+                  width: 84,
                   child: Text(t.label,
                       textAlign: TextAlign.center,
                       maxLines: 2,
-                      style: theme.textTheme.labelSmall),
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: sel ? FontWeight.w700 : FontWeight.w500)),
                 ),
               ],
             ),
-          ),
-      ],
+          );
+        },
+      ),
     );
   }
 }
 
 class TemplateThumbPainter extends CustomPainter {
-  TemplateThumbPainter(this.t, this.paper);
+  TemplateThumbPainter(this.t, this.paper, [this.date = -1]);
   final PageTemplate t;
   final int paper;
+  final int date;
 
   @override
   void paint(Canvas canvas, Size size) {
     const w = 595.0, h = 842.0;
     canvas.scale(size.width / w, size.height / h);
     canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), Paint()..color = Color(paper));
-    TemplatePainter.paint(canvas, t, paper, w, h);
+    final d = date >= 0
+        ? date
+        : (t.dateKind == null
+            ? 0
+            : normalizeDate(t.dateKind!, DateTime.now()).millisecondsSinceEpoch);
+    TemplatePainter.paint(canvas, t, paper, w, h, d);
   }
 
   @override
   bool shouldRepaint(covariant TemplateThumbPainter old) =>
-      old.t != t || old.paper != paper;
+      old.t != t || old.paper != paper || old.date != date;
 }

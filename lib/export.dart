@@ -8,6 +8,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'ink_renderer.dart';
 import 'models.dart';
 import 'storage.dart';
+import 'templates.dart';
 
 /// Esporta il quaderno (o alcune pagine) in un PDF con le annotazioni
 /// disegnate in forma vettoriale sopra le pagine originali.
@@ -157,49 +158,58 @@ class PdfExporter {
   }
 
   static void _template(sf.PdfGraphics g, PageModel p) {
-    final dark = Color(p.paper).computeLuminance() < 0.4;
-    final lineColor = dark ? sf.PdfColor(255, 255, 255, 60) : sf.PdfColor(58, 110, 165, 70);
-    final pen = sf.PdfPen(lineColor, width: 0.6);
-    final w = p.w, h = p.h;
-    switch (p.template) {
-      case PageTemplate.plain:
-        return;
-      case PageTemplate.lines:
-      case PageTemplate.narrowLines:
-        final gap = p.template == PageTemplate.lines ? 28.0 : 21.0;
-        for (var y = 72.0; y < h - 24; y += gap) {
-          g.drawLine(pen, Offset(0, y), Offset(w, y));
-        }
-        g.drawLine(sf.PdfPen(sf.PdfColor(224, 90, 90, 110), width: 0.8),
-            const Offset(64, 0), Offset(64, h));
-        return;
-      case PageTemplate.grid:
-      case PageTemplate.smallGrid:
-        final gap = p.template == PageTemplate.grid ? 20.0 : 14.17;
-        for (var y = gap; y < h; y += gap) {
-          g.drawLine(pen, Offset(0, y), Offset(w, y));
-        }
-        for (var x = gap; x < w; x += gap) {
-          g.drawLine(pen, Offset(x, 0), Offset(x, h));
-        }
-        return;
-      case PageTemplate.dots:
-        final b = sf.PdfSolidBrush(lineColor);
-        for (var y = 20.0; y < h; y += 20) {
-          for (var x = 20.0; x < w; x += 20) {
-            g.drawEllipse(Rect.fromCircle(center: Offset(x, y), radius: 0.9), brush: b);
-          }
-        }
-        return;
-      case PageTemplate.cornell:
-        for (var y = 100.0; y < h - 170; y += 26) {
-          g.drawLine(pen, Offset(150, y), Offset(w, y));
-        }
-        final strong = sf.PdfPen(lineColor, width: 1.2);
-        g.drawLine(strong, const Offset(0, 74), Offset(w, 74));
-        g.drawLine(strong, const Offset(150, 74), Offset(150, h - 160));
-        g.drawLine(strong, Offset(0, h - 160), Offset(w, h - 160));
-        return;
+    drawTemplate(_PdfSink(g), p.template, p.paper, p.w, p.h, p.date);
+  }
+}
+
+class _PdfSink implements TplSink {
+  _PdfSink(this.g);
+  final sf.PdfGraphics g;
+
+  static sf.PdfColor _c(int argb) => sf.PdfColor(
+      (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, (argb >> 24) & 0xFF);
+
+  void _alpha(int argb, void Function() draw) {
+    final a = ((argb >> 24) & 0xFF) / 255.0;
+    if (a < 0.999) {
+      g.save();
+      g.setTransparency(a);
+      draw();
+      g.restore();
+    } else {
+      draw();
     }
   }
+
+  @override
+  void line(Offset a, Offset b, double width, int color) =>
+      _alpha(color, () => g.drawLine(sf.PdfPen(_c(color | 0xFF000000), width: width), a, b));
+
+  @override
+  void rect(Rect r, double width, int color, {int? fill}) {
+    if (fill != null) {
+      _alpha(fill, () => g.drawRectangle(brush: sf.PdfSolidBrush(_c(fill | 0xFF000000)), bounds: r));
+    }
+    if (width > 0) {
+      _alpha(color, () => g.drawRectangle(pen: sf.PdfPen(_c(color | 0xFF000000), width: width), bounds: r));
+    }
+  }
+
+  @override
+  void circle(Offset c, double radius, int color) => _alpha(
+      color,
+      () => g.drawEllipse(Rect.fromCircle(center: c, radius: radius),
+          brush: sf.PdfSolidBrush(_c(color | 0xFF000000))));
+
+  @override
+  void text(String s, Offset at, double size, int color, {bool bold = false}) =>
+      _alpha(
+          color,
+          () => g.drawString(
+                s,
+                sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size,
+                    style: bold ? sf.PdfFontStyle.bold : sf.PdfFontStyle.regular),
+                brush: sf.PdfSolidBrush(_c(color | 0xFF000000)),
+                bounds: Rect.fromLTWH(at.dx, at.dy, 1000, size * 1.6),
+              ));
 }

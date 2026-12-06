@@ -85,7 +85,7 @@ class _PagesScreenState extends State<PagesScreen> {
       action: 'Aggiungi',
     );
     if (r == null) return;
-    ctl.insertBlankPage(i, template: r.$1, paper: r.$2);
+    ctl.insertBlankPage(i, template: r.$1, paper: r.$2, date: r.$3);
     setState(() {});
   }
 

@@ -271,7 +271,7 @@ class EditorController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
   // Pagine
 
-  void insertBlankPage(int afterIndex, {PageTemplate? template, int? paper}) {
+  void insertBlankPage(int afterIndex, {PageTemplate? template, int? paper, int date = 0}) {
     final ref = notebook.pages.isEmpty
         ? null
         : notebook.pages[afterIndex.clamp(0, notebook.pages.length - 1)];
@@ -282,10 +282,28 @@ class EditorController extends ChangeNotifier {
       h: ref?.isPdf == true ? ref!.h : Storage.a4h,
       template: template ?? (ref?.isPdf == false ? ref!.template : PageTemplate.lines),
       paper: paper ?? (ref?.isPdf == false ? ref!.paper : 0xFFFFFFFF),
+      date: date != 0 ? date : (template == null ? _nextDate(ref) : 0),
     );
     notebook.pages.insert(
         (afterIndex + 1).clamp(0, notebook.pages.length), page);
     _changed();
+  }
+
+  /// Pagina successiva di un'agenda: giorno, settimana o mese seguente.
+  int _nextDate(PageModel? ref) {
+    if (ref == null || ref.date == 0) return 0;
+    final d = DateTime.fromMillisecondsSinceEpoch(ref.date);
+    switch (ref.template.dateKind) {
+      case 'day':
+        return DateTime(d.year, d.month, d.day + 1).millisecondsSinceEpoch;
+      case 'week':
+        return DateTime(d.year, d.month, d.day + 7).millisecondsSinceEpoch;
+      case 'month':
+        return DateTime(d.year, d.month + 1, 1).millisecondsSinceEpoch;
+      case 'year':
+        return DateTime(d.year + 1, 1, 1).millisecondsSinceEpoch;
+    }
+    return 0;
   }
 
   void deletePage(int index) {
@@ -317,11 +335,12 @@ class EditorController extends ChangeNotifier {
 
   void pagesChanged() => _changed();
 
-  void setTemplate(int index, PageTemplate t, int paper) {
+  void setTemplate(int index, PageTemplate t, int paper, [int date = 0]) {
     final p = notebook.pages[index];
     if (p.isPdf) return;
     p.template = t;
     p.paper = paper;
+    p.date = date;
     _bump(p.id);
     _changed();
   }

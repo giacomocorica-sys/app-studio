@@ -10,6 +10,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
 import 'shapes.dart';
+import 'templates.dart';
 import 'tool_sheets.dart';
 
 /// Una pagina del quaderno: sfondo (PDF o modello), tratti, elementi,
@@ -1053,7 +1054,8 @@ class PagePainter extends CustomPainter {
         );
       }
     } else {
-      TemplatePainter.paint(canvas, page.template, page.paper, page.w, page.h);
+      TemplatePainter.paint(
+          canvas, page.template, page.paper, page.w, page.h, page.date);
     }
     for (final it in page.items) {
       _paintItem(canvas, it, media);
@@ -1245,58 +1247,10 @@ class _LivePainter extends CustomPainter {
       old.handleR != handleR;
 }
 
-/// Disegna i modelli di pagina (righe, quadretti, puntini, Cornell).
+/// Disegna i modelli di pagina sullo schermo.
 class TemplatePainter {
-  static void paint(
-      Canvas canvas, PageTemplate t, int paper, double w, double h) {
-    final dark = Color(paper).computeLuminance() < 0.4;
-    final line = Paint()
-      ..color = dark ? const Color(0x33FFFFFF) : const Color(0x3D3A6EA5)
-      ..strokeWidth = 0.6;
-    final margin = Paint()
-      ..color = dark ? const Color(0x55FF8A80) : const Color(0x66E05A5A)
-      ..strokeWidth = 0.8;
-    switch (t) {
-      case PageTemplate.plain:
-        return;
-      case PageTemplate.lines:
-      case PageTemplate.narrowLines:
-        final gap = t == PageTemplate.lines ? 28.0 : 21.0;
-        for (var y = 72.0; y < h - 24; y += gap) {
-          canvas.drawLine(Offset(0, y), Offset(w, y), line);
-        }
-        canvas.drawLine(const Offset(64, 0), Offset(64, h), margin);
-        return;
-      case PageTemplate.grid:
-      case PageTemplate.smallGrid:
-        final gap = t == PageTemplate.grid ? 20.0 : 14.17;
-        for (var y = gap; y < h; y += gap) {
-          canvas.drawLine(Offset(0, y), Offset(w, y), line);
-        }
-        for (var x = gap; x < w; x += gap) {
-          canvas.drawLine(Offset(x, 0), Offset(x, h), line);
-        }
-        return;
-      case PageTemplate.dots:
-        final dot = Paint()
-          ..color = line.color.withOpacity(dark ? 0.45 : 0.55);
-        for (var y = 20.0; y < h; y += 20) {
-          for (var x = 20.0; x < w; x += 20) {
-            canvas.drawCircle(Offset(x, y), 0.9, dot);
-          }
-        }
-        return;
-      case PageTemplate.cornell:
-        for (var y = 100.0; y < h - 170; y += 26) {
-          canvas.drawLine(Offset(150, y), Offset(w, y), line);
-        }
-        final strong = Paint()
-          ..color = line.color.withOpacity(0.6)
-          ..strokeWidth = 1.2;
-        canvas.drawLine(const Offset(0, 74), Offset(w, 74), strong);
-        canvas.drawLine(const Offset(150, 74), Offset(150, h - 160), strong);
-        canvas.drawLine(Offset(0, h - 160), Offset(w, h - 160), strong);
-        return;
-    }
+  static void paint(Canvas canvas, PageTemplate t, int paper, double w,
+      double h, [int date = 0]) {
+    drawTemplate(CanvasSink(canvas), t, paper, w, h, date);
   }
 }

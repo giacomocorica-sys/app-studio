@@ -166,7 +166,29 @@ class Stroke {
 }
 
 /// Modelli di pagina vuota.
-enum PageTemplate { plain, lines, narrowLines, grid, smallGrid, dots, cornell }
+enum PageTemplate {
+  plain,
+  lines,
+  narrowLines,
+  grid,
+  smallGrid,
+  dots,
+  isometric,
+  music,
+  calligraphy,
+  cornell,
+  daily,
+  weekly,
+  monthly,
+  yearly,
+  todo,
+  habits,
+  project,
+  meeting,
+  budget,
+  storyboard,
+  sbar,
+}
 
 extension PageTemplateInfo on PageTemplate {
   String get label {
@@ -183,14 +205,87 @@ extension PageTemplateInfo on PageTemplate {
         return 'Quadretti piccoli';
       case PageTemplate.dots:
         return 'Puntini';
+      case PageTemplate.isometric:
+        return 'Isometrica';
+      case PageTemplate.music:
+        return 'Pentagramma';
+      case PageTemplate.calligraphy:
+        return 'Calligrafia';
       case PageTemplate.cornell:
         return 'Cornell (appunti)';
+      case PageTemplate.daily:
+        return 'Agenda giornaliera';
+      case PageTemplate.weekly:
+        return 'Agenda settimanale';
+      case PageTemplate.monthly:
+        return 'Calendario mensile';
+      case PageTemplate.yearly:
+        return 'Anno a colpo d\'occhio';
+      case PageTemplate.todo:
+        return 'Lista cose da fare';
+      case PageTemplate.habits:
+        return 'Abitudini del mese';
+      case PageTemplate.project:
+        return 'Pianificatore progetto';
+      case PageTemplate.meeting:
+        return 'Verbale riunione';
+      case PageTemplate.budget:
+        return 'Spese e budget';
+      case PageTemplate.storyboard:
+        return 'Storyboard';
+      case PageTemplate.sbar:
+        return 'Consegne SBAR';
+    }
+  }
+
+  /// Gruppo mostrato nella scelta del modello.
+  String get group {
+    switch (this) {
+      case PageTemplate.daily:
+      case PageTemplate.weekly:
+      case PageTemplate.monthly:
+      case PageTemplate.yearly:
+      case PageTemplate.todo:
+      case PageTemplate.habits:
+      case PageTemplate.project:
+        return 'Agenda e pianificazione';
+      case PageTemplate.cornell:
+      case PageTemplate.meeting:
+      case PageTemplate.budget:
+      case PageTemplate.storyboard:
+      case PageTemplate.sbar:
+        return 'Lavoro e studio';
+      default:
+        return 'Base';
+    }
+  }
+
+  /// I modelli con date chiedono il giorno, la settimana, il mese o l'anno.
+  String? get dateKind {
+    switch (this) {
+      case PageTemplate.daily:
+        return 'day';
+      case PageTemplate.weekly:
+        return 'week';
+      case PageTemplate.monthly:
+      case PageTemplate.habits:
+        return 'month';
+      case PageTemplate.yearly:
+        return 'year';
+      default:
+        return null;
     }
   }
 
   static PageTemplate fromName(String? n) => PageTemplate.values
       .firstWhere((e) => e.name == n, orElse: () => PageTemplate.plain);
 }
+
+/// Colori delle copertine dei quaderni e delle cartelle.
+const List<int> coverColors = [
+  0xFF233D9C, 0xFF1F6F5C, 0xFFB5462F, 0xFF7A4E9C,
+  0xFFC28A1E, 0xFF2F3A45, 0xFFC4577A, 0xFF3D7FB8,
+];
 
 /// Colori della carta.
 class PaperColors {
@@ -208,6 +303,7 @@ class PageModel {
     this.template = PageTemplate.plain,
     this.paper = 0xFFFFFFFF,
     this.src = 'source.pdf',
+    this.date = 0,
     List<Stroke>? strokes,
     List<PageItem>? items,
   })  : strokes = strokes ?? [],
@@ -225,6 +321,9 @@ class PageModel {
 
   /// File PDF da cui viene la pagina (nella cartella del quaderno).
   final String src;
+
+  /// Data del modello (ms dal 1970) per agenda e calendari; 0 = senza data.
+  int date;
   List<Stroke> strokes;
   List<PageItem> items;
 
@@ -239,6 +338,7 @@ class PageModel {
         template: template,
         paper: paper,
         src: src,
+        date: date,
         strokes: strokes.map((s) => s.copyWithPoints(List.of(s.pts), newId())).toList(),
         items: items.map((i) => i.copyWith(id: newId())).toList(),
       );
@@ -252,6 +352,7 @@ class PageModel {
         'tp': template.name,
         'pa': paper,
         'src': src,
+        'dt': date,
         's': strokes.map((s) => s.toJson()).toList(),
         'it': items.map((i) => i.toJson()).toList(),
       };
@@ -265,6 +366,7 @@ class PageModel {
         template: PageTemplateInfo.fromName(j['tp'] as String?),
         paper: (j['pa'] as num?)?.toInt() ?? 0xFFFFFFFF,
         src: j['src'] as String? ?? 'source.pdf',
+        date: (j['dt'] as num?)?.toInt() ?? 0,
         strokes: ((j['s'] as List?) ?? [])
             .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
@@ -363,10 +465,14 @@ class Notebook {
     required this.updated,
     required this.hasPdf,
     required this.pages,
+    this.folder = '',
+    this.cover = 0xFF233D9C,
   });
 
   final String id;
   String title;
+  String folder;
+  int cover;
   final int created;
   int updated;
   final bool hasPdf;
@@ -378,6 +484,8 @@ class Notebook {
         'created': created,
         'updated': updated,
         'hasPdf': hasPdf,
+        'folder': folder,
+        'cover': cover,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -388,6 +496,8 @@ class Notebook {
         created: (j['created'] as num?)?.toInt() ?? 0,
         updated: (j['updated'] as num?)?.toInt() ?? 0,
         hasPdf: j['hasPdf'] as bool? ?? false,
+        folder: j['folder'] as String? ?? '',
+        cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

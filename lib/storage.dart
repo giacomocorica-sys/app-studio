@@ -19,7 +19,14 @@ class NotebookMeta {
     required this.hasPdf,
     required this.firstTemplate,
     required this.firstPaper,
+    this.folder = '',
+    this.cover = 0xFF233D9C,
+    this.firstDate = 0,
   });
+
+  final String folder;
+  final int cover;
+  final int firstDate;
 
   final String id;
   final String title;
@@ -37,6 +44,9 @@ class NotebookMeta {
         'hasPdf': hasPdf,
         'tp': firstTemplate.name,
         'pa': firstPaper,
+        'folder': folder,
+        'cover': cover,
+        'fd': firstDate,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -47,6 +57,9 @@ class NotebookMeta {
         hasPdf: j['hasPdf'] as bool? ?? false,
         firstTemplate: PageTemplateInfo.fromName(j['tp'] as String?),
         firstPaper: (j['pa'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        folder: j['folder'] as String? ?? '',
+        cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
+        firstDate: (j['fd'] as num?)?.toInt() ?? 0,
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -58,7 +71,21 @@ class NotebookMeta {
         firstTemplate:
             nb.pages.isEmpty ? PageTemplate.plain : nb.pages.first.template,
         firstPaper: nb.pages.isEmpty ? 0xFFFFFFFF : nb.pages.first.paper,
+        folder: nb.folder,
+        cover: nb.cover,
+        firstDate: nb.pages.isEmpty ? 0 : nb.pages.first.date,
       );
+}
+
+class FolderInfo {
+  FolderInfo(this.id, this.name, this.color);
+  final String id;
+  String name;
+  int color;
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'color': color};
+  factory FolderInfo.fromJson(Map<String, dynamic> j) => FolderInfo(
+      j['id'] as String, j['name'] as String? ?? 'Cartella', (j['color'] as num?)?.toInt() ?? 0xFF233D9C);
 }
 
 class Storage {
@@ -111,6 +138,9 @@ class Storage {
     required PageTemplate template,
     required int paper,
     int pages = 1,
+    int date = 0,
+    String folder = '',
+    int cover = 0xFF233D9C,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final nb = Notebook(
@@ -119,15 +149,18 @@ class Storage {
       created: now,
       updated: now,
       hasPdf: false,
+      folder: folder,
+      cover: cover,
       pages: List.generate(
         pages,
-        (_) => PageModel(
+        (i) => PageModel(
           id: newId(),
           kind: 'blank',
           w: a4w,
           h: a4h,
           template: template,
           paper: paper,
+          date: _shift(template, date, i),
         ),
       ),
     );
@@ -136,7 +169,86 @@ class Storage {
     return nb;
   }
 
-  Future<Notebook> importPdf(String sourcePath, String title) async {
+  static int _shift(PageTemplate t, int date, int i) {
+    if (date == 0 || i == 0) return date;
+    final d = DateTime.fromMillisecondsSinceEpoch(date);
+    switch (t.dateKind) {
+      case 'day':
+        return DateTime(d.year, d.month, d.day + i).millisecondsSinceEpoch;
+      case 'week':
+        return DateTime(d.year, d.month, d.day + 7 * i).millisecondsSinceEpoch;
+      case 'month':
+        return DateTime(d.year, d.month + i, 1).millisecondsSinceEpoch;
+      case 'year':
+        return DateTime(d.year + i, 1, 1).millisecondsSinceEpoch;
+    }
+    return date;
+  }
+
+  /// Agenda completa di un anno: panoramica, poi per ogni mese il calendario
+  /// e le sue settimane.
+  Future<Notebook> createAgenda(int year, {String folder = '', int cover = 0xFFB5462F}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    PageModel pg(PageTemplate t, DateTime d) => PageModel(
+        id: newId(), kind: 'blank', w: a4w, h: a4h, template: t, date: d.millisecondsSinceEpoch);
+    final pages = <PageModel>[pg(PageTemplate.yearly, DateTime(year, 1, 1))];
+    var monday = DateTime(year, 1, 1);
+    monday = monday.subtract(Duration(days: monday.weekday - 1));
+    for (var m = 1; m <= 12; m++) {
+      pages.add(pg(PageTemplate.monthly, DateTime(year, m, 1)));
+      pages.add(pg(PageTemplate.habits, DateTime(year, m, 1)));
+      while (true) {
+        final thursday = monday.add(const Duration(days: 3));
+        if (thursday.year > year || (thursday.year == year && thursday.month > m)) break;
+        if (thursday.year == year && thursday.month == m) {
+          pages.add(pg(PageTemplate.weekly, monday));
+        }
+        monday = DateTime(monday.year, monday.month, monday.day + 7);
+      }
+    }
+    final nb = Notebook(
+      id: newId(),
+      title: 'Agenda $year',
+      created: now,
+      updated: now,
+      hasPdf: false,
+      pages: pages,
+      folder: folder,
+      cover: cover,
+    );
+    await (await dirOf(nb.id)).create(recursive: true);
+    await save(nb);
+    return nb;
+  }
+
+  Future<void> moveToFolder(String id, String folder) async {
+    final nb = await load(id);
+    nb.folder = folder;
+    await save(nb);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cartelle
+
+  Future<File> _foldersFile() async => File('${(await root()).path}/folders.json');
+
+  Future<List<FolderInfo>> folders() async {
+    try {
+      final f = await _foldersFile();
+      if (!await f.exists()) return [];
+      return (jsonDecode(await f.readAsString()) as List)
+          .map((e) => FolderInfo.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveFolders(List<FolderInfo> list) async {
+    await _writeAtomic(await _foldersFile(), jsonEncode(list.map((e) => e.toJson()).toList()));
+  }
+
+  Future<Notebook> importPdf(String sourcePath, String title, {String folder = ''}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final id = newId();
     final dir = await dirOf(id);
@@ -167,6 +279,7 @@ class Storage {
       updated: now,
       hasPdf: true,
       pages: pages,
+      folder: folder,
     );
     await save(nb);
     return nb;

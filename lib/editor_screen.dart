@@ -158,9 +158,12 @@ class _EditorScreenState extends State<EditorScreen> {
     final nb = ctl.notebook;
     return Scaffold(
       backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF15181C)
-          : const Color(0xFFE9ECEF),
+          ? const Color(0xFF0E1013)
+          : const Color(0xFFE8E4DC),
       appBar: AppBar(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xFF0E1013)
+            : const Color(0xFFE8E4DC),
         titleSpacing: 0,
         title: InkWell(
           onTap: _rename,
@@ -368,7 +371,7 @@ class _EditorScreenState extends State<EditorScreen> {
         action: 'Aggiungi',
       );
       if (r == null) return;
-      ctl.insertBlankPage(_current, template: r.$1, paper: r.$2);
+      ctl.insertBlankPage(_current, template: r.$1, paper: r.$2, date: r.$3);
     } else {
       ctl.insertBlankPage(_current);
     }
@@ -384,8 +387,8 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'template':
         final p = ctl.notebook.pages[idx];
-        final r = await showTemplateSheet(context, p.template, p.paper);
-        if (r != null) ctl.setTemplate(idx, r.$1, r.$2);
+        final r = await showTemplateSheet(context, p.template, p.paper, initialDate: p.date);
+        if (r != null) ctl.setTemplate(idx, r.$1, r.$2, r.$3);
         break;
       case 'delete':
         if (ctl.notebook.pages.length <= 1) {
@@ -771,48 +774,37 @@ class _Toolbar extends StatelessWidget {
   final EditorController ctl;
   final VoidCallback onEraserSheet;
 
-  static IconData iconFor(PenType t) {
-    switch (t) {
-      case PenType.fountain:
-        return Icons.history_edu;
-      case PenType.ballpoint:
-        return Icons.edit;
-      case PenType.gel:
-        return Icons.edit_note;
-      case PenType.pencil:
-        return Icons.draw;
-      case PenType.calligraphy:
-        return Icons.gesture;
-      case PenType.brush:
-        return Icons.brush;
-      case PenType.marker:
-        return Icons.format_paint;
-      case PenType.technical:
-        return Icons.architecture;
-      case PenType.highlighter:
-        return Icons.border_color;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
     Widget toolBtn(Tool t, IconData icon, String tip, {VoidCallback? again}) {
       final sel = ctl.tool == t;
-      return IconButton(
-        tooltip: tip,
-        isSelected: sel,
-        style: IconButton.styleFrom(
-          backgroundColor: sel ? theme.colorScheme.primaryContainer : null,
+      return Tooltip(
+        message: tip,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Material(
+            color: sel ? cs.primary : Colors.transparent,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                if (sel && again != null) {
+                  again();
+                } else {
+                  ctl.setTool(t);
+                }
+              },
+              child: SizedBox(
+                width: 42,
+                height: 42,
+                child: Icon(icon, size: 21, color: sel ? cs.onPrimary : cs.onSurfaceVariant),
+              ),
+            ),
+          ),
         ),
-        icon: Icon(icon),
-        onPressed: () {
-          if (sel && again != null) {
-            again();
-          } else {
-            ctl.setTool(t);
-          }
-        },
       );
     }
 
@@ -821,162 +813,249 @@ class _Toolbar extends StatelessWidget {
         : ctl.tool == Tool.pen
             ? ctl.penSlots
             : <PenPreset>[];
-    final selIndex =
-        ctl.tool == Tool.highlighter ? ctl.highlighterIndex : ctl.penIndex;
+    final selIndex = ctl.tool == Tool.highlighter ? ctl.highlighterIndex : ctl.penIndex;
 
-    return Material(
-      color: theme.colorScheme.surface,
-      elevation: 1,
-      child: SizedBox(
-        height: 56,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          children: [
-            toolBtn(Tool.pen, Icons.edit, 'Penna',
-                again: () => showPenSheet(context, ctl, ctl.penSlots[ctl.penIndex])),
-            toolBtn(Tool.highlighter, Icons.border_color, 'Evidenziatore',
-                again: () => showPenSheet(
-                    context, ctl, ctl.highlighterSlots[ctl.highlighterIndex])),
-            toolBtn(Tool.eraser, Icons.cleaning_services_outlined, 'Gomma',
-                again: onEraserSheet),
-            toolBtn(Tool.lasso, Icons.highlight_alt, 'Lazo'),
-            toolBtn(Tool.text, Icons.text_fields, 'Testo'),
-            toolBtn(Tool.hand, Icons.pan_tool_outlined, 'Sposta'),
-            const VerticalDivider(width: 16, indent: 12, endIndent: 12),
-            for (var i = 0; i < slots.length; i++)
-              _SlotButton(
-                preset: slots[i],
-                icon: iconFor(slots[i].type),
-                selected: i == selIndex,
-                onTap: () {
-                  if (i == selIndex) {
-                    showPenSheet(context, ctl, slots[i]);
-                  } else {
-                    if (ctl.tool == Tool.highlighter) {
-                      ctl.highlighterIndex = i;
-                    } else {
-                      ctl.penIndex = i;
-                    }
-                    ctl.settingsChanged();
-                  }
-                },
-                onLongPress: () => showPenSheet(context, ctl, slots[i]),
-              ),
-            if (slots.isNotEmpty && slots.length < 10)
-              IconButton(
-                tooltip: 'Aggiungi penna',
-                icon: const Icon(Icons.add_circle_outline),
-                onPressed: () {
-                  final copy = slots[selIndex].copy();
-                  slots.add(copy);
-                  if (ctl.tool == Tool.highlighter) {
-                    ctl.highlighterIndex = slots.length - 1;
-                  } else {
-                    ctl.penIndex = slots.length - 1;
-                  }
-                  ctl.settingsChanged();
-                  showPenSheet(context, ctl, copy);
-                },
-              ),
-            if (slots.length > 1)
-              IconButton(
-                tooltip: 'Rimuovi penna selezionata',
-                icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () {
-                  slots.removeAt(selIndex);
-                  if (ctl.tool == Tool.highlighter) {
-                    ctl.highlighterIndex = math.max(0, selIndex - 1);
-                  } else {
-                    ctl.penIndex = math.max(0, selIndex - 1);
-                  }
-                  ctl.settingsChanged();
-                },
-              ),
-            if (ctl.tool == Tool.eraser)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: ActionChip(
-                  avatar: const Icon(Icons.tune, size: 18),
-                  label: Text(ctl.eraserMode == EraserMode.stroke
-                      ? 'Tratto intero'
-                      : 'Parziale'),
-                  onPressed: onEraserSheet,
+    String hint() {
+      switch (ctl.tool) {
+        case Tool.eraser:
+          return ctl.eraserMode == EraserMode.stroke ? 'Gomma: tratto intero' : 'Gomma: parziale';
+        case Tool.lasso:
+          return 'Cerchia per selezionare';
+        case Tool.text:
+          return 'Tocca la pagina per scrivere';
+        case Tool.hand:
+          return 'Trascina e pizzica';
+        default:
+          return '';
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+      child: Center(
+        child: Material(
+          color: cs.surfaceContainerLowest,
+          elevation: 3,
+          shadowColor: Colors.black26,
+          borderRadius: BorderRadius.circular(30),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                toolBtn(Tool.pen, Icons.edit_rounded, 'Penna',
+                    again: () => showPenSheet(context, ctl, ctl.penSlots[ctl.penIndex])),
+                toolBtn(Tool.highlighter, Icons.border_color_rounded, 'Evidenziatore',
+                    again: () => showPenSheet(context, ctl, ctl.highlighterSlots[ctl.highlighterIndex])),
+                toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet),
+                toolBtn(Tool.lasso, Icons.highlight_alt_rounded, 'Lazo'),
+                toolBtn(Tool.text, Icons.text_fields_rounded, 'Testo'),
+                toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
+                Container(
+                  width: 1,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  color: cs.outlineVariant,
                 ),
-              ),
-            if (ctl.tool == Tool.lasso)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Cerchia per selezionare, poi trascina o usa la maniglia'),
-                ),
-              ),
-            if (ctl.tool == Tool.text)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Tocca la pagina per scrivere, tocca un testo per modificarlo'),
-                ),
-              ),
-            if (ctl.tool == Tool.hand)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Trascina per scorrere, pizzica per lo zoom'),
-                ),
-              ),
-          ],
+                for (var i = 0; i < slots.length; i++)
+                  _PenSlot(
+                    preset: slots[i],
+                    selected: i == selIndex,
+                    onTap: () {
+                      if (i == selIndex) {
+                        showPenSheet(context, ctl, slots[i]);
+                      } else {
+                        if (ctl.tool == Tool.highlighter) {
+                          ctl.highlighterIndex = i;
+                        } else {
+                          ctl.penIndex = i;
+                        }
+                        ctl.settingsChanged();
+                      }
+                    },
+                    onLongPress: () => showPenSheet(context, ctl, slots[i]),
+                  ),
+                if (slots.isNotEmpty && slots.length < 10)
+                  IconButton(
+                    tooltip: 'Aggiungi penna',
+                    icon: Icon(Icons.add_circle_outline_rounded, color: cs.onSurfaceVariant),
+                    onPressed: () {
+                      final copy = slots[selIndex].copy();
+                      slots.add(copy);
+                      if (ctl.tool == Tool.highlighter) {
+                        ctl.highlighterIndex = slots.length - 1;
+                      } else {
+                        ctl.penIndex = slots.length - 1;
+                      }
+                      ctl.settingsChanged();
+                      showPenSheet(context, ctl, copy);
+                    },
+                  ),
+                if (slots.length > 1)
+                  IconButton(
+                    tooltip: 'Rimuovi la penna selezionata',
+                    icon: Icon(Icons.remove_circle_outline_rounded, color: cs.onSurfaceVariant),
+                    onPressed: () {
+                      slots.removeAt(selIndex);
+                      if (ctl.tool == Tool.highlighter) {
+                        ctl.highlighterIndex = math.max(0, selIndex - 1);
+                      } else {
+                        ctl.penIndex = math.max(0, selIndex - 1);
+                      }
+                      ctl.settingsChanged();
+                    },
+                  ),
+                if (slots.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: ctl.tool == Tool.eraser
+                        ? ActionChip(
+                            avatar: const Icon(Icons.tune_rounded, size: 18),
+                            label: Text(hint()),
+                            onPressed: onEraserSheet,
+                          )
+                        : Text(hint(),
+                            style: theme.textTheme.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _SlotButton extends StatelessWidget {
-  const _SlotButton({
+/// Penna disegnata nella barra: il colore è sulla punta, quella scelta si alza.
+class _PenSlot extends StatelessWidget {
+  const _PenSlot({
     required this.preset,
-    required this.icon,
     required this.selected,
     required this.onTap,
     required this.onLongPress,
   });
 
   final PenPreset preset;
-  final IconData icon;
   final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
-    final c = Color(preset.color);
-    final light = c.computeLuminance() > 0.6;
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+    return Tooltip(
+      message: preset.type.label,
       child: GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: 40,
-          margin: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: c,
-            border: Border.all(
-              color: selected ? theme.colorScheme.primary : Colors.black12,
-              width: selected ? 3 : 1,
-            ),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutBack,
+          width: 26,
+          height: 46,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          transform: Matrix4.translationValues(0, selected ? -3 : 5, 0),
+          child: CustomPaint(
+            painter: _PenPainter(preset.type, Color(preset.color), selected,
+                Theme.of(context).brightness == Brightness.dark),
           ),
-          child: Icon(icon,
-              size: 18, color: light ? Colors.black87 : Colors.white),
         ),
       ),
     );
   }
 }
 
+class _PenPainter extends CustomPainter {
+  _PenPainter(this.type, this.color, this.selected, this.dark);
+  final PenType type;
+  final Color color;
+  final bool selected;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final cx = w / 2;
+    final hl = type == PenType.highlighter || type == PenType.marker;
+    final bodyW = hl ? w * 0.78 : w * 0.56;
+    final body = dark ? const Color(0xFF3A4048) : const Color(0xFFF2EFEA);
+    final edge = dark ? const Color(0xFF59616B) : const Color(0xFFCFC8BD);
+    final tipTop = h * 0.30;
+    // Corpo
+    final bodyR = RRect.fromRectAndCorners(
+      Rect.fromLTWH(cx - bodyW / 2, tipTop, bodyW, h - tipTop + 6),
+      topLeft: const Radius.circular(3),
+      topRight: const Radius.circular(3),
+    );
+    canvas.drawRRect(bodyR, Paint()..color = body);
+    canvas.drawRRect(
+        bodyR,
+        Paint()
+          ..color = edge
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+    // Fascia colorata
+    canvas.drawRect(Rect.fromLTWH(cx - bodyW / 2, tipTop + 8, bodyW, 5),
+        Paint()..color = color.withOpacity(type == PenType.highlighter ? 0.75 : 1));
+    // Punta
+    final tip = Path();
+    switch (type) {
+      case PenType.highlighter:
+      case PenType.marker:
+        tip
+          ..moveTo(cx - bodyW / 2, tipTop)
+          ..lineTo(cx - bodyW * 0.3, h * 0.08)
+          ..lineTo(cx + bodyW * 0.35, 0)
+          ..lineTo(cx + bodyW / 2, tipTop)
+          ..close();
+        break;
+      case PenType.brush:
+        tip
+          ..moveTo(cx - bodyW / 2, tipTop)
+          ..quadraticBezierTo(cx - bodyW * 0.4, h * 0.08, cx, 0)
+          ..quadraticBezierTo(cx + bodyW * 0.4, h * 0.08, cx + bodyW / 2, tipTop)
+          ..close();
+        break;
+      case PenType.calligraphy:
+        tip
+          ..moveTo(cx - bodyW / 2, tipTop)
+          ..lineTo(cx - bodyW * 0.35, 2)
+          ..lineTo(cx + bodyW * 0.35, 0)
+          ..lineTo(cx + bodyW / 2, tipTop)
+          ..close();
+        break;
+      default:
+        tip
+          ..moveTo(cx - bodyW / 2, tipTop)
+          ..lineTo(cx, 0)
+          ..lineTo(cx + bodyW / 2, tipTop)
+          ..close();
+    }
+    final tipColor = type == PenType.pencil
+        ? const Color(0xFFE8C9A0)
+        : type == PenType.fountain
+            ? const Color(0xFFC9B26B)
+            : color;
+    canvas.drawPath(tip, Paint()..color = tipColor);
+    if (type == PenType.pencil || type == PenType.fountain) {
+      final point = Path()
+        ..moveTo(cx - bodyW * 0.16, tipTop * 0.36)
+        ..lineTo(cx, 0)
+        ..lineTo(cx + bodyW * 0.16, tipTop * 0.36)
+        ..close();
+      canvas.drawPath(point, Paint()..color = color);
+    }
+    canvas.drawPath(
+        tip,
+        Paint()
+          ..color = Colors.black.withOpacity(0.15)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PenPainter old) =>
+      old.type != type || old.color != color || old.selected != selected || old.dark != dark;
+}
 
 class _VideoDialog extends StatefulWidget {
   const _VideoDialog({required this.path});

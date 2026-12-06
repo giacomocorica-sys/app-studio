@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'editor_screen.dart';
 import 'models.dart';
@@ -17,9 +18,11 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   List<NotebookMeta>? _items;
-  String? _thumbDir;
+  List<FolderInfo> _folders = [];
+  String? _root;
   bool _busy = false;
   String _query = '';
+  FolderInfo? _folder; // cartella aperta (null = libreria)
 
   @override
   void initState() {
@@ -29,13 +32,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _refresh() async {
     final items = await Storage.instance.list();
+    final folders = await Storage.instance.folders();
     final root = await Storage.instance.root();
     if (!mounted) return;
     setState(() {
       _items = items;
-      _thumbDir = root.path;
+      _folders = folders;
+      _root = root.path;
+      if (_folder != null) {
+        _folder = folders.where((f) => f.id == _folder!.id).firstOrNull;
+      }
     });
   }
+
+  String get _folderId => _folder?.id ?? '';
 
   Future<void> _open(String id) async {
     await Navigator.of(context).push(
@@ -44,73 +54,199 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refresh();
   }
 
-  Future<void> _newBlank() async {
-    final title = TextEditingController(text: 'Nuovo quaderno');
-    final r = await showTemplateSheet(
-      context,
-      PageTemplate.lines,
-      0xFFFFFFFF,
-      title: 'Nuovo quaderno',
-      action: 'Crea',
-    );
-    if (r == null || !mounted) return;
-    final name = await showDialog<String>(
+  // ---------------------------------------------------------------------------
+  // Creazione
+
+  Future<(String, int)?> _askNameAndCover(String title, String initialName, int initialCover,
+      {String action = 'Crea'}) {
+    final c = TextEditingController(text: initialName);
+    var cover = initialCover;
+    return showDialog<(String, int)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nome del quaderno'),
-        content: TextField(
-          controller: title,
-          autofocus: true,
-          onSubmitted: (s) => Navigator.pop(ctx, s),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(controller: c, autofocus: true, decoration: const InputDecoration(labelText: 'Nome')),
+              const SizedBox(height: 16),
+              const Text('Colore'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final col in coverColors)
+                    GestureDetector(
+                      onTap: () => setS(() => cover = col),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Color(col),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: cover == col ? Theme.of(ctx).colorScheme.onSurface : Colors.transparent,
+                              width: 2.5),
+                        ),
+                        child: cover == col ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, (c.text.trim(), cover)), child: Text(action)),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, title.text),
-              child: const Text('Crea')),
-        ],
       ),
     );
-    if (name == null) return;
+  }
+
+  Future<void> _newNotebook() async {
+    final r = await showTemplateSheet(context, PageTemplate.lines, 0xFFFFFFFF,
+        title: 'Nuovo quaderno', action: 'Continua');
+    if (r == null || !mounted) return;
+    final nc = await _askNameAndCover('Nuovo quaderno', r.$1.dateKind != null ? r.$1.label : 'Nuovo quaderno',
+        coverColors[DateTime.now().millisecond % coverColors.length]);
+    if (nc == null) return;
     final nb = await Storage.instance.createBlank(
-      title: name.trim().isEmpty ? 'Nuovo quaderno' : name.trim(),
+      title: nc.$1.isEmpty ? 'Nuovo quaderno' : nc.$1,
       template: r.$1,
       paper: r.$2,
-      pages: 3,
+      date: r.$3,
+      pages: r.$1.dateKind == null ? 3 : 1,
+      folder: _folderId,
+      cover: nc.$2,
     );
     await _open(nb.id);
   }
 
-  Future<void> _importPdf() async {
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
+  Future<void> _newAgenda() async {
+    final now = DateTime.now();
+    final year = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Agenda dell\'anno'),
+        children: [
+          for (final y in [now.year, now.year + 1])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, y),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text('$y', style: Theme.of(ctx).textTheme.titleLarge),
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: Text('Panoramica dell\'anno, calendario e abitudini di ogni mese, e tutte le settimane.'),
+          ),
+        ],
+      ),
     );
+    if (year == null) return;
+    setState(() => _busy = true);
+    final nb = await Storage.instance.createAgenda(year, folder: _folderId);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _open(nb.id);
+  }
+
+  Future<void> _importPdf() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
     final path = res?.files.single.path;
     if (path == null) return;
     setState(() => _busy = true);
     try {
       var name = res!.files.single.name;
-      if (name.toLowerCase().endsWith('.pdf')) {
-        name = name.substring(0, name.length - 4);
-      }
-      final nb = await Storage.instance.importPdf(path, name);
+      if (name.toLowerCase().endsWith('.pdf')) name = name.substring(0, name.length - 4);
+      final nb = await Storage.instance.importPdf(path, name, folder: _folderId);
       if (!mounted) return;
       setState(() => _busy = false);
       await _open(nb.id);
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Non riesco ad aprire il PDF: $e')));
+      _snack('Non riesco ad aprire il PDF: $e');
     }
   }
+
+  Future<void> _newFolder() async {
+    final r = await _askNameAndCover('Nuova cartella', 'Nuova cartella', coverColors[1]);
+    if (r == null) return;
+    _folders.add(FolderInfo(newId(), r.$1.isEmpty ? 'Cartella' : r.$1, r.$2));
+    await Storage.instance.saveFolders(_folders);
+    _refresh();
+  }
+
+  void _newMenu() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _BigOption(
+                icon: Icons.menu_book_rounded,
+                color: const Color(0xFF233D9C),
+                title: 'Quaderno',
+                subtitle: 'Righe, quadretti, agenda, verbali e altri modelli',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _newNotebook();
+                },
+              ),
+              _BigOption(
+                icon: Icons.calendar_month_rounded,
+                color: const Color(0xFFB5462F),
+                title: 'Agenda dell\'anno',
+                subtitle: 'Mesi, settimane e abitudini già pronti',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _newAgenda();
+                },
+              ),
+              _BigOption(
+                icon: Icons.picture_as_pdf_rounded,
+                color: const Color(0xFFC4573A),
+                title: 'Importa PDF',
+                subtitle: 'Annota, evidenzia e modifica un PDF',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _importPdf();
+                },
+              ),
+              if (_folder == null)
+                _BigOption(
+                  icon: Icons.folder_rounded,
+                  color: const Color(0xFF1F6F5C),
+                  title: 'Cartella',
+                  subtitle: 'Raggruppa i tuoi quaderni',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _newFolder();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Menu di quaderni e cartelle
 
   Future<void> _itemMenu(NotebookMeta m) async {
     final v = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -119,221 +255,576 @@ class _LibraryScreenState extends State<LibraryScreen> {
               title: Text(m.title, style: Theme.of(ctx).textTheme.titleMedium),
               subtitle: Text('${m.pageCount} pagine'),
             ),
+            const Divider(),
             ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline),
-              title: const Text('Rinomina'),
-              onTap: () => Navigator.pop(ctx, 'rename'),
-            ),
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: const Text('Rinomina e colore'),
+                onTap: () => Navigator.pop(ctx, 'rename')),
             ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: const Text('Elimina'),
-              onTap: () => Navigator.pop(ctx, 'delete'),
-            ),
+                leading: const Icon(Icons.drive_file_move_outline),
+                title: const Text('Sposta in una cartella'),
+                onTap: () => Navigator.pop(ctx, 'move')),
+            ListTile(
+                leading: Icon(Icons.delete_outline, color: Theme.of(ctx).colorScheme.error),
+                title: Text('Elimina', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+                onTap: () => Navigator.pop(ctx, 'delete')),
           ],
         ),
       ),
     );
-    if (!mounted) return;
-    if (v == 'rename') {
-      final c = TextEditingController(text: m.title);
-      final name = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Rinomina'),
-          content: TextField(controller: c, autofocus: true),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Annulla')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, c.text),
-                child: const Text('Salva')),
-          ],
-        ),
-      );
-      if (name != null && name.trim().isNotEmpty) {
-        await Storage.instance.rename(m.id, name.trim());
-        _refresh();
-      }
-    } else if (v == 'delete') {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('Eliminare "${m.title}"?'),
-          content: const Text(
-              'Il quaderno e tutte le annotazioni verranno eliminati da questo dispositivo. Non si può annullare.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Annulla')),
-            FilledButton(
-                style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(ctx).colorScheme.error),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Elimina')),
-          ],
-        ),
-      );
-      if (ok == true) {
-        await Storage.instance.delete(m.id);
-        _refresh();
-      }
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'rename':
+        final r = await _askNameAndCover('Modifica quaderno', m.title, m.cover, action: 'Salva');
+        if (r == null) return;
+        final nb = await Storage.instance.load(m.id);
+        if (r.$1.isNotEmpty) nb.title = r.$1;
+        nb.cover = r.$2;
+        await Storage.instance.save(nb);
+        break;
+      case 'move':
+        final dest = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.home_outlined),
+                  title: const Text('Libreria (nessuna cartella)'),
+                  onTap: () => Navigator.pop(ctx, ''),
+                ),
+                for (final f in _folders)
+                  ListTile(
+                    leading: Icon(Icons.folder_rounded, color: Color(f.color)),
+                    title: Text(f.name),
+                    selected: f.id == m.folder,
+                    onTap: () => Navigator.pop(ctx, f.id),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (dest != null) await Storage.instance.moveToFolder(m.id, dest);
+        break;
+      case 'delete':
+        final ok = await _confirm('Eliminare "${m.title}"?',
+            'Il quaderno e tutte le annotazioni verranno eliminati da questo dispositivo. Non si può annullare.');
+        if (ok) await Storage.instance.delete(m.id);
+        break;
     }
+    _refresh();
   }
 
-  void _newMenu() {
-    showModalBottomSheet(
+  Future<void> _folderMenu(FolderInfo f) async {
+    final v = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(title: Text(f.name, style: Theme.of(ctx).textTheme.titleMedium)),
+            const Divider(),
             ListTile(
-              leading: const Icon(Icons.menu_book_outlined),
-              title: const Text('Quaderno vuoto'),
-              subtitle: const Text('Righe, quadretti, puntini, Cornell…'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _newBlank();
-              },
-            ),
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Rinomina e colore'),
+                onTap: () => Navigator.pop(ctx, 'rename')),
             ListTile(
-              leading: const Icon(Icons.picture_as_pdf_outlined),
-              title: const Text('Importa PDF'),
-              subtitle: const Text('Annota e scrivi sopra un PDF'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _importPdf();
-              },
-            ),
+                leading: Icon(Icons.folder_off_outlined, color: Theme.of(ctx).colorScheme.error),
+                title: Text('Elimina cartella', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+                subtitle: const Text('I quaderni tornano nella libreria'),
+                onTap: () => Navigator.pop(ctx, 'delete')),
           ],
         ),
       ),
     );
+    if (!mounted || v == null) return;
+    if (v == 'rename') {
+      final r = await _askNameAndCover('Modifica cartella', f.name, f.color, action: 'Salva');
+      if (r == null) return;
+      if (r.$1.isNotEmpty) f.name = r.$1;
+      f.color = r.$2;
+    } else {
+      for (final m in (_items ?? []).where((m) => m.folder == f.id)) {
+        await Storage.instance.moveToFolder(m.id, '');
+      }
+      _folders.removeWhere((x) => x.id == f.id);
+      if (_folder?.id == f.id) _folder = null;
+    }
+    await Storage.instance.saveFolders(_folders);
+    _refresh();
   }
+
+  Future<bool> _confirm(String title, String body) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Elimina')),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  void _snack(String s) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final items = _items
-        ?.where((m) => m.title.toLowerCase().contains(_query.toLowerCase()))
+    final all = _items;
+    final searching = _query.trim().isNotEmpty;
+    final visible = all
+        ?.where((m) => searching
+            ? m.title.toLowerCase().contains(_query.toLowerCase())
+            : m.folder == _folderId ||
+                (_folder == null && !_folders.any((f) => f.id == m.folder)))
         .toList();
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('App Studio'),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(60),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: SearchBar(
-              hintText: 'Cerca nei quaderni',
-              leading: const Icon(Icons.search),
-              elevation: const WidgetStatePropertyAll(0),
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
+    final width = MediaQuery.of(context).size.width;
+    final pad = width > 900 ? 40.0 : 20.0;
+
+    return PopScope(
+      canPop: _folder == null,
+      onPopInvoked: (didPop) {
+        if (!didPop) setState(() => _folder = null);
+      },
+      child: Scaffold(
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: _busy ? null : _newMenu,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Nuovo'),
         ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _busy ? null : _newMenu,
-        icon: const Icon(Icons.add),
-        label: const Text('Nuovo'),
-      ),
-      body: Stack(
-        children: [
-          if (items == null)
-            const Center(child: CircularProgressIndicator())
-          else if (items.isEmpty)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.auto_stories_outlined,
-                        size: 72, color: theme.colorScheme.primary),
-                    const SizedBox(height: 16),
-                    Text(
-                        _query.isEmpty
-                            ? 'Nessun quaderno ancora'
-                            : 'Nessun risultato',
-                        style: theme.textTheme.titleLarge),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Crea un quaderno vuoto o importa un PDF da annotare con la S Pen.',
-                      textAlign: TextAlign.center,
+        body: Stack(
+          children: [
+            CustomScrollView(
+              slivers: [
+                SliverSafeArea(
+                  bottom: false,
+                  sliver: SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 20, pad, 8),
+                    sliver: SliverToBoxAdapter(
+                      child: Row(
+                        children: [
+                          if (_folder != null)
+                            IconButton(
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              onPressed: () => setState(() => _folder = null),
+                            ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_folder?.name ?? 'Libreria',
+                                    style: theme.textTheme.displaySmall?.copyWith(fontSize: 34)),
+                                Text(
+                                  all == null
+                                      ? ''
+                                      : _folder == null
+                                          ? '${all.length} quaderni · ${_folders.length} cartelle'
+                                          : '${visible?.length ?? 0} quaderni',
+                                  style: theme.textTheme.bodyMedium
+                                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_folder != null)
+                            IconButton(
+                              icon: const Icon(Icons.more_horiz_rounded),
+                              onPressed: () => _folderMenu(_folder!),
+                            ),
+                          IconButton(
+                            tooltip: 'Apri il progetto in Claude',
+                            icon: const Icon(Icons.auto_awesome_outlined),
+                            onPressed: () => launchUrl(Uri.parse(claudeProjectUrl),
+                                mode: LaunchMode.externalApplication),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            )
-          else
-            RefreshIndicator(
-              onRefresh: _refresh,
-              child: GridView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 190,
-                  mainAxisSpacing: 18,
-                  crossAxisSpacing: 16,
-                  childAspectRatio: 0.62,
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 8, pad, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: SearchBar(
+                      hintText: 'Cerca nei quaderni',
+                      leading: const Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: Icon(Icons.search_rounded),
+                      ),
+                      elevation: const WidgetStatePropertyAll(0),
+                      backgroundColor:
+                          WidgetStatePropertyAll(theme.colorScheme.surfaceContainerHigh),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
+                  ),
                 ),
-                itemCount: items.length,
-                itemBuilder: (_, i) => _NotebookCard(
-                  meta: items[i],
-                  thumbDir: _thumbDir,
-                  onTap: () => _open(items[i].id),
-                  onLongPress: () => _itemMenu(items[i]),
-                ),
-              ),
+                if (_folder == null && !searching && _folders.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 18, pad, 10),
+                    sliver: SliverToBoxAdapter(
+                        child: Text('Cartelle', style: theme.textTheme.titleMedium)),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 104,
+                      child: ListView.separated(
+                        padding: EdgeInsets.symmetric(horizontal: pad),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _folders.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 12),
+                        itemBuilder: (_, i) {
+                          final f = _folders[i];
+                          final n = (all ?? []).where((m) => m.folder == f.id).length;
+                          return _FolderTile(
+                            folder: f,
+                            count: n,
+                            onTap: () => setState(() => _folder = f),
+                            onLongPress: () => _folderMenu(f),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+                if (visible != null && visible.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 22, pad, 10),
+                    sliver: SliverToBoxAdapter(
+                      child: Text(searching ? 'Risultati' : 'Quaderni',
+                          style: theme.textTheme.titleMedium),
+                    ),
+                  ),
+                if (visible == null)
+                  const SliverFillRemaining(child: Center(child: CircularProgressIndicator()))
+                else if (visible.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _EmptyState(searching: searching, inFolder: _folder != null),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 0, pad, 110),
+                    sliver: SliverGrid(
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 180,
+                        mainAxisSpacing: 26,
+                        crossAxisSpacing: 20,
+                        childAspectRatio: 0.58,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (_, i) => _NotebookCard(
+                          meta: visible[i],
+                          root: _root,
+                          onTap: () => _open(visible[i].id),
+                          onLongPress: () => _itemMenu(visible[i]),
+                        ),
+                        childCount: visible.length,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          if (_busy)
-            const ColoredBox(
-              color: Colors.black26,
-              child: Center(child: CircularProgressIndicator()),
-            ),
-        ],
+            if (_busy)
+              const ColoredBox(
+                color: Colors.black26,
+                child: Center(child: CircularProgressIndicator()),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
+class _BigOption extends StatelessWidget {
+  const _BigOption({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String title, subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: theme.colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, color: color),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.titleMedium),
+                      Text(subtitle,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FolderTile extends StatelessWidget {
+  const _FolderTile({
+    required this.folder,
+    required this.count,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final FolderInfo folder;
+  final int count;
+  final VoidCallback onTap, onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Color(folder.color);
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Container(
+        width: 150,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color.lerp(c, Colors.white, 0.12)!, c],
+          ),
+          boxShadow: [
+            BoxShadow(color: c.withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 5)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.folder_rounded, color: Colors.white, size: 26),
+            const Spacer(),
+            Text(folder.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+            Text('$count quaderni',
+                style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.searching, required this.inFolder});
+  final bool searching, inFolder;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withOpacity(0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(searching ? Icons.search_off_rounded : Icons.auto_stories_rounded,
+                  size: 44, color: theme.colorScheme.primary),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              searching
+                  ? 'Nessun risultato'
+                  : inFolder
+                      ? 'Cartella vuota'
+                      : 'Inizia il tuo primo quaderno',
+              style: theme.textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              searching
+                  ? 'Prova con un altro nome.'
+                  : 'Tocca "Nuovo" per creare un quaderno, un\'agenda o importare un PDF.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Copertina del quaderno: tela colorata con dorso ed etichetta, oppure
+/// l'anteprima della prima pagina per i PDF.
 class _NotebookCard extends StatelessWidget {
   const _NotebookCard({
     required this.meta,
-    required this.thumbDir,
+    required this.root,
     required this.onTap,
     required this.onLongPress,
   });
 
   final NotebookMeta meta;
-  final String? thumbDir;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final String? root;
+  final VoidCallback onTap, onLongPress;
 
   String _date(int ms) {
     final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(d.day)}/${two(d.month)}/${d.year} ${two(d.hour)}:${two(d.minute)}';
+    if (d.year == now.year && d.month == now.month && d.day == now.day) {
+      return 'Oggi, ${two(d.hour)}:${two(d.minute)}';
+    }
+    return '${two(d.day)}/${two(d.month)}/${d.year}';
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final thumb = root == null ? null : File('$root/${meta.id}/thumb.png');
+    final hasThumb = meta.hasPdf && thumb != null && thumb.existsSync();
+    final c = Color(meta.cover);
+    final isAgenda = meta.firstDate != 0;
+
     Widget cover;
-    final thumb = thumbDir == null ? null : File('$thumbDir/${meta.id}/thumb.png');
-    if (meta.hasPdf && thumb != null && thumb.existsSync()) {
-      cover = Image.file(thumb,
-          fit: BoxFit.cover,
-          key: ValueKey('${meta.id}-${meta.updated}'),
-          gaplessPlayback: true);
+    if (hasThumb) {
+      cover = Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.file(thumb, fit: BoxFit.cover, gaplessPlayback: true),
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFC4573A),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text('PDF',
+                  style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ],
+      );
     } else {
-      cover = CustomPaint(
-          painter: TemplateThumbPainter(meta.firstTemplate, meta.firstPaper));
+      cover = Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color.lerp(c, Colors.white, 0.10)!, c, Color.lerp(c, Colors.black, 0.15)!],
+          ),
+        ),
+        child: Stack(
+          children: [
+            // Dorso
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 14,
+              child: Container(color: Colors.black.withOpacity(0.16)),
+            ),
+            Positioned(
+              left: 14,
+              top: 0,
+              bottom: 0,
+              width: 1.5,
+              child: Container(color: Colors.white.withOpacity(0.18)),
+            ),
+            // Elastico
+            Positioned(
+              right: 18,
+              top: 0,
+              bottom: 0,
+              width: 5,
+              child: Container(color: Colors.black.withOpacity(0.22)),
+            ),
+            // Etichetta
+            Positioned(
+              left: 26,
+              right: 30,
+              top: 28,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFBF8F2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Column(
+                  children: [
+                    Icon(isAgenda ? Icons.calendar_month_rounded : Icons.edit_note_rounded,
+                        size: 18, color: c),
+                    const SizedBox(height: 4),
+                    Text(
+                      meta.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2A2F36)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
     }
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
+
+    return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Column(
@@ -343,52 +834,41 @@ class _NotebookCard extends StatelessWidget {
             child: Container(
               width: double.infinity,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(4),
+                  bottomLeft: Radius.circular(4),
+                  topRight: Radius.circular(12),
+                  bottomRight: Radius.circular(12),
+                ),
                 color: Colors.white,
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.15),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
+                      color: Colors.black.withOpacity(0.18),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6)),
+                  BoxShadow(
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 2,
+                      offset: const Offset(0, 1)),
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    cover,
-                    if (meta.hasPdf)
-                      Positioned(
-                        right: 6,
-                        top: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFD62828),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Text('PDF',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                      ),
-                  ],
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(4),
+                  bottomLeft: Radius.circular(4),
+                  topRight: Radius.circular(12),
+                  bottomRight: Radius.circular(12),
                 ),
+                child: cover,
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text(meta.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+          const SizedBox(height: 2),
           Text('${meta.pageCount} pag. · ${_date(meta.updated)}',
-              style: theme.textTheme.bodySmall),
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ],
       ),
     );
