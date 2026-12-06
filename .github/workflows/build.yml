@@ -41,6 +41,7 @@ jobs:
           s = s.replace('</activity>', f + '\n        </activity>', 1)
           open(p, 'w').write(s)
           PY
+          echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
           G=android/app/build.gradle
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' $G
           sed -i -E 's/(id "org.jetbrains.kotlin.android" version )"[^"]+"/\1"1.9.24"/' android/settings.gradle
