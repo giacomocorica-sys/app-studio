@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'editor_screen.dart';
 import 'models.dart';
 import 'storage.dart';
+import 'sync.dart';
 import 'tool_sheets.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -24,10 +26,76 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _query = '';
   FolderInfo? _folder; // cartella aperta (null = libreria)
 
+  StreamSubscription<String>? _remote;
+
   @override
   void initState() {
     super.initState();
     _refresh();
+    _remote = SyncService.instance.remoteChanges.stream.listen((_) => _refresh());
+    SyncService.instance.addListener(_onSync);
+  }
+
+  void _onSync() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _remote?.cancel();
+    SyncService.instance.removeListener(_onSync);
+    super.dispose();
+  }
+
+  void _syncSheet() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: SyncService.instance,
+        builder: (ctx, _) {
+          final s = SyncService.instance;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Sincronizzazione', style: Theme.of(ctx).textTheme.headlineSmall),
+                  const SizedBox(height: 8),
+                  Text(s.signedIn ? 'Account: ${s.email}' : 'Telefono e tablet sempre allineati, anche offline.'),
+                  const SizedBox(height: 4),
+                  Text('Stato: ${s.status}', style: Theme.of(ctx).textTheme.bodySmall),
+                  const SizedBox(height: 16),
+                  if (!s.signedIn)
+                    FilledButton.icon(
+                      icon: const Icon(Icons.login_rounded),
+                      label: const Text('Accedi con Google'),
+                      onPressed: s.ready && !s.busy ? s.signIn : null,
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          icon: const Icon(Icons.sync_rounded),
+                          label: const Text('Sincronizza ora'),
+                          onPressed: s.syncAll,
+                        ),
+                        OutlinedButton(onPressed: s.signOut, child: const Text('Esci')),
+                      ],
+                    ),
+                  const SizedBox(height: 12),
+                  const Text(
+                      'Le annotazioni viaggiano su Firebase (piano gratuito) e i file sul tuo Google Drive, nella cartella "App Studio". Nessun costo.',
+                      style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _refresh() async {
@@ -442,6 +510,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               icon: const Icon(Icons.more_horiz_rounded),
                               onPressed: () => _folderMenu(_folder!),
                             ),
+                          IconButton(
+                            tooltip: 'Sincronizzazione',
+                            icon: Icon(SyncService.instance.signedIn
+                                ? Icons.cloud_done_outlined
+                                : Icons.cloud_off_outlined),
+                            onPressed: _syncSheet,
+                          ),
                           IconButton(
                             tooltip: 'Apri il progetto in Claude',
                             icon: const Icon(Icons.auto_awesome_outlined),

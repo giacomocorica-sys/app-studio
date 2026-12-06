@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'library_screen.dart';
+import 'sync.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   runApp(const AppStudio());
+  SyncService.instance.init();
 }
 
 /// Palette dell'app: inchiostro blu profondo su carta calda.

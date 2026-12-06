@@ -348,6 +348,19 @@ class EditorController extends ChangeNotifier {
     _changed();
   }
 
+  /// Contenuto arrivato da un altro dispositivo.
+  void replaceFromRemote(Notebook fresh) {
+    notebook.pages = fresh.pages;
+    notebook.title = fresh.title;
+    notebook.updated = fresh.updated;
+    for (final p in notebook.pages) {
+      _bump(p.id);
+    }
+    _undo.clear();
+    _redo.clear();
+    notifyListeners();
+  }
+
   void rename(String title) {
     notebook.title = title;
     _changed();

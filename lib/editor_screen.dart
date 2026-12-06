@@ -21,6 +21,7 @@ import 'models.dart';
 import 'page_canvas.dart';
 import 'pages_screen.dart';
 import 'storage.dart';
+import 'sync.dart';
 import 'tool_sheets.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
@@ -52,6 +53,7 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _isPlaying = false;
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<void>? _doneSub;
+  StreamSubscription<String>? _remoteSub;
   String? _error;
 
   final TransformationController _tc = TransformationController();
@@ -87,6 +89,13 @@ class _EditorScreenState extends State<EditorScreen> {
         _media = media;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _onTransform());
+      _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
+        if (id != nb.id || !mounted) return;
+        try {
+          final fresh = await Storage.instance.load(nb.id);
+          _ctl?.replaceFromRemote(fresh);
+        } catch (_) {}
+      });
     } catch (e) {
       setState(() => _error = '$e');
     }
@@ -105,6 +114,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _recorder.dispose();
     _posSub?.cancel();
     _doneSub?.cancel();
+    _remoteSub?.cancel();
     _player.dispose();
     final ctl = _ctl;
     if (ctl != null) {

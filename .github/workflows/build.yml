@@ -35,7 +35,9 @@ jobs:
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent></queries>\n    <application|' $M
           G=android/app/build.gradle
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' $G
+          sed -i -E 's/(id "org.jetbrains.kotlin.android" version )"[^"]+"/\1"1.9.24"/' android/settings.gradle
           grep -n "uses-permission\|minSdk" $M $G
+          grep -n "kotlin\|com.android.application" android/settings.gradle
 
       - name: Chiave di firma fissa (per poter aggiornare l'app senza disinstallarla)
         run: |

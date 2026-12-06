@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'models.dart';
+import 'sync.dart';
 
 /// Riassunto di un quaderno per la libreria (senza i tratti).
 class NotebookMeta {
@@ -244,8 +245,9 @@ class Storage {
     }
   }
 
-  Future<void> saveFolders(List<FolderInfo> list) async {
+  Future<void> saveFolders(List<FolderInfo> list, {bool fromSync = false}) async {
     await _writeAtomic(await _foldersFile(), jsonEncode(list.map((e) => e.toJson()).toList()));
+    if (!fromSync) SyncService.instance.onFolders(list);
   }
 
   Future<Notebook> importPdf(String sourcePath, String title, {String folder = ''}) async {
@@ -354,12 +356,13 @@ class Storage {
   }
 
   /// Salvataggio sicuro: scrive su un file temporaneo e poi lo rinomina.
-  Future<void> save(Notebook nb) async {
+  Future<void> save(Notebook nb, {bool fromSync = false}) async {
     final dir = await dirOf(nb.id);
     if (!await dir.exists()) await dir.create(recursive: true);
     await _writeAtomic(File('${dir.path}/notebook.json'), jsonEncode(nb.toJson()));
     await _writeAtomic(
         File('${dir.path}/meta.json'), jsonEncode(NotebookMeta.of(nb).toJson()));
+    if (!fromSync) SyncService.instance.onLocalSave(nb);
   }
 
   Future<void> rename(String id, String title) async {
@@ -369,9 +372,10 @@ class Storage {
     await save(nb);
   }
 
-  Future<void> delete(String id) async {
+  Future<void> delete(String id, {bool fromSync = false}) async {
     final dir = await dirOf(id);
     if (await dir.exists()) await dir.delete(recursive: true);
+    if (!fromSync) SyncService.instance.onLocalDelete(id);
   }
 
   Future<void> _writeAtomic(File f, String content) async {
