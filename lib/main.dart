@@ -3,7 +3,7 @@ import 'dart:ui' show FontVariation;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_quill/flutter_quill.dart' show FlutterQuillLocalizations;
+import 'package:flutter_quill/translations.dart' show FlutterQuillLocalizations;
 
 import 'library_screen.dart';
 import 'sync.dart';
