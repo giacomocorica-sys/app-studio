@@ -271,6 +271,25 @@ class SyncService extends ChangeNotifier {
       final ref = _user.collection('notebooks').doc(id);
       final batch = _db.batch();
       var changed = false;
+      if (nb.isDoc) {
+        final content = jsonEncode(await Storage.instance.loadDoc(id));
+        final h = md5.convert(utf8.encode(content)).toString();
+        final key = '$id/_doc';
+        if (_pushedHash[key] != h) {
+          _pushedHash[key] = h;
+          changed = true;
+          final packed = base64Encode(gzip.encode(utf8.encode(content)));
+          const chunk = 700000;
+          final n = (packed.length / chunk).ceil().clamp(1, 1000);
+          final pref = ref.collection('pages').doc('_doc');
+          for (var k = 0; k < n; k++) {
+            batch.set(pref.collection('c').doc('$k'), {
+              'd': packed.substring(k * chunk, ((k + 1) * chunk).clamp(0, packed.length)),
+            });
+          }
+          batch.set(pref, {'h': h, 'n': n, 'device': _device, 'updated': DateTime.now().millisecondsSinceEpoch});
+        }
+      }
       for (final p in nb.pages) {
         final content = jsonEncode({
           's': p.strokes.map((s) => s.toJson()).toList(),
@@ -318,7 +337,16 @@ class SyncService extends ChangeNotifier {
     final api = _drive;
     if (api == null) return;
     final dir = await Storage.instance.dirOf(nb.id);
+    final docImages = <String>{};
+    if (nb.isDoc) {
+      for (final op in await Storage.instance.loadDoc(nb.id)) {
+        final ins = (op as Map)['insert'];
+        if (ins is Map && ins['image'] != null) docImages.add('${ins['image']}');
+      }
+    }
     final names = <String>{
+      ...docImages,
+      if (nb.isDoc) 'originale.docx',
       for (final p in nb.pages)
         if (p.isPdf) p.src,
       for (final p in nb.pages)
@@ -411,6 +439,29 @@ class SyncService extends ChangeNotifier {
       if (local != null && local.updated >= remoteUpdated) return;
 
       final ref = _user.collection('notebooks').doc(id);
+      if (d['kind'] == 'doc') {
+        final pd = (await ref.collection('pages').doc('_doc').get()).data();
+        final nb = Notebook.fromJson(Map<String, dynamic>.from(d)..['pages'] = <dynamic>[]);
+        nb.updated = remoteUpdated;
+        await (await Storage.instance.dirOf(id)).create(recursive: true);
+        await _downloadFiles(id, d);
+        if (pd != null && pd['h'] != _pushedHash['$id/_doc']) {
+          final n = (pd['n'] as num?)?.toInt() ?? 1;
+          final buf = StringBuffer();
+          for (var k = 0; k < n; k++) {
+            final c = await ref.collection('pages').doc('_doc').collection('c').doc('$k').get();
+            buf.write(c.data()?['d'] ?? '');
+          }
+          final ops = jsonDecode(utf8.decode(gzip.decode(base64Decode(buf.toString())))) as List<dynamic>;
+          _pushedHash['$id/_doc'] = '${pd['h']}';
+          await Storage.instance.saveDoc(nb, ops, fromSync: true);
+        } else {
+          await Storage.instance.save(nb, fromSync: true);
+        }
+        await _saveState();
+        remoteChanges.add(id);
+        return;
+      }
       final order = ((d['order'] as List?) ?? []).cast<Map>();
       final pages = <PageModel>[];
       for (final o in order) {

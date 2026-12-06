@@ -5,7 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'docx_import.dart';
+import 'doc_screen.dart';
+import 'word_doc.dart';
 import 'editor_screen.dart';
 import 'main.dart' show display, startupFiles;
 import 'models.dart';
@@ -70,14 +71,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       var name = fileName;
       final low = name.toLowerCase();
-      var pdfPath = path;
       if (low.endsWith('.docx')) {
+        // I file Word restano documenti Word modificabili.
         name = name.substring(0, name.length - 5);
-        pdfPath = await DocxConverter.toPdf(path, name);
-      } else if (low.endsWith('.pdf')) {
-        name = name.substring(0, name.length - 4);
+        final id = newId();
+        final dir = await Storage.instance.dirOf(id);
+        await dir.create(recursive: true);
+        final ops = await WordDoc.read(path, dir.path);
+        final nb = await Storage.instance.createDoc(name, ops, folder: _folderId, id: id, sourceDocx: path);
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await _open(nb.id);
+        return;
       }
-      final nb = await Storage.instance.importPdf(pdfPath, name, folder: _folderId);
+      if (low.endsWith('.pdf')) name = name.substring(0, name.length - 4);
+      final nb = await Storage.instance.importPdf(path, name, folder: _folderId);
       if (!mounted) return;
       setState(() => _busy = false);
       await _open(nb.id);
@@ -187,8 +195,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _open(String id, [int page = 0]) async {
+    final isDoc = (_items ?? []).any((m) => m.id == id && m.isDoc) ||
+        (await Storage.instance.load(id)).isDoc;
+    if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => EditorScreen(notebookId: id, initialPage: page)),
+      MaterialPageRoute(
+          builder: (_) => isDoc
+              ? DocScreen(notebookId: id)
+              : EditorScreen(notebookId: id, initialPage: page)),
     );
     _refresh();
   }
@@ -329,6 +343,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _newNotebook();
+                },
+              ),
+              _BigOption(
+                icon: Icons.description_rounded,
+                color: const Color(0xFF2B579A),
+                title: 'Documento Word',
+                subtitle: 'Testo formattato come in Word, esportabile in .docx',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createDoc('Nuovo documento', [
+                    {'insert': '\n'}
+                  ], folder: _folderId);
+                  await _open(nb.id);
                 },
               ),
               _BigOption(
@@ -907,7 +934,37 @@ class _NotebookCard extends StatelessWidget {
     final isAgenda = meta.firstDate != 0;
 
     Widget cover;
-    if (hasThumb) {
+    if (meta.isDoc) {
+      cover = Container(
+        color: const Color(0xFFFDFDFC),
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: const Color(0xFF2B579A), borderRadius: BorderRadius.circular(7)),
+              child: const Text('W', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+            const SizedBox(height: 12),
+            Text(meta.title,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: display(14, color: const Color(0xFF22262E), weight: 600)),
+            const SizedBox(height: 10),
+            for (var i = 0; i < 6; i++)
+              Container(
+                height: 3,
+                margin: const EdgeInsets.only(bottom: 7),
+                width: i == 5 ? 50 : double.infinity,
+                color: const Color(0xFFE6E2DA),
+              ),
+          ],
+        ),
+      );
+    } else if (hasThumb) {
       cover = Stack(
         fit: StackFit.expand,
         children: [
@@ -1038,7 +1095,7 @@ class _NotebookCard extends StatelessWidget {
           Text(meta.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
           const SizedBox(height: 2),
-          Text('${meta.pageCount} pag. · ${_date(meta.updated)}',
+          Text(meta.isDoc ? 'Word · ${_date(meta.updated)}' : '${meta.pageCount} pag. · ${_date(meta.updated)}',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ],
       ),

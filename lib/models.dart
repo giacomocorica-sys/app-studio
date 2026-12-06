@@ -467,12 +467,17 @@ class Notebook {
     required this.pages,
     this.folder = '',
     this.cover = 0xFF233D9C,
+    this.kind = 'notebook',
   });
 
   final String id;
   String title;
   String folder;
   int cover;
+
+  /// 'notebook' (pagine da scrivere a mano/PDF) oppure 'doc' (documento Word modificabile).
+  final String kind;
+  bool get isDoc => kind == 'doc';
   final int created;
   int updated;
   final bool hasPdf;
@@ -486,6 +491,7 @@ class Notebook {
         'hasPdf': hasPdf,
         'folder': folder,
         'cover': cover,
+        'kind': kind,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -498,6 +504,7 @@ class Notebook {
         hasPdf: j['hasPdf'] as bool? ?? false,
         folder: j['folder'] as String? ?? '',
         cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
+        kind: j['kind'] as String? ?? 'notebook',
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

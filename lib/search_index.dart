@@ -234,6 +234,18 @@ Future<List<SearchHit>> searchAll(String query) async {
   final out = <SearchHit>[];
   for (final m in await Storage.instance.list()) {
     if (m.title.toLowerCase().contains(q)) out.add(SearchHit(m.id, m.title, -1, ''));
+    if (m.isDoc) {
+      final t = (await Storage.instance.loadDoc(m.id))
+          .map((op) => (op as Map)['insert'])
+          .whereType<String>()
+          .join();
+      final pos = t.toLowerCase().indexOf(q);
+      if (pos >= 0) {
+        final a = (pos - 40).clamp(0, t.length), b = (pos + q.length + 60).clamp(0, t.length);
+        out.add(SearchHit(m.id, m.title, 0, t.substring(a, b).replaceAll('\n', ' ')));
+      }
+      continue;
+    }
     final idx = await SearchIndex.load(m.id);
     if (idx.isEmpty) continue;
     Notebook? nb;

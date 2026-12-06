@@ -23,8 +23,11 @@ class NotebookMeta {
     this.folder = '',
     this.cover = 0xFF233D9C,
     this.firstDate = 0,
+    this.kind = 'notebook',
   });
 
+  final String kind;
+  bool get isDoc => kind == 'doc';
   final String folder;
   final int cover;
   final int firstDate;
@@ -48,6 +51,7 @@ class NotebookMeta {
         'folder': folder,
         'cover': cover,
         'fd': firstDate,
+        'kind': kind,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -61,6 +65,7 @@ class NotebookMeta {
         folder: j['folder'] as String? ?? '',
         cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
         firstDate: (j['fd'] as num?)?.toInt() ?? 0,
+        kind: j['kind'] as String? ?? 'notebook',
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -75,6 +80,7 @@ class NotebookMeta {
         folder: nb.folder,
         cover: nb.cover,
         firstDate: nb.pages.isEmpty ? 0 : nb.pages.first.date,
+        kind: nb.kind,
       );
 }
 
@@ -220,6 +226,44 @@ class Storage {
     await (await dirOf(nb.id)).create(recursive: true);
     await save(nb);
     return nb;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Documenti Word modificabili (contenuto in formato Delta)
+
+  Future<Notebook> createDoc(String title, List<dynamic> ops,
+      {String folder = '', String? id, String? sourceDocx}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nb = Notebook(
+      id: id ?? newId(),
+      title: title,
+      created: now,
+      updated: now,
+      hasPdf: false,
+      pages: [],
+      folder: folder,
+      cover: 0xFF2B579A,
+      kind: 'doc',
+    );
+    final dir = await dirOf(nb.id);
+    await dir.create(recursive: true);
+    if (sourceDocx != null) await File(sourceDocx).copy('${dir.path}/originale.docx');
+    await File('${dir.path}/doc.json').writeAsString(jsonEncode(ops));
+    await save(nb);
+    return nb;
+  }
+
+  Future<List<dynamic>> loadDoc(String id) async {
+    final f = File('${(await dirOf(id)).path}/doc.json');
+    if (!await f.exists()) return [{'insert': '\n'}];
+    return jsonDecode(await f.readAsString()) as List<dynamic>;
+  }
+
+  Future<void> saveDoc(Notebook nb, List<dynamic> ops, {bool fromSync = false}) async {
+    final dir = await dirOf(nb.id);
+    await _writeAtomic(File('${dir.path}/doc.json'), jsonEncode(ops));
+    if (!fromSync) nb.updated = DateTime.now().millisecondsSinceEpoch;
+    await save(nb, fromSync: fromSync);
   }
 
   Future<void> moveToFolder(String id, String folder) async {

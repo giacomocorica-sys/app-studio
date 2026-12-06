@@ -1,7 +1,7 @@
 name: app_studio
 description: App Studio - quaderni, PDF e annotazioni a mano per Android.
 publish_to: 'none'
-version: 1.5.0+15
+version: 1.6.0+16
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -9,6 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_quill: '>=10.8.0 <11.0.0'
   pdfrx: ^1.0.80
   file_picker: ^8.1.2
   path_provider: ^2.1.4
