@@ -6,15 +6,24 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'storage.dart';
 
-enum Tool { pen, highlighter, eraser, hand }
+enum Tool { pen, highlighter, eraser, lasso, text, hand }
 
 enum EraserMode { stroke, partial }
+
+/// Fotografia del contenuto di una pagina, per annulla/ripeti.
+class PageSnap {
+  PageSnap(List<Stroke> strokes, List<PageItem> items)
+      : strokes = List<Stroke>.from(strokes),
+        items = items.map((i) => i.copyWith()).toList();
+  final List<Stroke> strokes;
+  final List<PageItem> items;
+}
 
 class _Edit {
   _Edit(this.pageId, this.before, this.after);
   final String pageId;
-  final List<Stroke> before;
-  final List<Stroke> after;
+  final PageSnap before;
+  final PageSnap after;
 }
 
 /// Stato dell'editor: strumenti, penne preferite, annulla/ripeti, salvataggio.
@@ -26,6 +35,9 @@ class EditorController extends ChangeNotifier {
   Tool tool = Tool.pen;
   bool fingerDraw = false;
   bool highlighterStraight = false;
+  bool shapeRecognition = true;
+  double textSize = 14;
+  int textColor = 0xFF111111;
 
   EraserMode eraserMode = EraserMode.stroke;
   double eraserSize = 18; // pixel sullo schermo
@@ -87,6 +99,9 @@ class EditorController extends ChangeNotifier {
       }
       fingerDraw = s['fingerDraw'] as bool? ?? false;
       highlighterStraight = s['hlStraight'] as bool? ?? false;
+      shapeRecognition = s['shapes'] as bool? ?? true;
+      textSize = (s['textSize'] as num?)?.toDouble() ?? 14;
+      textColor = (s['textColor'] as num?)?.toInt() ?? 0xFF111111;
       eraserMode = (s['eraserMode'] == 'partial') ? EraserMode.partial : EraserMode.stroke;
       eraserSize = (s['eraserSize'] as num?)?.toDouble() ?? 18;
       eraserHighlighterOnly = s['eraserHlOnly'] as bool? ?? false;
@@ -110,6 +125,9 @@ class EditorController extends ChangeNotifier {
         'recent': recentColors,
         'fingerDraw': fingerDraw,
         'hlStraight': highlighterStraight,
+        'shapes': shapeRecognition,
+        'textSize': textSize,
+        'textColor': textColor,
         'eraserMode': eraserMode.name,
         'eraserSize': eraserSize,
         'eraserHlOnly': eraserHighlighterOnly,
@@ -145,38 +163,73 @@ class EditorController extends ChangeNotifier {
 
   int versionOf(String pageId) => pageVersion[pageId] ?? 0;
 
+  PageSnap snap(PageModel page) => PageSnap(page.strokes, page.items);
+
   void addStroke(PageModel page, Stroke s) {
-    final before = List<Stroke>.from(page.strokes);
+    final before = snap(page);
     page.strokes = [...page.strokes, s];
-    _record(page, before);
+    commit(page, before);
   }
 
   /// Sostituisce i tratti della pagina (usato dalla gomma) registrando l'annullamento.
   void replaceStrokes(PageModel page, List<Stroke> before, List<Stroke> after) {
+    final b = PageSnap(before, page.items);
     page.strokes = after;
-    _record(page, before);
+    commit(page, b);
   }
 
-  /// Aggiorna i tratti senza registrare (anteprima durante la gomma).
+  /// Aggiorna la pagina senza registrare (anteprima durante gomma e spostamenti).
   void previewStrokes(PageModel page, List<Stroke> strokes) {
     page.strokes = strokes;
     _bump(page.id);
     notifyListeners();
   }
 
-  void clearPage(PageModel page) {
-    if (page.strokes.isEmpty) return;
-    final before = List<Stroke>.from(page.strokes);
-    page.strokes = [];
-    _record(page, before);
+  void preview(PageModel page) {
+    _bump(page.id);
+    notifyListeners();
   }
 
-  void _record(PageModel page, List<Stroke> before) {
-    _undo.add(_Edit(page.id, before, List<Stroke>.from(page.strokes)));
+  void clearPage(PageModel page) {
+    if (page.strokes.isEmpty && page.items.isEmpty) return;
+    final before = snap(page);
+    page.strokes = [];
+    page.items = [];
+    commit(page, before);
+  }
+
+  void addItem(PageModel page, PageItem item) {
+    final before = snap(page);
+    page.items = [...page.items, item];
+    commit(page, before);
+  }
+
+  void updateItem(PageModel page, PageItem item) {
+    final before = snap(page);
+    page.items = [
+      for (final i in page.items) i.id == item.id ? item : i,
+    ];
+    commit(page, before);
+  }
+
+  void removeItem(PageModel page, String id) {
+    final before = snap(page);
+    page.items = page.items.where((i) => i.id != id).toList();
+    commit(page, before);
+  }
+
+  /// Registra una modifica già applicata alla pagina.
+  void commit(PageModel page, PageSnap before) {
+    _undo.add(_Edit(page.id, before, snap(page)));
     if (_undo.length > 200) _undo.removeAt(0);
     _redo.clear();
     _bump(page.id);
     _changed();
+  }
+
+  void _apply(PageModel page, PageSnap s) {
+    page.strokes = List<Stroke>.from(s.strokes);
+    page.items = s.items.map((i) => i.copyWith()).toList();
   }
 
   void undo() {
@@ -184,7 +237,7 @@ class EditorController extends ChangeNotifier {
     final e = _undo.removeLast();
     final page = pageById(e.pageId);
     if (page == null) return;
-    page.strokes = List<Stroke>.from(e.before);
+    _apply(page, e.before);
     _redo.add(e);
     _bump(page.id);
     _changed();
@@ -195,7 +248,7 @@ class EditorController extends ChangeNotifier {
     final e = _redo.removeLast();
     final page = pageById(e.pageId);
     if (page == null) return;
-    page.strokes = List<Stroke>.from(e.after);
+    _apply(page, e.after);
     _undo.add(e);
     _bump(page.id);
     _changed();
@@ -228,6 +281,27 @@ class EditorController extends ChangeNotifier {
     _redo.removeWhere((e) => e.pageId == removed.id);
     _changed();
   }
+
+  void duplicatePage(int index) {
+    final copy = notebook.pages[index].duplicate();
+    notebook.pages.insert(index + 1, copy);
+    _changed();
+  }
+
+  void movePage(int from, int to) {
+    if (from == to) return;
+    final p = notebook.pages.removeAt(from);
+    notebook.pages.insert(to.clamp(0, notebook.pages.length), p);
+    _changed();
+  }
+
+  void insertPages(int afterIndex, List<PageModel> pages) {
+    notebook.pages.insertAll(
+        (afterIndex + 1).clamp(0, notebook.pages.length), pages);
+    _changed();
+  }
+
+  void pagesChanged() => _changed();
 
   void setTemplate(int index, PageTemplate t, int paper) {
     final p = notebook.pages[index];

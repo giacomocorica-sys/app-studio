@@ -297,6 +297,74 @@ class InkRenderer {
   }
 
   // ---------------------------------------------------------------------------
+  // Geometria per l'esportazione in PDF
+
+  /// Punti levigati del tratto.
+  static List<Offset> smoothPoints(Stroke s) =>
+      _prepare(s).map((p) => Offset(p.x, p.y)).toList();
+
+  /// Contorno chiuso del tratto a spessore variabile (senza cappucci).
+  static List<Offset> outlinePolygon(Stroke s) {
+    final pts = _prepare(s);
+    final n = pts.length;
+    if (n < 2) return const [];
+    final left = <Offset>[], right = <Offset>[];
+    for (var i = 0; i < n; i++) {
+      final a = pts[math.max(0, i - 1)], b = pts[math.min(n - 1, i + 1)];
+      var dx = b.x - a.x, dy = b.y - a.y;
+      final len = math.sqrt(dx * dx + dy * dy);
+      if (len < 1e-6) {
+        dx = 1;
+        dy = 0;
+      } else {
+        dx /= len;
+        dy /= len;
+      }
+      final hw = widthAt(s, pts, i) / 2;
+      left.add(Offset(pts[i].x - dy * hw, pts[i].y + dx * hw));
+      right.add(Offset(pts[i].x + dy * hw, pts[i].y - dx * hw));
+    }
+    return [...left, ...right.reversed];
+  }
+
+  /// Larghezza alle estremità (per i cappucci rotondi).
+  static (double, double) endWidths(Stroke s) {
+    final pts = _prepare(s);
+    if (pts.isEmpty) return (s.width, s.width);
+    return (widthAt(s, pts, 0), widthAt(s, pts, pts.length - 1));
+  }
+
+  static double widthAt(Stroke s, List<_P> pts, int i) {
+    if (s.type == PenType.pencil) {
+      final p = pts[i].p.clamp(0.0, 1.0);
+      final tilt = (pts[i].tilt / (math.pi / 2)).clamp(0.0, 1.0);
+      return s.width * (0.75 + 0.45 * p) * (1 + tilt * 2.2);
+    }
+    if (s.type == PenType.calligraphy) return s.width * 0.3;
+    return _widthAt(s, pts, i);
+  }
+
+  /// Quadrilateri del pennino calligrafico.
+  static List<List<Offset>> calligraphyQuads(Stroke s) {
+    final pts = _prepare(s);
+    const angle = -math.pi / 4;
+    final ca = math.cos(angle), sa = math.sin(angle);
+    Offset nib(int i) {
+      final hw = s.width / 2 * (0.7 + 0.6 * pts[i].p.clamp(0.0, 1.0));
+      return Offset(ca * hw, sa * hw);
+    }
+
+    final out = <List<Offset>>[];
+    for (var i = 1; i < pts.length; i++) {
+      final p0 = Offset(pts[i - 1].x, pts[i - 1].y);
+      final p1 = Offset(pts[i].x, pts[i].y);
+      final n0 = nib(i - 1), n1 = nib(i);
+      out.add([p0 + n0, p1 + n1, p1 - n1, p0 - n0]);
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
   // Tratto di esempio per le anteprime nei menu.
 
   static Stroke sampleStroke(PenPreset preset, double w, double h) {

@@ -172,6 +172,40 @@ class Storage {
     return nb;
   }
 
+  /// Copia un altro PDF nel quaderno e restituisce le sue pagine (per unire file).
+  Future<List<PageModel>> addPdf(String nbId, String sourcePath) async {
+    final dir = await dirOf(nbId);
+    final name = 'src_${newId()}.pdf';
+    final dest = '${dir.path}/$name';
+    await File(sourcePath).copy(dest);
+    final doc = await PdfDocument.openFile(dest);
+    try {
+      return [
+        for (var i = 0; i < doc.pages.length; i++)
+          PageModel(
+            id: newId(),
+            kind: 'pdf',
+            w: doc.pages[i].width,
+            h: doc.pages[i].height,
+            pdfIndex: i,
+            src: name,
+          ),
+      ];
+    } finally {
+      await doc.dispose();
+    }
+  }
+
+  /// Copia un file multimediale nella cartella del quaderno.
+  Future<String> addMedia(String nbId, String sourcePath, String prefix) async {
+    final dir = await dirOf(nbId);
+    final dot = sourcePath.lastIndexOf('.');
+    final ext = dot >= 0 ? sourcePath.substring(dot).toLowerCase() : '';
+    final name = '${prefix}_${newId()}$ext';
+    await File(sourcePath).copy('${dir.path}/$name');
+    return name;
+  }
+
   Future<void> _writeThumb(PdfDocument doc, String path) async {
     try {
       if (doc.pages.isEmpty) return;

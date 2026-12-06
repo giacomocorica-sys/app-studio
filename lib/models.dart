@@ -200,8 +200,11 @@ class PageModel {
     this.pdfIndex = 0,
     this.template = PageTemplate.plain,
     this.paper = 0xFFFFFFFF,
+    this.src = 'source.pdf',
     List<Stroke>? strokes,
-  }) : strokes = strokes ?? [];
+    List<PageItem>? items,
+  })  : strokes = strokes ?? [],
+        items = items ?? [];
 
   final String id;
 
@@ -212,9 +215,26 @@ class PageModel {
   final int pdfIndex;
   PageTemplate template;
   int paper;
+
+  /// File PDF da cui viene la pagina (nella cartella del quaderno).
+  final String src;
   List<Stroke> strokes;
+  List<PageItem> items;
 
   bool get isPdf => kind == 'pdf';
+
+  PageModel duplicate() => PageModel(
+        id: newId(),
+        kind: kind,
+        w: w,
+        h: h,
+        pdfIndex: pdfIndex,
+        template: template,
+        paper: paper,
+        src: src,
+        strokes: strokes.map((s) => s.copyWithPoints(List.of(s.pts), newId())).toList(),
+        items: items.map((i) => i.copyWith(id: newId())).toList(),
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -224,7 +244,9 @@ class PageModel {
         'pi': pdfIndex,
         'tp': template.name,
         'pa': paper,
+        'src': src,
         's': strokes.map((s) => s.toJson()).toList(),
+        'it': items.map((i) => i.toJson()).toList(),
       };
 
   factory PageModel.fromJson(Map<String, dynamic> j) => PageModel(
@@ -235,9 +257,87 @@ class PageModel {
         pdfIndex: (j['pi'] as num?)?.toInt() ?? 0,
         template: PageTemplateInfo.fromName(j['tp'] as String?),
         paper: (j['pa'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        src: j['src'] as String? ?? 'source.pdf',
         strokes: ((j['s'] as List?) ?? [])
             .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
+        items: ((j['it'] as List?) ?? [])
+            .map((e) => PageItem.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+/// Elemento posizionato sulla pagina: casella di testo, immagine, video o nota vocale.
+class PageItem {
+  PageItem({
+    required this.id,
+    required this.kind,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    this.text = '',
+    this.fontSize = 14,
+    this.color = 0xFF111111,
+    this.file = '',
+    this.duration = 0,
+  });
+
+  final String id;
+
+  /// 'text', 'image', 'video', 'audio'
+  final String kind;
+  double x, y, w, h;
+  String text;
+  double fontSize;
+  int color;
+
+  /// Nome del file nella cartella del quaderno (immagini, video, audio).
+  String file;
+
+  /// Durata in millisecondi (audio/video).
+  int duration;
+
+  PageItem copyWith({String? id}) => PageItem(
+        id: id ?? this.id,
+        kind: kind,
+        x: x,
+        y: y,
+        w: w,
+        h: h,
+        text: text,
+        fontSize: fontSize,
+        color: color,
+        file: file,
+        duration: duration,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'k': kind,
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+        't': text,
+        'fs': fontSize,
+        'c': color,
+        'f': file,
+        'd': duration,
+      };
+
+  factory PageItem.fromJson(Map<String, dynamic> j) => PageItem(
+        id: j['id'] as String,
+        kind: j['k'] as String? ?? 'text',
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        w: (j['w'] as num).toDouble(),
+        h: (j['h'] as num).toDouble(),
+        text: j['t'] as String? ?? '',
+        fontSize: (j['fs'] as num?)?.toDouble() ?? 14,
+        color: (j['c'] as num?)?.toInt() ?? 0xFF111111,
+        file: j['f'] as String? ?? '',
+        duration: (j['d'] as num?)?.toInt() ?? 0,
       );
 }
 

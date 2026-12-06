@@ -1,13 +1,25 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 import 'editor_controller.dart';
+import 'export.dart';
+import 'media_cache.dart';
 import 'models.dart';
 import 'page_canvas.dart';
-import 'pdf_cache.dart';
+import 'pages_screen.dart';
 import 'storage.dart';
 import 'tool_sheets.dart';
+
+/// Progetto Claude dedicato all'app, per le modifiche più impegnative.
+const String claudeProjectUrl =
+    'https://claude.ai/project/01a24c12-1175-7187-8d6f-846f5026922f';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.notebookId});
@@ -19,7 +31,8 @@ class EditorScreen extends StatefulWidget {
 
 class _EditorScreenState extends State<EditorScreen> {
   EditorController? _ctl;
-  PdfPageCache? _cache;
+  MediaCache? _media;
+  bool _busy = false;
   String? _error;
 
   final TransformationController _tc = TransformationController();
@@ -47,16 +60,12 @@ class _EditorScreenState extends State<EditorScreen> {
       final nb = await Storage.instance.load(widget.notebookId);
       final ctl = EditorController(nb);
       await ctl.loadSettings();
-      PdfPageCache? cache;
-      if (nb.hasPdf) {
-        cache = PdfPageCache(await Storage.instance.pdfPathOf(nb.id));
-        cache.open();
-      }
+      final media = MediaCache((await Storage.instance.dirOf(nb.id)).path);
       ctl.addListener(_onCtl);
       if (!mounted) return;
       setState(() {
         _ctl = ctl;
-        _cache = cache;
+        _media = media;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _onTransform());
     } catch (e) {
@@ -77,7 +86,7 @@ class _EditorScreenState extends State<EditorScreen> {
       ctl.removeListener(_onCtl);
       ctl.saveNow().whenComplete(ctl.dispose);
     }
-    _cache?.dispose();
+    _media?.dispose();
     super.dispose();
   }
 
@@ -148,6 +157,11 @@ class _EditorScreenState extends State<EditorScreen> {
             onPressed: ctl.canRedo ? ctl.redo : null,
           ),
           IconButton(
+            tooltip: 'Inserisci foto, video…',
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            onPressed: _insertMenu,
+          ),
+          IconButton(
             tooltip: 'Aggiungi pagina',
             icon: const Icon(Icons.note_add_outlined),
             onPressed: () => _addPage(withTemplate: false),
@@ -155,6 +169,14 @@ class _EditorScreenState extends State<EditorScreen> {
           PopupMenuButton<String>(
             onSelected: _menu,
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'pages', child: Text('Pagine…')),
+              const PopupMenuItem(
+                  value: 'export', child: Text('Esporta / condividi PDF')),
+              const PopupMenuItem(
+                  value: 'claude', child: Text('Invia a Claude')),
+              const PopupMenuItem(
+                  value: 'project', child: Text('Apri il progetto in Claude')),
+              const PopupMenuDivider(),
               const PopupMenuItem(
                   value: 'addT', child: Text('Aggiungi pagina con modello…')),
               if (!nb.pages[_current.clamp(0, nb.pages.length - 1)].isPdf)
@@ -164,6 +186,11 @@ class _EditorScreenState extends State<EditorScreen> {
                   value: 'delete', child: Text('Elimina questa pagina')),
               const PopupMenuDivider(),
               CheckedPopupMenuItem(
+                value: 'shapes',
+                checked: ctl.shapeRecognition,
+                child: const Text('Forme automatiche'),
+              ),
+              CheckedPopupMenuItem(
                 value: 'finger',
                 checked: ctl.fingerDraw,
                 child: const Text('Scrivi anche con il dito'),
@@ -172,10 +199,19 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet),
-          Expanded(child: _viewer(ctl)),
+          Column(
+            children: [
+              _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet),
+              Expanded(child: _viewer(ctl)),
+            ],
+          ),
+          if (_busy)
+            const ColoredBox(
+              color: Colors.black26,
+              child: Center(child: CircularProgressIndicator()),
+            ),
         ],
       ),
     );
@@ -223,7 +259,8 @@ class _EditorScreenState extends State<EditorScreen> {
                         displayWidth: baseW,
                         visible: _visible.contains(i),
                         zoom: _zoom,
-                        cache: _cache,
+                        media: _media!,
+                        onOpenItem: _openItem,
                       ),
                     ),
                 ],
@@ -334,6 +371,28 @@ class _EditorScreenState extends State<EditorScreen> {
         );
         if (ok == true) ctl.deletePage(idx);
         break;
+      case 'pages':
+        await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PagesScreen(ctl: ctl, media: _media!)));
+        setState(() {});
+        break;
+      case 'export':
+        await _export(forClaude: false);
+        break;
+      case 'claude':
+        await _export(forClaude: true);
+        break;
+      case 'project':
+        await launchUrl(Uri.parse(claudeProjectUrl),
+            mode: LaunchMode.externalApplication);
+        break;
+      case 'shapes':
+        ctl.shapeRecognition = !ctl.shapeRecognition;
+        ctl.settingsChanged();
+        _snack(ctl.shapeRecognition
+            ? 'Forme automatiche attive: tieni ferma la penna a fine tratto'
+            : 'Forme automatiche disattivate');
+        break;
       case 'finger':
         ctl.fingerDraw = !ctl.fingerDraw;
         ctl.settingsChanged();
@@ -341,6 +400,150 @@ class _EditorScreenState extends State<EditorScreen> {
             ? 'Ora scrivi anche con il dito (usa la mano per scorrere)'
             : 'Solo penna: con il dito scorri e ingrandisci');
         break;
+    }
+  }
+
+  Future<void> _export({required bool forClaude}) async {
+    final ctl = _ctl!;
+    setState(() => _busy = true);
+    try {
+      await ctl.saveNow();
+      final path = await PdfExporter.export(ctl.notebook);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await Share.shareXFiles(
+        [XFile(path, mimeType: 'application/pdf')],
+        subject: ctl.notebook.title,
+        text: forClaude
+            ? 'Quaderno "${ctl.notebook.title}" da App Studio'
+            : null,
+      );
+      if (forClaude) {
+        _snack('Scegli Claude nel menu di condivisione');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      _snack('Esportazione non riuscita: $e');
+    }
+  }
+
+  void _insertMenu() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Foto dalla galleria'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _insertImage(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Scatta una foto'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _insertImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Video'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _insertVideo();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.text_fields),
+              title: const Text('Casella di testo'),
+              subtitle: const Text('Poi tocca la pagina dove vuoi scrivere'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _ctl!.setTool(Tool.text);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  PageModel get _currentPage {
+    final nb = _ctl!.notebook;
+    return nb.pages[_current.clamp(0, nb.pages.length - 1)];
+  }
+
+  Future<void> _insertImage(ImageSource src) async {
+    final ctl = _ctl!;
+    final x = await ImagePicker().pickImage(source: src, maxWidth: 2400, imageQuality: 88);
+    if (x == null) return;
+    final name = await Storage.instance.addMedia(ctl.notebook.id, x.path, 'img');
+    final bytes = await File(x.path).readAsBytes();
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final iw = frame.image.width.toDouble(), ih = frame.image.height.toDouble();
+    frame.image.dispose();
+    final page = _currentPage;
+    final w = page.w * 0.6;
+    final h = w * ih / iw;
+    ctl.addItem(
+      page,
+      PageItem(
+        id: newId(),
+        kind: 'image',
+        x: (page.w - w) / 2,
+        y: math.max(20, (page.h - h) / 3),
+        w: w,
+        h: h,
+        file: name,
+      ),
+    );
+    ctl.setTool(Tool.lasso);
+    _snack('Foto inserita: con il lazo puoi spostarla e ridimensionarla');
+  }
+
+  Future<void> _insertVideo() async {
+    final ctl = _ctl!;
+    final x = await ImagePicker().pickVideo(source: ImageSource.gallery);
+    if (x == null) return;
+    setState(() => _busy = true);
+    try {
+      final name = await Storage.instance.addMedia(ctl.notebook.id, x.path, 'vid');
+      final page = _currentPage;
+      final w = page.w * 0.6;
+      final h = w * 9 / 16;
+      ctl.addItem(
+        page,
+        PageItem(
+          id: newId(),
+          kind: 'video',
+          x: (page.w - w) / 2,
+          y: math.max(20, (page.h - h) / 3),
+          w: w,
+          h: h,
+          file: name,
+        ),
+      );
+      _snack('Video inserito: toccalo con il dito per guardarlo');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openItem(PageModel page, PageItem it) async {
+    final dir = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
+    if (!mounted) return;
+    if (it.kind == 'video') {
+      await showDialog(
+        context: context,
+        builder: (_) => _VideoDialog(path: '$dir/${it.file}'),
+      );
     }
   }
 
@@ -437,6 +640,8 @@ class _Toolbar extends StatelessWidget {
                     context, ctl, ctl.highlighterSlots[ctl.highlighterIndex])),
             toolBtn(Tool.eraser, Icons.cleaning_services_outlined, 'Gomma',
                 again: onEraserSheet),
+            toolBtn(Tool.lasso, Icons.highlight_alt, 'Lazo'),
+            toolBtn(Tool.text, Icons.text_fields, 'Testo'),
             toolBtn(Tool.hand, Icons.pan_tool_outlined, 'Sposta'),
             const VerticalDivider(width: 16, indent: 12, endIndent: 12),
             for (var i = 0; i < slots.length; i++)
@@ -499,6 +704,20 @@ class _Toolbar extends StatelessWidget {
                   onPressed: onEraserSheet,
                 ),
               ),
+            if (ctl.tool == Tool.lasso)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text('Cerchia per selezionare, poi trascina o usa la maniglia'),
+                ),
+              ),
+            if (ctl.tool == Tool.text)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text('Tocca la pagina per scrivere, tocca un testo per modificarlo'),
+                ),
+              ),
             if (ctl.tool == Tool.hand)
               const Center(
                 child: Padding(
@@ -553,6 +772,79 @@ class _SlotButton extends StatelessWidget {
           child: Icon(icon,
               size: 18, color: light ? Colors.black87 : Colors.white),
         ),
+      ),
+    );
+  }
+}
+
+
+class _VideoDialog extends StatefulWidget {
+  const _VideoDialog({required this.path});
+  final String path;
+
+  @override
+  State<_VideoDialog> createState() => _VideoDialogState();
+}
+
+class _VideoDialogState extends State<_VideoDialog> {
+  late final VideoPlayerController _vc =
+      VideoPlayerController.file(File(widget.path));
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _vc.initialize().then((_) {
+      if (!mounted) return;
+      setState(() => _ready = true);
+      _vc.play();
+    });
+    _vc.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _vc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: const EdgeInsets.all(12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_ready)
+            AspectRatio(
+              aspectRatio: _vc.value.aspectRatio,
+              child: VideoPlayer(_vc),
+            )
+          else
+            const SizedBox(
+                height: 200,
+                child: Center(child: CircularProgressIndicator())),
+          if (_ready) VideoProgressIndicator(_vc, allowScrubbing: true),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                color: Colors.white,
+                icon: Icon(_vc.value.isPlaying ? Icons.pause : Icons.play_arrow),
+                onPressed: () =>
+                    _vc.value.isPlaying ? _vc.pause() : _vc.play(),
+              ),
+              IconButton(
+                color: Colors.white,
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

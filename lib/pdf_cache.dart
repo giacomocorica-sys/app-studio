@@ -16,7 +16,8 @@ class PdfPageCache extends ChangeNotifier {
 
   final LinkedHashMap<String, ui.Image> _images = LinkedHashMap();
   final Set<String> _pending = {};
-  static const int _maxImages = 10;
+  static const int _maxImages = 40;
+  static const int _maxPixels = 40000000;
 
   static const List<int> _buckets = [500, 900, 1400, 2000, 2800, 3600];
 
@@ -97,7 +98,9 @@ class PdfPageCache extends ChangeNotifier {
   }
 
   void _evict() {
-    while (_images.length > _maxImages) {
+    int total() => _images.values.fold(0, (a, i) => a + i.width * i.height);
+    while (_images.length > 1 &&
+        (_images.length > _maxImages || total() > _maxPixels)) {
       final k = _images.keys.first;
       _images.remove(k)?.dispose();
     }

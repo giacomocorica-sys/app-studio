@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -5,11 +6,14 @@ import 'package:flutter/material.dart';
 
 import 'editor_controller.dart';
 import 'ink_renderer.dart';
+import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
+import 'shapes.dart';
+import 'tool_sheets.dart';
 
-/// Una pagina del quaderno: sfondo (PDF o modello), tratti salvati,
-/// tratto in corso e gomma.
+/// Una pagina del quaderno: sfondo (PDF o modello), tratti, elementi,
+/// tratto in corso, gomma, lazo e testo.
 class PageCanvas extends StatefulWidget {
   const PageCanvas({
     super.key,
@@ -18,7 +22,8 @@ class PageCanvas extends StatefulWidget {
     required this.displayWidth,
     required this.visible,
     required this.zoom,
-    required this.cache,
+    required this.media,
+    required this.onOpenItem,
   });
 
   final PageModel page;
@@ -26,17 +31,19 @@ class PageCanvas extends StatefulWidget {
   final double displayWidth;
   final bool visible;
   final double zoom;
-  final PdfPageCache? cache;
+  final MediaCache media;
+  final void Function(PageModel page, PageItem item) onOpenItem;
 
   @override
   State<PageCanvas> createState() => _PageCanvasState();
 }
 
-enum _Mode { none, ink, erase }
+enum _Mode { none, ink, erase, lasso, move, scale, text }
 
 class _PageCanvasState extends State<PageCanvas> {
   final ValueNotifier<Stroke?> _live = ValueNotifier(null);
   final ValueNotifier<Offset?> _eraserCursor = ValueNotifier(null);
+  final ValueNotifier<List<Offset>> _lasso = ValueNotifier(const []);
 
   _Mode _mode = _Mode.none;
   List<double> _pts = [];
@@ -45,14 +52,38 @@ class _PageCanvasState extends State<PageCanvas> {
   List<Stroke>? _eraseBefore;
   Offset? _lastErase;
 
+  Timer? _holdTimer;
+  Offset? _holdAnchor;
+  bool _shapeLocked = false;
+
+  Set<String> _selStrokes = {};
+  Set<String> _selItems = {};
+  Rect? _selBounds;
+  Offset? _dragStart;
+  PageSnap? _dragBase;
+  Rect? _dragBounds;
+
   PageModel get page => widget.page;
   EditorController get ctl => widget.controller;
   double get _toPage => page.w / widget.displayWidth;
+  double get _pxToPage => _toPage / widget.zoom;
+
+  @override
+  void didUpdateWidget(covariant PageCanvas old) {
+    super.didUpdateWidget(old);
+    if (ctl.tool != Tool.lasso && _selBounds != null) {
+      _selStrokes = {};
+      _selItems = {};
+      _selBounds = null;
+    }
+  }
 
   @override
   void dispose() {
+    _holdTimer?.cancel();
     _live.dispose();
     _eraserCursor.dispose();
+    _lasso.dispose();
     super.dispose();
   }
 
@@ -65,7 +96,10 @@ class _PageCanvasState extends State<PageCanvas> {
         e.kind == PointerDeviceKind.invertedStylus;
     if (isStylus) return true;
     if (e.kind == PointerDeviceKind.mouse) return true;
-    if (ctl.fingerDraw && e.kind == PointerDeviceKind.touch) return true;
+    if (e.kind == PointerDeviceKind.touch) {
+      if (ctl.fingerDraw) return true;
+      if (ctl.tool == Tool.lasso || ctl.tool == Tool.text) return true;
+    }
     return false;
   }
 
@@ -90,53 +124,114 @@ class _PageCanvasState extends State<PageCanvas> {
   Offset _pagePos(Offset local) => local * _toPage;
 
   void _onStart(PointerDownEvent e) {
+    final pos = _pagePos(e.localPosition);
     if (_wantsEraser(e)) {
       _mode = _Mode.erase;
       _eraseBefore = List<Stroke>.from(page.strokes);
       _lastErase = null;
-      _erase(_pagePos(e.localPosition));
+      _erase(pos);
       _eraserCursor.value = e.localPosition;
+      return;
+    }
+    if (ctl.tool == Tool.lasso) {
+      _lassoStart(pos);
+      return;
+    }
+    if (ctl.tool == Tool.text) {
+      _mode = _Mode.text;
       return;
     }
     _mode = _Mode.ink;
     _preset = ctl.activePreset.copy();
     _t0 = e.timeStamp.inMilliseconds;
     _pts = [];
+    _live.value = null;
+    _shapeLocked = false;
+    _holdAnchor = e.localPosition;
     _addPoint(e);
+    _armHold();
   }
 
   void _onUpdate(PointerEvent e) {
-    if (_mode == _Mode.erase) {
-      _erase(_pagePos(e.localPosition));
-      _eraserCursor.value = e.localPosition;
-    } else if (_mode == _Mode.ink) {
-      _addPoint(e);
+    final pos = _pagePos(e.localPosition);
+    switch (_mode) {
+      case _Mode.erase:
+        _erase(pos);
+        _eraserCursor.value = e.localPosition;
+        break;
+      case _Mode.ink:
+        if (_shapeLocked) return;
+        _addPoint(e);
+        final a = _holdAnchor;
+        if (a == null || (e.localPosition - a).distance > 3) {
+          _holdAnchor = e.localPosition;
+          _armHold();
+        }
+        break;
+      case _Mode.lasso:
+        _lasso.value = [..._lasso.value, pos];
+        break;
+      case _Mode.move:
+      case _Mode.scale:
+        _dragUpdate(pos);
+        break;
+      default:
+        break;
     }
   }
 
   void _onEnd() {
-    if (_mode == _Mode.erase) {
-      final before = _eraseBefore;
-      if (before != null && !_sameList(before, page.strokes)) {
-        ctl.replaceStrokes(page, before, List<Stroke>.from(page.strokes));
-      }
-      _eraseBefore = null;
-      _eraserCursor.value = null;
-    } else if (_mode == _Mode.ink) {
-      final s = _live.value;
-      if (s != null && s.length > 0) ctl.addStroke(page, s);
-      _live.value = null;
+    _holdTimer?.cancel();
+    switch (_mode) {
+      case _Mode.erase:
+        final before = _eraseBefore;
+        if (before != null && !_sameList(before, page.strokes)) {
+          ctl.replaceStrokes(page, before, List<Stroke>.from(page.strokes));
+        }
+        _eraseBefore = null;
+        _eraserCursor.value = null;
+        break;
+      case _Mode.ink:
+        final s = _live.value;
+        if (s != null && s.length > 0) ctl.addStroke(page, s);
+        _live.value = null;
+        break;
+      case _Mode.lasso:
+        _lassoEnd();
+        break;
+      case _Mode.move:
+      case _Mode.scale:
+        _dragEnd();
+        break;
+      default:
+        break;
     }
+    if (_mode != _Mode.text) _mode = _Mode.none;
+  }
+
+  void _onTap(Offset local) {
+    if (_mode != _Mode.text) return;
     _mode = _Mode.none;
+    _textTap(_pagePos(local));
   }
 
   void _onCancel() {
+    _holdTimer?.cancel();
     if (_mode == _Mode.erase) {
       final before = _eraseBefore;
       if (before != null) ctl.previewStrokes(page, before);
       _eraserCursor.value = null;
     }
+    if (_mode == _Mode.move || _mode == _Mode.scale) {
+      final base = _dragBase;
+      if (base != null) {
+        page.strokes = List.of(base.strokes);
+        page.items = base.items.map((i) => i.copyWith()).toList();
+        ctl.preview(page);
+      }
+    }
     _live.value = null;
+    _lasso.value = const [];
     _mode = _Mode.none;
   }
 
@@ -148,17 +243,20 @@ class _PageCanvasState extends State<PageCanvas> {
     final straight =
         preset.type == PenType.highlighter && ctl.highlighterStraight;
     if (straight && _pts.length >= Stroke.stride) {
-      // Linea dritta: tengo solo il primo e l'ultimo punto.
       _pts = [..._pts.sublist(0, Stroke.stride), pos.dx, pos.dy, p, e.tilt, t];
     } else {
       if (_pts.length >= Stroke.stride) {
         final lx = _pts[_pts.length - Stroke.stride];
         final ly = _pts[_pts.length - Stroke.stride + 1];
-        final d = (Offset(lx, ly) - pos).distance;
-        if (d < 0.25 * _toPage) return; // punti troppo vicini
+        if ((Offset(lx, ly) - pos).distance < 0.25 * _toPage) return;
       }
       _pts.addAll([pos.dx, pos.dy, p, e.tilt, t]);
     }
+    _publishLive();
+  }
+
+  void _publishLive() {
+    final preset = _preset!;
     _live.value = Stroke(
       id: _live.value?.id ?? newId(),
       type: preset.type,
@@ -170,10 +268,42 @@ class _PageCanvasState extends State<PageCanvas> {
   }
 
   // ---------------------------------------------------------------------------
+  // Forme automatiche: tieni ferma la penna a fine tratto
+
+  void _armHold() {
+    _holdTimer?.cancel();
+    if (!ctl.shapeRecognition) return;
+    _holdTimer = Timer(const Duration(milliseconds: 650), _snapShape);
+  }
+
+  void _snapShape() {
+    if (_mode != _Mode.ink || _shapeLocked) return;
+    final n = _pts.length ~/ Stroke.stride;
+    if (n < 6) return;
+    final offs = [
+      for (var i = 0; i < n; i++)
+        Offset(_pts[i * Stroke.stride], _pts[i * Stroke.stride + 1])
+    ];
+    final shape = ShapeRecognizer.recognize(offs);
+    if (shape == null) return;
+    double pSum = 0;
+    for (var i = 0; i < n; i++) {
+      pSum += _pts[i * Stroke.stride + 2];
+    }
+    final p = (pSum / n).clamp(0.3, 0.8);
+    final out = <double>[];
+    for (var i = 0; i < shape.length; i++) {
+      out.addAll([shape[i].dx, shape[i].dy, p, 0, i * 4.0]);
+    }
+    _pts = out;
+    _shapeLocked = true;
+    _publishLive();
+  }
+
+  // ---------------------------------------------------------------------------
   // Gomma
 
-  double get _eraserRadius =>
-      (ctl.eraserSize / 2) / (widget.displayWidth / page.w * widget.zoom);
+  double get _eraserRadius => (ctl.eraserSize / 2) * _pxToPage;
 
   void _erase(Offset p) {
     final last = _lastErase;
@@ -213,7 +343,7 @@ class _PageCanvasState extends State<PageCanvas> {
       if (ctl.eraserMode == EraserMode.stroke) {
         if (_hits(s, p, r)) {
           out ??= strokes.sublist(0, i);
-          continue; // rimosso
+          continue;
         }
         out?.add(s);
       } else {
@@ -249,7 +379,6 @@ class _PageCanvasState extends State<PageCanvas> {
     return false;
   }
 
-  /// Divide il tratto togliendo i punti sotto la gomma. null = nessuna modifica.
   List<Stroke>? _split(Stroke s, Offset p, double r) {
     final rr = r + s.width / 2;
     final keep = List<bool>.generate(
@@ -289,6 +418,357 @@ class _PageCanvasState extends State<PageCanvas> {
   }
 
   // ---------------------------------------------------------------------------
+  // Lazo
+
+  double get _handleR => 16 * _pxToPage;
+
+  void _lassoStart(Offset pos) {
+    final b = _selBounds;
+    if (b != null) {
+      if ((pos - b.bottomRight).distance <= _handleR * 1.6) {
+        _mode = _Mode.scale;
+      } else if (b.inflate(_handleR * 0.5).contains(pos)) {
+        _mode = _Mode.move;
+      }
+      if (_mode == _Mode.scale || _mode == _Mode.move) {
+        _dragStart = pos;
+        _dragBase = ctl.snap(page);
+        _dragBounds = b;
+        return;
+      }
+    }
+    _clearSelection();
+    _mode = _Mode.lasso;
+    _lasso.value = [pos];
+  }
+
+  void _lassoEnd() {
+    final poly = _lasso.value;
+    _lasso.value = const [];
+    if (poly.length < 3) {
+      _clearSelection();
+      return;
+    }
+    final selS = <String>{};
+    for (final s in page.strokes) {
+      var inside = 0;
+      for (var i = 0; i < s.length; i++) {
+        if (_inPoly(Offset(s.x(i), s.y(i)), poly)) inside++;
+      }
+      if (s.length > 0 && inside / s.length >= 0.5) selS.add(s.id);
+    }
+    final selI = <String>{};
+    for (final it in page.items) {
+      if (_inPoly(Offset(it.x + it.w / 2, it.y + it.h / 2), poly)) selI.add(it.id);
+    }
+    setState(() {
+      _selStrokes = selS;
+      _selItems = selI;
+      _selBounds = _computeBounds();
+    });
+  }
+
+  Rect? _computeBounds() {
+    Rect? r;
+    for (final s in page.strokes) {
+      if (!_selStrokes.contains(s.id)) continue;
+      final b = s.bounds();
+      final rect = Rect.fromLTRB(b[0], b[1], b[2], b[3]);
+      r = r == null ? rect : r.expandToInclude(rect);
+    }
+    for (final it in page.items) {
+      if (!_selItems.contains(it.id)) continue;
+      final rect = Rect.fromLTWH(it.x, it.y, it.w, it.h);
+      r = r == null ? rect : r.expandToInclude(rect);
+    }
+    return r;
+  }
+
+  void _clearSelection() {
+    if (_selBounds == null && _selStrokes.isEmpty && _selItems.isEmpty) return;
+    setState(() {
+      _selStrokes = {};
+      _selItems = {};
+      _selBounds = null;
+    });
+  }
+
+  static bool _inPoly(Offset p, List<Offset> poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      final a = poly[i], b = poly[j];
+      if ((a.dy > p.dy) != (b.dy > p.dy) &&
+          p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  void _dragUpdate(Offset pos) {
+    final base = _dragBase!, b0 = _dragBounds!, start = _dragStart!;
+    Offset Function(Offset) f;
+    double ws = 1;
+    if (_mode == _Mode.move) {
+      final d = pos - start;
+      f = (o) => o + d;
+    } else {
+      final w0 = math.max(1.0, b0.width), h0 = math.max(1.0, b0.height);
+      final sc = math
+          .max((pos.dx - b0.left) / w0, (pos.dy - b0.top) / h0)
+          .clamp(0.1, 10.0);
+      ws = sc;
+      f = (o) => b0.topLeft + (o - b0.topLeft) * sc;
+    }
+    page.strokes = [
+      for (final s in base.strokes)
+        _selStrokes.contains(s.id) ? _transformStroke(s, f, ws) : s
+    ];
+    page.items = [
+      for (final it in base.items)
+        _selItems.contains(it.id) ? _transformItem(it, f, ws) : it.copyWith()
+    ];
+    ctl.preview(page);
+    setState(() => _selBounds = _computeBounds());
+  }
+
+  void _dragEnd() {
+    final base = _dragBase;
+    if (base != null) ctl.commit(page, base);
+    _dragBase = null;
+    setState(() => _selBounds = _computeBounds());
+  }
+
+  static Stroke _transformStroke(
+      Stroke s, Offset Function(Offset) f, double widthScale) {
+    final pts = List<double>.from(s.pts);
+    for (var i = 0; i < s.length; i++) {
+      final o = f(Offset(pts[i * Stroke.stride], pts[i * Stroke.stride + 1]));
+      pts[i * Stroke.stride] = o.dx;
+      pts[i * Stroke.stride + 1] = o.dy;
+    }
+    return Stroke(
+      id: s.id,
+      type: s.type,
+      color: s.color,
+      width: s.width * widthScale,
+      opacity: s.opacity,
+      pts: pts,
+    );
+  }
+
+  static PageItem _transformItem(
+      PageItem it, Offset Function(Offset) f, double scale) {
+    final tl = f(Offset(it.x, it.y));
+    return it.copyWith()
+      ..x = tl.dx
+      ..y = tl.dy
+      ..w = it.w * scale
+      ..h = it.h * scale
+      ..fontSize = it.fontSize * scale;
+  }
+
+  void _deleteSelection() {
+    final before = ctl.snap(page);
+    page.strokes =
+        page.strokes.where((s) => !_selStrokes.contains(s.id)).toList();
+    page.items = page.items.where((i) => !_selItems.contains(i.id)).toList();
+    ctl.commit(page, before);
+    _clearSelection();
+  }
+
+  void _duplicateSelection() {
+    final before = ctl.snap(page);
+    final d = Offset(16 * _pxToPage, 16 * _pxToPage);
+    final newS = <String>{}, newI = <String>{};
+    final addS = <Stroke>[];
+    for (final s in page.strokes) {
+      if (!_selStrokes.contains(s.id)) continue;
+      final moved = _transformStroke(s, (o) => o + d, 1);
+      final copy = moved.copyWithPoints(moved.pts, newId());
+      newS.add(copy.id);
+      addS.add(copy);
+    }
+    final addI = <PageItem>[];
+    for (final it in page.items) {
+      if (!_selItems.contains(it.id)) continue;
+      final c = it.copyWith(id: newId())
+        ..x = it.x + d.dx
+        ..y = it.y + d.dy;
+      newI.add(c.id);
+      addI.add(c);
+    }
+    page.strokes = [...page.strokes, ...addS];
+    page.items = [...page.items, ...addI];
+    ctl.commit(page, before);
+    setState(() {
+      _selStrokes = newS;
+      _selItems = newI;
+      _selBounds = _computeBounds();
+    });
+  }
+
+  Future<void> _recolorSelection() async {
+    final c = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Colore della selezione'),
+        content: SizedBox(
+          width: 360,
+          child: ColorChooser(
+            selected: 0,
+            recent: ctl.recentColors,
+            initialCategory: 2,
+            onSelected: (v) => Navigator.pop(ctx, v),
+          ),
+        ),
+      ),
+    );
+    if (c == null) return;
+    final before = ctl.snap(page);
+    page.strokes = [
+      for (final s in page.strokes)
+        _selStrokes.contains(s.id)
+            ? Stroke(
+                id: s.id,
+                type: s.type,
+                color: c,
+                width: s.width,
+                opacity: s.opacity,
+                pts: s.pts)
+            : s
+    ];
+    page.items = [
+      for (final it in page.items)
+        _selItems.contains(it.id) && it.kind == 'text'
+            ? (it.copyWith()..color = c)
+            : it
+    ];
+    ctl.commit(page, before);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Testo
+
+  void _textTap(Offset pos) {
+    PageItem? hit;
+    for (final it in page.items.reversed) {
+      if (it.kind == 'text' &&
+          Rect.fromLTWH(it.x, it.y, it.w, it.h).inflate(4).contains(pos)) {
+        hit = it;
+        break;
+      }
+    }
+    _editText(hit, pos);
+  }
+
+  Future<void> _editText(PageItem? existing, Offset pos) async {
+    final c = TextEditingController(text: existing?.text ?? '');
+    var size = existing?.fontSize ?? ctl.textSize;
+    var color = existing?.color ?? ctl.textColor;
+    const colors = [
+      0xFF111111, 0xFF1E4FD8, 0xFFD62828, 0xFF1E8C3A,
+      0xFF6F2DBD, 0xFFF07800, 0xFF14213D,
+    ];
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'Nuovo testo' : 'Modifica testo'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: c,
+                  autofocus: true,
+                  maxLines: 6,
+                  minLines: 2,
+                  decoration:
+                      const InputDecoration(border: OutlineInputBorder()),
+                ),
+                Row(
+                  children: [
+                    const Text('Dimensione'),
+                    Expanded(
+                      child: Slider(
+                        value: size.clamp(6.0, 60.0),
+                        min: 6,
+                        max: 60,
+                        onChanged: (v) => setS(() => size = v),
+                      ),
+                    ),
+                    Text(size.round().toString()),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final col in colors)
+                      GestureDetector(
+                        onTap: () => setS(() => color = col),
+                        child: CircleAvatar(
+                          radius: 14,
+                          backgroundColor: Color(col),
+                          child: color == col
+                              ? const Icon(Icons.check,
+                                  size: 16, color: Colors.white)
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, '\u0000delete'),
+                child: const Text('Elimina'),
+              ),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Annulla')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, c.text),
+                child: const Text('Fatto')),
+          ],
+        ),
+      ),
+    );
+    if (res == null) return;
+    if (res == '\u0000delete' || res.trim().isEmpty) {
+      if (existing != null) ctl.removeItem(page, existing.id);
+      return;
+    }
+    ctl.textSize = size;
+    ctl.textColor = color;
+    ctl.settingsChanged();
+    final maxW = existing?.w ??
+        math.max(80.0, math.min(page.w - pos.dx - 16, 360.0));
+    final tp = TextPainter(
+      text: TextSpan(
+          text: res, style: TextStyle(fontSize: size, color: Color(color))),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: maxW);
+    final w = existing?.w ?? math.min(maxW, tp.width + 4);
+    final item = (existing?.copyWith() ??
+        PageItem(id: newId(), kind: 'text', x: pos.dx, y: pos.dy, w: w, h: 0))
+      ..text = res
+      ..fontSize = size
+      ..color = color
+      ..w = w
+      ..h = tp.height + 4;
+    if (existing == null) {
+      ctl.addItem(page, item);
+    } else {
+      ctl.updateItem(page, item);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -296,9 +776,11 @@ class _PageCanvasState extends State<PageCanvas> {
     final dpr = MediaQuery.of(context).devicePixelRatio;
     final wantPx =
         PdfPageCache.bucketFor(widget.displayWidth * dpr * widget.zoom);
-    if (page.isPdf && widget.visible && widget.cache != null) {
-      widget.cache!.request(page.pdfIndex, wantPx);
+    if (page.isPdf && widget.visible) {
+      widget.media.pdf(page.src).request(page.pdfIndex, wantPx);
     }
+    final k = widget.displayWidth / page.w;
+    final sel = _selBounds;
     return SizedBox(
       width: widget.displayWidth,
       height: h,
@@ -315,7 +797,8 @@ class _PageCanvasState extends State<PageCanvas> {
         child: RawGestureDetector(
           behavior: HitTestBehavior.opaque,
           gestures: {
-            DrawRecognizer: GestureRecognizerFactoryWithHandlers<DrawRecognizer>(
+            DrawRecognizer:
+                GestureRecognizerFactoryWithHandlers<DrawRecognizer>(
               () => DrawRecognizer(),
               (r) {
                 r
@@ -324,21 +807,22 @@ class _PageCanvasState extends State<PageCanvas> {
                   ..onStart = _onStart
                   ..onUpdate = _onUpdate
                   ..onEnd = _onEnd
+                  ..onTap = _onTap
                   ..onCancel = _onCancel;
               },
             ),
           },
           child: Stack(
+            clipBehavior: Clip.none,
             fit: StackFit.expand,
             children: [
               RepaintBoundary(
                 child: CustomPaint(
-                  painter: _PagePainter(
+                  painter: PagePainter(
                     page: page,
                     version: ctl.versionOf(page.id),
-                    strokeCount: page.strokes.length,
                     visible: widget.visible,
-                    cache: widget.cache,
+                    media: widget.media,
                     wantPx: wantPx,
                   ),
                 ),
@@ -347,10 +831,60 @@ class _PageCanvasState extends State<PageCanvas> {
                 painter: _LivePainter(
                   live: _live,
                   cursor: _eraserCursor,
+                  lasso: _lasso,
                   page: page,
                   eraserRadiusPx: ctl.eraserSize / 2 / widget.zoom,
+                  selection: sel,
+                  handleR: 16 / widget.zoom,
                 ),
               ),
+              for (final it in page.items)
+                if (it.kind == 'video' || it.kind == 'audio')
+                  Positioned(
+                    left: it.x * k,
+                    top: it.y * k,
+                    width: it.w * k,
+                    height: it.h * k,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => widget.onOpenItem(page, it),
+                    ),
+                  ),
+              if (sel != null)
+                Positioned(
+                  left: (sel.left * k)
+                      .clamp(0.0, math.max(0.0, widget.displayWidth - 200)),
+                  top: math.max(0.0, sel.top * k - 52 / widget.zoom),
+                  child: Transform.scale(
+                    scale: 1 / widget.zoom,
+                    alignment: Alignment.topLeft,
+                    child: Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(24),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                              tooltip: 'Elimina',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: _deleteSelection),
+                          IconButton(
+                              tooltip: 'Duplica',
+                              icon: const Icon(Icons.copy_all_outlined),
+                              onPressed: _duplicateSelection),
+                          IconButton(
+                              tooltip: 'Colore',
+                              icon: const Icon(Icons.palette_outlined),
+                              onPressed: _recolorSelection),
+                          IconButton(
+                              tooltip: 'Deseleziona',
+                              icon: const Icon(Icons.close),
+                              onPressed: _clearSelection),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -368,16 +902,18 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
   void Function(PointerEvent e)? onUpdate;
   VoidCallback? onEnd;
   VoidCallback? onCancel;
+  void Function(Offset local)? onTap;
 
   static int _activeStylus = 0;
   int? _drawingPointer;
   final Set<int> _ignored = {};
   bool _isStylus = false;
+  Offset? _downLocal;
+  double _moved = 0;
 
   @override
   bool isPointerAllowed(PointerDownEvent event) {
     if (allow?.call(event) ?? false) return true;
-    // Palmo appoggiato mentre si scrive con la penna: lo blocchiamo.
     if (event.kind == PointerDeviceKind.touch &&
         _activeStylus > 0 &&
         (palmGuard?.call() ?? true)) {
@@ -396,6 +932,8 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
       return;
     }
     _drawingPointer = event.pointer;
+    _downLocal = event.localPosition;
+    _moved = 0;
     _isStylus = event.kind == PointerDeviceKind.stylus ||
         event.kind == PointerDeviceKind.invertedStylus;
     if (_isStylus) _activeStylus++;
@@ -413,11 +951,17 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
     }
     if (event.pointer != _drawingPointer) return;
     if (event is PointerMoveEvent) {
+      final d = _downLocal;
+      if (d != null) {
+        _moved = math.max(_moved, (event.localPosition - d).distance);
+      }
       onUpdate?.call(event);
     } else if (event is PointerUpEvent) {
       onUpdate?.call(event);
+      final tap = _moved < 10 ? _downLocal : null;
       _finish();
       onEnd?.call();
+      if (tap != null) onTap?.call(tap);
       stopTrackingPointer(event.pointer);
     } else if (event is PointerCancelEvent) {
       _finish();
@@ -455,29 +999,33 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
 // -----------------------------------------------------------------------------
 // Disegno della pagina
 
-class _PagePainter extends CustomPainter {
-  _PagePainter({
+class PagePainter extends CustomPainter {
+  PagePainter({
     required this.page,
     required this.version,
-    required this.strokeCount,
     required this.visible,
-    required this.cache,
+    required this.media,
     required this.wantPx,
-  }) : super(repaint: cache);
+  }) : super(repaint: media);
 
   final PageModel page;
   final int version;
-  final int strokeCount;
   final bool visible;
-  final PdfPageCache? cache;
+  final MediaCache media;
   final int wantPx;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRect(Offset.zero & size);
-    final s = size.width / page.w;
+    paintPage(canvas, size, page, media, wantPx, visible: visible);
+  }
+
+  /// Disegna una pagina intera; usato anche per le miniature.
+  static void paintPage(
+      Canvas canvas, Size size, PageModel page, MediaCache media, int wantPx,
+      {bool visible = true}) {
     canvas.save();
-    canvas.scale(s);
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(size.width / page.w);
     final pageRect = Rect.fromLTWH(0, 0, page.w, page.h);
     canvas.drawRect(
         pageRect, Paint()..color = Color(page.isPdf ? 0xFFFFFFFF : page.paper));
@@ -486,7 +1034,7 @@ class _PagePainter extends CustomPainter {
       return;
     }
     if (page.isPdf) {
-      final img = cache?.best(page.pdfIndex, wantPx);
+      final img = media.pdf(page.src).best(page.pdfIndex, wantPx);
       if (img != null) {
         canvas.drawImageRect(
           img,
@@ -498,54 +1046,155 @@ class _PagePainter extends CustomPainter {
     } else {
       TemplatePainter.paint(canvas, page.template, page.paper, page.w, page.h);
     }
+    for (final it in page.items) {
+      _paintItem(canvas, it, media);
+    }
     for (final st in page.strokes) {
       InkRenderer.paintStroke(canvas, st);
     }
     canvas.restore();
   }
 
+  static void _paintItem(Canvas canvas, PageItem it, MediaCache media) {
+    final r = Rect.fromLTWH(it.x, it.y, it.w, it.h);
+    switch (it.kind) {
+      case 'text':
+        final tp = TextPainter(
+          text: TextSpan(
+              text: it.text,
+              style: TextStyle(fontSize: it.fontSize, color: Color(it.color))),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: math.max(10, it.w));
+        tp.paint(canvas, Offset(it.x, it.y));
+        break;
+      case 'image':
+        final img = media.image(it.file);
+        if (img == null) {
+          canvas.drawRect(r, Paint()..color = const Color(0x22000000));
+        } else {
+          canvas.drawImageRect(
+            img,
+            Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+            r,
+            Paint()..filterQuality = FilterQuality.medium,
+          );
+        }
+        break;
+      case 'video':
+        final rr = RRect.fromRectAndRadius(r, const Radius.circular(8));
+        canvas.drawRRect(rr, Paint()..color = const Color(0xFF1F2328));
+        _playBadge(canvas, r.center, math.min(r.width, r.height) * 0.18);
+        final tp = TextPainter(
+          text: TextSpan(
+              text: 'Video',
+              style: TextStyle(
+                  fontSize: math.max(8, r.height * 0.08),
+                  color: Colors.white70)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(r.left + 8, r.bottom - tp.height - 6));
+        break;
+      case 'audio':
+        final rr = RRect.fromRectAndRadius(r, Radius.circular(r.height / 2));
+        canvas.drawRRect(rr, Paint()..color = const Color(0xFFFFE9B0));
+        canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0xFFE0A800)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1);
+        _playBadge(canvas, Offset(r.left + r.height / 2, r.center.dy),
+            r.height * 0.32,
+            color: const Color(0xFFE0A800));
+        final secs = (it.duration / 1000).round();
+        final tp = TextPainter(
+          text: TextSpan(
+            text:
+                'Nota vocale  ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+            style: TextStyle(
+                fontSize: r.height * 0.36, color: const Color(0xFF5A4300)),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: math.max(10, r.width - r.height));
+        tp.paint(
+            canvas, Offset(r.left + r.height, r.center.dy - tp.height / 2));
+        break;
+    }
+  }
+
+  static void _playBadge(Canvas canvas, Offset c, double rad,
+      {Color color = const Color(0xCCFFFFFF)}) {
+    canvas.drawCircle(c, rad, Paint()..color = color);
+    final tri = Path()
+      ..moveTo(c.dx - rad * 0.35, c.dy - rad * 0.5)
+      ..lineTo(c.dx + rad * 0.55, c.dy)
+      ..lineTo(c.dx - rad * 0.35, c.dy + rad * 0.5)
+      ..close();
+    canvas.drawPath(tri, Paint()..color = const Color(0xFF1F2328));
+  }
+
   @override
-  bool shouldRepaint(covariant _PagePainter old) =>
+  bool shouldRepaint(covariant PagePainter old) =>
       old.page != page ||
       old.version != version ||
-      old.strokeCount != strokeCount ||
       old.visible != visible ||
-      old.wantPx != wantPx ||
-      old.page.template != page.template ||
-      old.page.paper != page.paper;
+      old.wantPx != wantPx;
 }
 
 class _LivePainter extends CustomPainter {
   _LivePainter({
     required this.live,
     required this.cursor,
+    required this.lasso,
     required this.page,
     required this.eraserRadiusPx,
-  }) : super(repaint: Listenable.merge([live, cursor]));
+    required this.selection,
+    required this.handleR,
+  }) : super(repaint: Listenable.merge([live, cursor, lasso]));
 
   final ValueNotifier<Stroke?> live;
   final ValueNotifier<Offset?> cursor;
+  final ValueNotifier<List<Offset>> lasso;
   final PageModel page;
   final double eraserRadiusPx;
+  final Rect? selection;
+  final double handleR;
+
+  static const Color _accent = Color(0xFF233D9C);
 
   @override
   void paint(Canvas canvas, Size size) {
+    final k = size.width / page.w;
     final s = live.value;
     if (s != null) {
       canvas.save();
       canvas.clipRect(Offset.zero & size);
-      canvas.scale(size.width / page.w);
+      canvas.scale(k);
       InkRenderer.paintStroke(canvas, s);
       canvas.restore();
+    }
+    final l = lasso.value;
+    if (l.length > 1) {
+      final path = Path()..moveTo(l[0].dx * k, l[0].dy * k);
+      for (final p in l.skip(1)) {
+        path.lineTo(p.dx * k, p.dy * k);
+      }
+      _dashed(canvas, path);
+    }
+    final sel = selection;
+    if (sel != null) {
+      final r = Rect.fromLTRB(
+          sel.left * k, sel.top * k, sel.right * k, sel.bottom * k);
+      canvas.drawRect(r, Paint()..color = const Color(0x14233D9C));
+      _dashed(canvas, Path()..addRect(r));
+      canvas.drawCircle(r.bottomRight, handleR, Paint()..color = _accent);
+      canvas.drawCircle(
+          r.bottomRight, handleR * 0.45, Paint()..color = Colors.white);
     }
     final c = cursor.value;
     if (c != null) {
       canvas.drawCircle(
-          c,
-          eraserRadiusPx,
-          Paint()
-            ..color = Colors.white.withOpacity(0.5)
-            ..style = PaintingStyle.fill);
+          c, eraserRadiusPx, Paint()..color = Colors.white.withOpacity(0.5));
       canvas.drawCircle(
           c,
           eraserRadiusPx,
@@ -556,9 +1205,26 @@ class _LivePainter extends CustomPainter {
     }
   }
 
+  static void _dashed(Canvas canvas, Path path) {
+    final paint = Paint()
+      ..color = _accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    for (final m in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < m.length) {
+        canvas.drawPath(m.extractPath(d, math.min(d + 6, m.length)), paint);
+        d += 10;
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _LivePainter old) =>
-      old.page != page || old.eraserRadiusPx != eraserRadiusPx;
+      old.page != page ||
+      old.eraserRadiusPx != eraserRadiusPx ||
+      old.selection != selection ||
+      old.handleR != handleR;
 }
 
 /// Disegna i modelli di pagina (righe, quadretti, puntini, Cornell).
