@@ -8,8 +8,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:xml/xml.dart';
 
 /// Converte un documento Word (.docx) in PDF sul dispositivo: titoli,
-/// paragrafi, grassetto/corsivo, elenchi e tabelle semplici (le immagini
-/// del documento non vengono ancora riportate).
+/// paragrafi, grassetto/corsivo, elenchi, tabelle e immagini (PNG/JPEG).
 class DocxConverter {
   static Future<String> toPdf(String docxPath, String name) async {
     final bytes = await File(docxPath).readAsBytes();
@@ -17,6 +16,16 @@ class DocxConverter {
     final docFile = zip.findFile('word/document.xml');
     if (docFile == null) throw Exception('Il file non sembra un documento Word valido');
     final xml = XmlDocument.parse(utf8.decode(docFile.content as List<int>, allowMalformed: true));
+    // Relazioni: id -> file dell'immagine dentro il documento.
+    final rels = <String, String>{};
+    final relFile = zip.findFile('word/_rels/document.xml.rels');
+    if (relFile != null) {
+      final rx = XmlDocument.parse(utf8.decode(relFile.content as List<int>, allowMalformed: true));
+      for (final r in rx.findAllElements('Relationship')) {
+        final id = r.getAttribute('Id'), target = r.getAttribute('Target');
+        if (id != null && target != null) rels[id] = target.startsWith('/') ? target.substring(1) : 'word/$target';
+      }
+    }
 
     final out = sf.PdfDocument();
     out.pageSettings.size = const Size(595, 842);
@@ -91,7 +100,40 @@ class DocxConverter {
                     : sf.PdfFontStyle.regular);
         ensure(size * 1.6);
         if (size > 11) y += size * 0.4;
-        drawText(isList ? '•  $text' : text, font, indent: isList ? 14 : 0, after: size > 11 ? 8 : 5);
+        if (text.isNotEmpty || node.findAllElements('w:drawing').isEmpty) {
+          drawText(isList ? '•  $text' : text, font, indent: isList ? 14 : 0, after: size > 11 ? 8 : 5);
+        }
+        // Immagini del paragrafo
+        for (final d in node.findAllElements('w:drawing')) {
+          final blip = d.findAllElements('a:blip').firstOrNull;
+          final rid = blip?.getAttribute('r:embed');
+          final path = rid == null ? null : rels[rid];
+          final f = path == null ? null : zip.findFile(path);
+          if (f == null) continue;
+          final low = path!.toLowerCase();
+          if (!(low.endsWith('.png') || low.endsWith('.jpg') || low.endsWith('.jpeg'))) continue;
+          final ext = d.findAllElements('wp:extent').firstOrNull;
+          var w = (double.tryParse(ext?.getAttribute('cx') ?? '') ?? 0) / 12700;
+          var h = (double.tryParse(ext?.getAttribute('cy') ?? '') ?? 0) / 12700;
+          if (w <= 0 || h <= 0) {
+            w = width * 0.6;
+            h = w * 0.66;
+          }
+          if (w > width) {
+            h = h * width / w;
+            w = width;
+          }
+          if (h > pageH) {
+            w = w * pageH / h;
+            h = pageH;
+          }
+          try {
+            final bmp = sf.PdfBitmap(f.content as List<int>);
+            ensure(h + 8);
+            page.graphics.drawImage(bmp, Rect.fromLTWH(0, y, w, h));
+            y += h + 8;
+          } catch (_) {}
+        }
       } else if (node.name.qualified == 'w:tbl') {
         final rows = node.findElements('w:tr').toList();
         if (rows.isEmpty) continue;

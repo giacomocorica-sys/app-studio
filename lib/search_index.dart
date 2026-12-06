@@ -59,6 +59,15 @@ class SearchIndex {
     ink.DigitalInkRecognizer? recognizer;
     TextRecognizer? ocr;
     var changed = false;
+    // Su Windows (senza ML Kit) uso Gemini gratuito per leggere scrittura a mano e scansioni.
+    GeminiClient? gemini;
+    if (!Platform.isAndroid) {
+      final st = await Storage.instance.loadSettings();
+      final key = (st['geminiKey'] as String?)?.trim() ?? '';
+      final model = st['geminiModel'] as String? ?? '';
+      if (key.isNotEmpty && model.isNotEmpty) gemini = GeminiClient(key, model);
+    }
+    var geminiCalls = 0;
     try {
       for (final p in nb.pages) {
         final h = _hash(p);
@@ -87,6 +96,19 @@ class SearchIndex {
         if (p.strokes.isNotEmpty && Platform.isAndroid) {
           recognizer ??= await _recognizer();
           if (recognizer != null) parts.add(await _handwriting(p, recognizer));
+        }
+        final needsVision = !Platform.isAndroid &&
+            (p.strokes.isNotEmpty || (p.isPdf && parts.isEmpty));
+        if (needsVision) {
+          if (gemini == null) continue; // riproverò quando c'è la chiave
+          if (geminiCalls > 0) await Future<void>.delayed(const Duration(seconds: 5));
+          geminiCalls++;
+          try {
+            parts.add(await _geminiRead(p, media, gemini));
+          } catch (e) {
+            debugPrint('Lettura con Gemini rimandata: $e');
+            break; // limite gratuito: continuo la prossima volta
+          }
         }
         idx[p.id] = {'h': h, 't': parts.where((s) => s.trim().isNotEmpty).join('\n')};
         changed = true;
@@ -159,6 +181,27 @@ class SearchIndex {
       } catch (_) {}
     }
     return out.join('\n');
+  }
+
+  static Future<String> _geminiRead(PageModel p, MediaCache media, GeminiClient g) async {
+    final png = await NotebookMaterial.renderPagePng(p, media, 1200);
+    if (png == null) return '';
+    return (await g.generate(
+      system: 'Trascrivi fedelmente tutto il testo visibile nella pagina, compresa la scrittura a mano. '
+          'Rispondi solo con il testo trascritto, senza commenti.',
+      history: [
+        {
+          'role': 'user',
+          'parts': [
+            {'text': 'Trascrivi questa pagina:'},
+            {
+              'inline_data': {'mime_type': 'image/png', 'data': base64Encode(png)}
+            },
+          ]
+        }
+      ],
+    ))
+        .trim();
   }
 
   static Future<String> _ocrPage(PageModel p, MediaCache media, TextRecognizer ocr) async {
