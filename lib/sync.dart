@@ -79,7 +79,7 @@ class SyncService extends ChangeNotifier {
     }
     try {
       await Firebase.initializeApp(
-        options: const FirebaseOptions(
+        options: FirebaseOptions(
           apiKey: FirebaseConfig.apiKey,
           appId: Platform.isWindows ? FirebaseConfig.webAppId : FirebaseConfig.appId,
           messagingSenderId: FirebaseConfig.senderId,
