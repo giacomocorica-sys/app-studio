@@ -320,7 +320,7 @@ class _PageCanvasState extends State<PageCanvas> {
               (r) {
                 r
                   ..allow = _allow
-                  ..palmGuard = () => !ctl.fingerDraw
+                  ..palmGuard = (() => !ctl.fingerDraw)
                   ..onStart = _onStart
                   ..onUpdate = _onUpdate
                   ..onEnd = _onEnd
