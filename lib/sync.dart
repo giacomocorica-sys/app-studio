@@ -19,9 +19,11 @@ import 'storage.dart';
 class FirebaseConfig {
   static const projectId = 'app-studio-197e8';
   static const appId = '1:679838679144:android:f2365f4fb8fb475a703bdd';
+  static const webAppId = '1:679838679144:web:89ec2c4721d4e93a703bdd';
   static const senderId = '679838679144';
-  static const apiKey = String.fromEnvironment('FB_API_KEY');
-  static const webClientId = String.fromEnvironment('FB_WEB_CLIENT_ID');
+  static const apiKey = 'AIzaSyC9IsB_OEW_UK4aZUSbMYrJzfF9jFYEN5M';
+  static const webClientId =
+      '679838679144-c28ug3eos605robjlfjatb9uu4bug3p8.apps.googleusercontent.com';
   static bool get configured => apiKey.isNotEmpty && webClientId.isNotEmpty;
 }
 
@@ -65,6 +67,12 @@ class SyncService extends ChangeNotifier {
   // Avvio e accesso
 
   Future<void> init() async {
+    if (!FirebaseConfig.configured || !(Platform.isAndroid || Platform.isIOS)) {
+      status = Platform.isWindows
+          ? 'Su Windows la sincronizzazione arriva in una prossima versione'
+          : 'Sincronizzazione non configurata';
+      return;
+    }
     if (!FirebaseConfig.configured) {
       status = 'Sincronizzazione non configurata';
       return;
@@ -73,7 +81,7 @@ class SyncService extends ChangeNotifier {
       await Firebase.initializeApp(
         options: const FirebaseOptions(
           apiKey: FirebaseConfig.apiKey,
-          appId: FirebaseConfig.appId,
+          appId: Platform.isWindows ? FirebaseConfig.webAppId : FirebaseConfig.appId,
           messagingSenderId: FirebaseConfig.senderId,
           projectId: FirebaseConfig.projectId,
           storageBucket: '${FirebaseConfig.projectId}.firebasestorage.app',

@@ -67,3 +67,43 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: App Studio ${{ github.run_number }}
           files: AppStudio-${{ github.run_number }}.apk
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.24.5
+          cache: true
+
+      - name: Prepara i file Windows
+        shell: bash
+        run: |
+          flutter create --org it.corica --project-name app_studio --platforms windows --no-pub .
+          rm -rf test
+
+      - name: Compila per Windows
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build windows --release
+
+      - name: Crea lo zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath AppStudio-Windows-${{ github.run_number }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppStudio-Windows-${{ github.run_number }}
+          path: AppStudio-Windows-${{ github.run_number }}.zip
+
+      - name: Pubblica la versione
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: App Studio ${{ github.run_number }}
+          files: AppStudio-Windows-${{ github.run_number }}.zip
