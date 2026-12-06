@@ -15,6 +15,7 @@ import 'package:video_player/video_player.dart';
 import 'editor_controller.dart';
 import 'ai_screen.dart';
 import 'export.dart';
+import 'forms_screen.dart';
 import 'media_cache.dart';
 import 'models.dart';
 import 'page_canvas.dart';
@@ -214,6 +215,8 @@ class _EditorScreenState extends State<EditorScreen> {
                   value: 'export', child: Text('Esporta / condividi PDF')),
               const PopupMenuItem(
                   value: 'claude', child: Text('Invia a Claude')),
+              if (nb.pages.any((p) => p.isPdf))
+                const PopupMenuItem(value: 'forms', child: Text('Compila modulo PDF')),
               const PopupMenuItem(
                   value: 'project', child: Text('Apri il progetto in Claude')),
               const PopupMenuDivider(),
@@ -424,6 +427,20 @@ class _EditorScreenState extends State<EditorScreen> {
       case 'claude':
         await _export(forClaude: true);
         break;
+      case 'forms':
+        final src = ctl.notebook.pages
+            .firstWhere((p) => p.isPdf, orElse: () => ctl.notebook.pages.first)
+            .src;
+        final dir = (await Storage.instance.dirOf(ctl.notebook.id)).path;
+        if (!mounted) return;
+        final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+            builder: (_) => FormsScreen(pdfPath: '$dir/$src')));
+        if (changed == true) {
+          _media?.reloadPdf(src);
+          setState(() {});
+          _snack('Modulo salvato nel PDF');
+        }
+        break;
       case 'project':
         await launchUrl(Uri.parse(claudeProjectUrl),
             mode: LaunchMode.externalApplication);
@@ -447,10 +464,49 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _export({required bool forClaude}) async {
     final ctl = _ctl!;
+    var flatten = false;
+    final pw = TextEditingController();
+    if (!forClaude) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Text('Esporta PDF'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Appiattisci le pagine'),
+                  subtitle: const Text(
+                      'Pagine come immagini: le parti oscurate spariscono davvero, ma il testo non è più selezionabile'),
+                  value: flatten,
+                  onChanged: (v) => setS(() => flatten = v),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pw,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Password (facoltativa)',
+                      helperText: 'Servirà per aprire il PDF'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Esporta')),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+    }
     setState(() => _busy = true);
     try {
       await ctl.saveNow();
-      final path = await PdfExporter.export(ctl.notebook);
+      final path = await PdfExporter.export(ctl.notebook,
+          media: _media, flatten: flatten, password: pw.text.isEmpty ? null : pw.text);
       if (!mounted) return;
       setState(() => _busy = false);
       await Share.shareXFiles(
@@ -502,6 +558,15 @@ class _EditorScreenState extends State<EditorScreen> {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.draw_outlined),
+              title: const Text('Firma'),
+              subtitle: const Text('Inserisci la tua firma salvata o creane una'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _insertSignature();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.text_fields),
               title: const Text('Casella di testo'),
               subtitle: const Text('Poi tocca la pagina dove vuoi scrivere'),
@@ -548,6 +613,55 @@ class _EditorScreenState extends State<EditorScreen> {
     );
     ctl.setTool(Tool.lasso);
     _snack('Foto inserita: con il lazo puoi spostarla e ridimensionarla');
+  }
+
+  Future<void> _insertSignature() async {
+    final ctl = _ctl!;
+    final saved = await SignaturePad.savedFile();
+    String? path;
+    if (await saved.exists()) {
+      if (!mounted) return;
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Image.file(saved, height: 90, key: UniqueKey()),
+              ),
+              ListTile(
+                  leading: const Icon(Icons.check),
+                  title: const Text('Usa questa firma'),
+                  onTap: () => Navigator.pop(ctx, 'use')),
+              ListTile(
+                  leading: const Icon(Icons.edit),
+                  title: const Text('Crea una nuova firma'),
+                  onTap: () => Navigator.pop(ctx, 'new')),
+            ],
+          ),
+        ),
+      );
+      if (choice == null) return;
+      if (choice == 'use') path = saved.path;
+    }
+    if (path == null) {
+      if (!mounted) return;
+      path = await showDialog<String>(context: context, builder: (_) => const SignaturePad());
+      if (path == null) return;
+    }
+    final name = await Storage.instance.addMedia(ctl.notebook.id, path, 'firma');
+    final page = _currentPage;
+    final w = page.w * 0.3;
+    ctl.addItem(
+      page,
+      PageItem(
+          id: newId(), kind: 'image', x: page.w - w - 40, y: page.h - w * 0.42 - 60,
+          w: w, h: w * 200 / 480, file: name),
+    );
+    ctl.setTool(Tool.lasso);
+    _snack('Firma inserita: spostala con il lazo dove serve');
   }
 
   Future<void> _insertVideo() async {
@@ -823,6 +937,10 @@ class _Toolbar extends StatelessWidget {
           return 'Cerchia per selezionare';
         case Tool.text:
           return 'Tocca la pagina per scrivere';
+        case Tool.pdfText:
+          return 'Tocca una riga del PDF per cambiarla';
+        case Tool.redact:
+          return 'Trascina un rettangolo da oscurare';
         case Tool.hand:
           return 'Trascina e pizzica';
         default:
@@ -851,6 +969,9 @@ class _Toolbar extends StatelessWidget {
                 toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet),
                 toolBtn(Tool.lasso, Icons.highlight_alt_rounded, 'Lazo'),
                 toolBtn(Tool.text, Icons.text_fields_rounded, 'Testo'),
+                if (ctl.notebook.pages.any((p) => p.isPdf))
+                  toolBtn(Tool.pdfText, Icons.find_replace_rounded, 'Modifica testo del PDF'),
+                toolBtn(Tool.redact, Icons.rectangle_rounded, 'Oscura'),
                 toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
                 Container(
                   width: 1,
@@ -903,6 +1024,17 @@ class _Toolbar extends StatelessWidget {
                       } else {
                         ctl.penIndex = math.max(0, selIndex - 1);
                       }
+                      ctl.settingsChanged();
+                    },
+                  ),
+                if (ctl.tool == Tool.highlighter)
+                  IconButton(
+                    tooltip: 'Aggancia al testo del PDF',
+                    isSelected: ctl.highlighterSnap,
+                    icon: Icon(Icons.format_strikethrough_rounded,
+                        color: ctl.highlighterSnap ? cs.primary : cs.onSurfaceVariant),
+                    onPressed: () {
+                      ctl.highlighterSnap = !ctl.highlighterSnap;
                       ctl.settingsChanged();
                     },
                   ),

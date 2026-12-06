@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
+import 'ai.dart';
 import 'ink_renderer.dart';
+import 'media_cache.dart';
 import 'models.dart';
 import 'storage.dart';
 import 'templates.dart';
@@ -13,10 +15,16 @@ import 'templates.dart';
 /// Esporta il quaderno (o alcune pagine) in un PDF con le annotazioni
 /// disegnate in forma vettoriale sopra le pagine originali.
 class PdfExporter {
-  static Future<String> export(Notebook nb, {List<int>? pages, String? name}) async {
+  static Future<String> export(Notebook nb,
+      {List<int>? pages, String? name, MediaCache? media, bool flatten = false, String? password}) async {
     final dir = (await Storage.instance.dirOf(nb.id)).path;
     final out = sf.PdfDocument();
     out.pageSettings.margins.all = 0;
+    if (password != null && password.isNotEmpty) {
+      out.security.userPassword = password;
+      out.security.ownerPassword = password;
+      out.security.algorithm = sf.PdfEncryptionAlgorithm.aesx256Bit;
+    }
     final sources = <String, sf.PdfDocument>{};
     try {
       final indices = pages ?? List<int>.generate(nb.pages.length, (i) => i);
@@ -33,6 +41,14 @@ class PdfExporter {
         final pg = section.pages.add();
         final g = pg.graphics;
         final sz = Size(page.w, page.h);
+
+        if (flatten && media != null) {
+          final png = await NotebookMaterial.renderPagePng(page, media, 1800);
+          if (png != null) {
+            g.drawImage(sf.PdfBitmap(png), Rect.fromLTWH(0, 0, page.w, page.h));
+            continue;
+          }
+        }
 
         if (page.isPdf) {
           final src = sources[page.src] ??= sf.PdfDocument(
@@ -133,6 +149,18 @@ class PdfExporter {
           sf.PdfStandardFont(sf.PdfFontFamily.helvetica, it.fontSize),
           brush: sf.PdfSolidBrush(_c(it.color)),
           bounds: Rect.fromLTWH(it.x, it.y, it.w + 4, it.h + it.fontSize),
+        );
+        break;
+      case 'redact':
+        g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(0, 0, 0)), bounds: r);
+        break;
+      case 'textedit':
+        g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(255, 255, 255)), bounds: r);
+        g.drawString(
+          it.text,
+          sf.PdfStandardFont(sf.PdfFontFamily.helvetica, it.fontSize),
+          brush: sf.PdfSolidBrush(_c(it.color)),
+          bounds: Rect.fromLTWH(it.x + 1, it.y + (it.h - it.fontSize * 1.15) / 2, it.w + 40, it.fontSize * 1.6),
         );
         break;
       case 'image':

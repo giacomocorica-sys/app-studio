@@ -39,12 +39,14 @@ class PageCanvas extends StatefulWidget {
   State<PageCanvas> createState() => _PageCanvasState();
 }
 
-enum _Mode { none, ink, erase, lasso, move, scale, text }
+enum _Mode { none, ink, erase, lasso, move, scale, text, pdfText, redact }
 
 class _PageCanvasState extends State<PageCanvas> {
   final ValueNotifier<Stroke?> _live = ValueNotifier(null);
   final ValueNotifier<Offset?> _eraserCursor = ValueNotifier(null);
   final ValueNotifier<List<Offset>> _lasso = ValueNotifier(const []);
+  final ValueNotifier<Rect?> _redact = ValueNotifier(null);
+  Offset? _redactStart;
 
   _Mode _mode = _Mode.none;
   List<double> _pts = [];
@@ -86,6 +88,7 @@ class _PageCanvasState extends State<PageCanvas> {
     _live.dispose();
     _eraserCursor.dispose();
     _lasso.dispose();
+    _redact.dispose();
     super.dispose();
   }
 
@@ -100,7 +103,12 @@ class _PageCanvasState extends State<PageCanvas> {
     if (e.kind == PointerDeviceKind.mouse) return true;
     if (e.kind == PointerDeviceKind.touch) {
       if (ctl.fingerDraw) return true;
-      if (ctl.tool == Tool.lasso || ctl.tool == Tool.text) return true;
+      if (ctl.tool == Tool.lasso ||
+          ctl.tool == Tool.text ||
+          ctl.tool == Tool.pdfText ||
+          ctl.tool == Tool.redact) {
+        return true;
+      }
     }
     return false;
   }
@@ -143,6 +151,16 @@ class _PageCanvasState extends State<PageCanvas> {
       _mode = _Mode.text;
       return;
     }
+    if (ctl.tool == Tool.pdfText) {
+      _mode = _Mode.pdfText;
+      return;
+    }
+    if (ctl.tool == Tool.redact) {
+      _mode = _Mode.redact;
+      _redactStart = pos;
+      _redact.value = Rect.fromPoints(pos, pos);
+      return;
+    }
     _mode = _Mode.ink;
     _preset = ctl.activePreset.copy();
     _t0 = e.timeStamp.inMilliseconds;
@@ -178,6 +196,9 @@ class _PageCanvasState extends State<PageCanvas> {
       case _Mode.scale:
         _dragUpdate(pos);
         break;
+      case _Mode.redact:
+        _redact.value = Rect.fromPoints(_redactStart!, pos);
+        break;
       default:
         break;
     }
@@ -196,8 +217,27 @@ class _PageCanvasState extends State<PageCanvas> {
         break;
       case _Mode.ink:
         final s = _live.value;
-        if (s != null && s.length > 0) ctl.addStroke(page, s);
-        _live.value = null;
+        if (s != null && s.length > 0) {
+          if (s.type == PenType.highlighter && ctl.highlighterSnap && page.isPdf) {
+            _snapHighlight(s);
+          } else {
+            ctl.addStroke(page, s);
+            _live.value = null;
+          }
+        } else {
+          _live.value = null;
+        }
+        break;
+      case _Mode.redact:
+        final r = _redact.value;
+        _redact.value = null;
+        if (r != null && r.width > 3 && r.height > 3) {
+          ctl.addItem(
+              page,
+              PageItem(
+                  id: newId(), kind: 'redact', x: r.left, y: r.top, w: r.width, h: r.height,
+                  color: 0xFF000000));
+        }
         break;
       case _Mode.lasso:
         _lassoEnd();
@@ -209,13 +249,150 @@ class _PageCanvasState extends State<PageCanvas> {
       default:
         break;
     }
-    if (_mode != _Mode.text) _mode = _Mode.none;
+    if (_mode != _Mode.text && _mode != _Mode.pdfText) _mode = _Mode.none;
   }
 
   void _onTap(Offset local) {
-    if (_mode != _Mode.text) return;
-    _mode = _Mode.none;
-    _textTap(_pagePos(local));
+    if (_mode == _Mode.text) {
+      _mode = _Mode.none;
+      _textTap(_pagePos(local));
+    } else if (_mode == _Mode.pdfText) {
+      _mode = _Mode.none;
+      _pdfTextTap(_pagePos(local));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Evidenziatore agganciato al testo del PDF
+
+  Future<void> _snapHighlight(Stroke s) async {
+    final lines = await widget.media.pdfLines(page.src, page.pdfIndex);
+    final out = <Stroke>[];
+    final pts = [for (var i = 0; i < s.length; i++) Offset(s.x(i), s.y(i))];
+    for (final l in lines) {
+      double? x0, x1;
+      for (final w in l.words) {
+        final r = w.bounds.inflate(1.5);
+        final hit = pts.any(r.contains) ||
+            (pts.length >= 2 && _segHitsRect(pts, r));
+        if (hit) {
+          x0 = x0 == null ? w.bounds.left : math.min(x0, w.bounds.left);
+          x1 = x1 == null ? w.bounds.right : math.max(x1, w.bounds.right);
+        }
+      }
+      if (x0 != null && x1 != null) {
+        final yc = l.bounds.center.dy;
+        final hgt = l.bounds.height * 1.05;
+        out.add(Stroke(
+          id: newId(),
+          type: PenType.highlighter,
+          color: s.color,
+          width: hgt,
+          opacity: s.opacity,
+          pts: [x0, yc, 0.5, 0, 0, x1, yc, 0.5, 0, 10],
+          st: s.st,
+        ));
+      }
+    }
+    _live.value = null;
+    if (out.isEmpty) {
+      ctl.addStroke(page, s);
+    } else {
+      final before = ctl.snap(page);
+      page.strokes = [...page.strokes, ...out];
+      ctl.commit(page, before);
+    }
+  }
+
+  static bool _segHitsRect(List<Offset> pts, Rect r) {
+    for (var i = 1; i < pts.length; i++) {
+      final a = pts[i - 1], b = pts[i];
+      final steps = math.max(1, ((b - a).distance / 2).ceil());
+      for (var k = 0; k <= steps; k++) {
+        if (r.contains(Offset.lerp(a, b, k / steps)!)) return true;
+      }
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modifica del testo esistente del PDF
+
+  Future<void> _pdfTextTap(Offset pos) async {
+    // Prima: una modifica già fatta?
+    for (final it in page.items.reversed) {
+      if (it.kind == 'textedit' && Rect.fromLTWH(it.x, it.y, it.w, it.h).contains(pos)) {
+        await _editPdfLine(it.text, Rect.fromLTWH(it.x, it.y, it.w, it.h), it.fontSize, existing: it);
+        return;
+      }
+    }
+    if (!page.isPdf) {
+      _snack('Questa pagina non è un PDF: usa lo strumento Testo');
+      return;
+    }
+    final lines = await widget.media.pdfLines(page.src, page.pdfIndex);
+    PdfLineInfo? hit;
+    for (final l in lines) {
+      if (l.bounds.inflate(2).contains(pos)) {
+        hit = l;
+        break;
+      }
+    }
+    if (hit == null) {
+      _snack('Tocca una riga di testo del PDF');
+      return;
+    }
+    await _editPdfLine(hit.text, hit.bounds, hit.fontSize);
+  }
+
+  Future<void> _editPdfLine(String text, Rect bounds, double fontSize, {PageItem? existing}) async {
+    final c = TextEditingController(text: text);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Modifica testo del PDF'),
+        content: SizedBox(
+          width: 460,
+          child: TextField(controller: c, autofocus: true, maxLines: 4, minLines: 1),
+        ),
+        actions: [
+          if (existing != null)
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, '\u0000restore'),
+                child: const Text('Ripristina originale')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Sostituisci')),
+        ],
+      ),
+    );
+    if (res == null) return;
+    if (res == '\u0000restore' && existing != null) {
+      ctl.removeItem(page, existing.id);
+      return;
+    }
+    final fs = fontSize <= 0 ? bounds.height * 0.8 : fontSize;
+    final tp = TextPainter(
+      text: TextSpan(text: res, style: TextStyle(fontSize: fs, fontFamily: 'sans-serif')),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final w = math.max(bounds.width, tp.width + 2);
+    final item = (existing?.copyWith() ??
+        PageItem(id: newId(), kind: 'textedit', x: bounds.left - 1, y: bounds.top - 1, w: w + 2, h: bounds.height + 2))
+      ..text = res
+      ..fontSize = fs
+      ..w = w + 2
+      ..color = 0xFF000000;
+    if (existing == null) {
+      ctl.addItem(page, item);
+    } else {
+      ctl.updateItem(page, item);
+    }
+  }
+
+  void _snack(String s) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(s), duration: const Duration(milliseconds: 1600)));
   }
 
   void _onCancel() {
@@ -839,6 +1016,7 @@ class _PageCanvasState extends State<PageCanvas> {
                   live: _live,
                   cursor: _eraserCursor,
                   lasso: _lasso,
+                  redact: _redact,
                   page: page,
                   eraserRadiusPx: ctl.eraserSize / 2 / widget.zoom,
                   selection: sel,
@@ -1087,6 +1265,19 @@ class PagePainter extends CustomPainter {
         )..layout(maxWidth: math.max(10, it.w));
         tp.paint(canvas, Offset(it.x, it.y));
         break;
+      case 'redact':
+        canvas.drawRect(r, Paint()..color = const Color(0xFF000000));
+        break;
+      case 'textedit':
+        canvas.drawRect(r, Paint()..color = const Color(0xFFFFFFFF));
+        final tp2 = TextPainter(
+          text: TextSpan(
+              text: it.text,
+              style: TextStyle(fontSize: it.fontSize, color: Color(it.color), height: 1.0)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp2.paint(canvas, Offset(it.x + 1, it.y + (it.h - tp2.height) / 2));
+        break;
       case 'image':
         final img = media.image(it.file);
         if (img == null) {
@@ -1166,11 +1357,14 @@ class _LivePainter extends CustomPainter {
     required this.live,
     required this.cursor,
     required this.lasso,
+    required this.redact,
     required this.page,
     required this.eraserRadiusPx,
     required this.selection,
     required this.handleR,
-  }) : super(repaint: Listenable.merge([live, cursor, lasso]));
+  }) : super(repaint: Listenable.merge([live, cursor, lasso, redact]));
+
+  final ValueNotifier<Rect?> redact;
 
   final ValueNotifier<Stroke?> live;
   final ValueNotifier<Offset?> cursor;
@@ -1200,6 +1394,12 @@ class _LivePainter extends CustomPainter {
         path.lineTo(p.dx * k, p.dy * k);
       }
       _dashed(canvas, path);
+    }
+    final rd = redact.value;
+    if (rd != null) {
+      canvas.drawRect(
+          Rect.fromLTRB(rd.left * k, rd.top * k, rd.right * k, rd.bottom * k),
+          Paint()..color = const Color(0xAA000000));
     }
     final sel = selection;
     if (sel != null) {

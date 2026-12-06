@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import 'pdf_cache.dart';
 
@@ -44,6 +45,45 @@ class MediaCache extends ChangeNotifier {
     }
   }
 
+  final Map<String, List<PdfLineInfo>> _lines = {};
+
+  /// Righe di testo di una pagina PDF con posizione e dimensione del carattere.
+  Future<List<PdfLineInfo>> pdfLines(String src, int index) async {
+    final key = '$src#$index';
+    final cached = _lines[key];
+    if (cached != null) return cached;
+    final out = <PdfLineInfo>[];
+    try {
+      final doc = sf.PdfDocument(inputBytes: await File('$dirPath/$src').readAsBytes());
+      try {
+        final lines = sf.PdfTextExtractor(doc)
+            .extractTextLines(startPageIndex: index, endPageIndex: index);
+        for (final l in lines) {
+          if (l.text.trim().isEmpty) continue;
+          out.add(PdfLineInfo(l.text, l.bounds, l.fontSize,
+              [for (final w in l.wordCollection) PdfLineInfo(w.text, w.bounds, w.fontSize, const [])]));
+        }
+      } finally {
+        doc.dispose();
+      }
+    } catch (e) {
+      debugPrint('Testo PDF non leggibile: $e');
+    }
+    _lines[key] = out;
+    return out;
+  }
+
+  /// Dopo aver modificato il file PDF (moduli) lo ricarica.
+  void reloadPdf(String src) {
+    final c = _pdfs.remove(src);
+    if (c != null) {
+      c.removeListener(notifyListeners);
+      c.dispose();
+    }
+    _lines.removeWhere((k, _) => k.startsWith('$src#'));
+    notifyListeners();
+  }
+
   PdfPageCache pdf(String src) {
     return _pdfs.putIfAbsent(src, () {
       final c = PdfPageCache('$dirPath/$src');
@@ -65,4 +105,12 @@ class MediaCache extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class PdfLineInfo {
+  const PdfLineInfo(this.text, this.bounds, this.fontSize, this.words);
+  final String text;
+  final Rect bounds;
+  final double fontSize;
+  final List<PdfLineInfo> words;
 }

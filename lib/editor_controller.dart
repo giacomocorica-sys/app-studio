@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'storage.dart';
 
-enum Tool { pen, highlighter, eraser, lasso, text, hand }
+enum Tool { pen, highlighter, eraser, lasso, text, pdfText, redact, hand }
 
 enum EraserMode { stroke, partial }
 
@@ -48,6 +48,7 @@ class EditorController extends ChangeNotifier {
   bool fingerDraw = false;
   bool highlighterStraight = false;
   bool shapeRecognition = true;
+  bool highlighterSnap = true;
   double textSize = 14;
   int textColor = 0xFF111111;
 
@@ -114,6 +115,7 @@ class EditorController extends ChangeNotifier {
       fingerDraw = s['fingerDraw'] as bool? ?? false;
       highlighterStraight = s['hlStraight'] as bool? ?? false;
       shapeRecognition = s['shapes'] as bool? ?? true;
+      highlighterSnap = s['hlSnap'] as bool? ?? true;
       textSize = (s['textSize'] as num?)?.toDouble() ?? 14;
       textColor = (s['textColor'] as num?)?.toInt() ?? 0xFF111111;
       eraserMode = (s['eraserMode'] == 'partial') ? EraserMode.partial : EraserMode.stroke;
@@ -140,6 +142,7 @@ class EditorController extends ChangeNotifier {
         'fingerDraw': fingerDraw,
         'hlStraight': highlighterStraight,
         'shapes': shapeRecognition,
+        'hlSnap': highlighterSnap,
         'textSize': textSize,
         'textColor': textColor,
         'eraserMode': eraserMode.name,
