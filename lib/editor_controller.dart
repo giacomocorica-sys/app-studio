@@ -49,6 +49,7 @@ class EditorController extends ChangeNotifier {
   bool highlighterStraight = false;
   bool shapeRecognition = true;
   bool highlighterSnap = true;
+  bool textFlowMode = false;
   double textSize = 14;
   int textColor = 0xFF111111;
 
@@ -116,6 +117,7 @@ class EditorController extends ChangeNotifier {
       highlighterStraight = s['hlStraight'] as bool? ?? false;
       shapeRecognition = s['shapes'] as bool? ?? true;
       highlighterSnap = s['hlSnap'] as bool? ?? true;
+      textFlowMode = s['textFlow'] as bool? ?? false;
       textSize = (s['textSize'] as num?)?.toDouble() ?? 14;
       textColor = (s['textColor'] as num?)?.toInt() ?? 0xFF111111;
       eraserMode = (s['eraserMode'] == 'partial') ? EraserMode.partial : EraserMode.stroke;
@@ -143,6 +145,7 @@ class EditorController extends ChangeNotifier {
         'hlStraight': highlighterStraight,
         'shapes': shapeRecognition,
         'hlSnap': highlighterSnap,
+        'textFlow': textFlowMode,
         'textSize': textSize,
         'textColor': textColor,
         'eraserMode': eraserMode.name,

@@ -75,6 +75,9 @@ class _PageCanvasState extends State<PageCanvas> {
   @override
   void didUpdateWidget(covariant PageCanvas old) {
     super.didUpdateWidget(old);
+    if (_editing != null && ctl.tool != Tool.text) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _commitInline());
+    }
     if (ctl.tool != Tool.lasso && _selBounds != null) {
       _selStrokes = {};
       _selItems = {};
@@ -84,6 +87,9 @@ class _PageCanvasState extends State<PageCanvas> {
 
   @override
   void dispose() {
+    if (_editing != null) _commitInline();
+    _textCtl.dispose();
+    _textFocus.dispose();
     _holdTimer?.cancel();
     _live.dispose();
     _eraserCursor.dispose();
@@ -97,6 +103,14 @@ class _PageCanvasState extends State<PageCanvas> {
 
   bool _allow(PointerDownEvent e) {
     if (ctl.tool == Tool.hand) return false;
+    if (_editing != null) {
+      // I tocchi sul testo in scrittura vanno alla casella (cursore, selezione).
+      final box = _editorKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final local = box.globalToLocal(e.position);
+        if ((Offset.zero & box.size).inflate(8).contains(local)) return false;
+      }
+    }
     final isStylus = e.kind == PointerDeviceKind.stylus ||
         e.kind == PointerDeviceKind.invertedStylus;
     if (isStylus) return true;
@@ -833,7 +847,31 @@ class _PageCanvasState extends State<PageCanvas> {
   // ---------------------------------------------------------------------------
   // Testo
 
+  // Testo scritto direttamente sul foglio
+
+  PageItem? _editing;
+  PageSnap? _editBefore;
+  final TextEditingController _textCtl = TextEditingController();
+  final FocusNode _textFocus = FocusNode();
+  final GlobalKey _editorKey = GlobalKey();
+
+  static const double _flowMargin = 56;
+
   void _textTap(Offset pos) {
+    if (_editing != null) {
+      _commitInline();
+      return;
+    }
+    if (ctl.textFlowMode) {
+      // Come in Word: un unico testo che parte dall'inizio del foglio.
+      final body = page.items.where((i) => i.kind == 'text' && i.id.startsWith('body_')).firstOrNull;
+      _startInline(
+        body,
+        body == null ? const Offset(_flowMargin, 64) : Offset(body.x, body.y),
+        flow: true,
+      );
+      return;
+    }
     PageItem? hit;
     for (final it in page.items.reversed) {
       if (it.kind == 'text' &&
@@ -842,113 +880,169 @@ class _PageCanvasState extends State<PageCanvas> {
         break;
       }
     }
-    _editText(hit, pos);
+    _startInline(hit, pos);
   }
 
-  Future<void> _editText(PageItem? existing, Offset pos) async {
-    final c = TextEditingController(text: existing?.text ?? '');
-    var size = existing?.fontSize ?? ctl.textSize;
-    var color = existing?.color ?? ctl.textColor;
-    const colors = [
-      0xFF111111, 0xFF1E4FD8, 0xFFD62828, 0xFF1E8C3A,
-      0xFF6F2DBD, 0xFFF07800, 0xFF14213D,
-    ];
-    final res = await showDialog<String>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: Text(existing == null ? 'Nuovo testo' : 'Modifica testo'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: c,
-                  autofocus: true,
-                  maxLines: 6,
-                  minLines: 2,
-                  decoration:
-                      const InputDecoration(border: OutlineInputBorder()),
-                ),
-                Row(
+  void _startInline(PageItem? existing, Offset pos, {bool flow = false}) {
+    _editBefore = ctl.snap(page);
+    final w = flow
+        ? page.w - 2 * _flowMargin
+        : math.max(120.0, math.min(page.w - pos.dx - 16, 420.0));
+    final item = existing?.copyWith() ??
+        PageItem(
+          id: flow ? 'body_${newId()}' : newId(),
+          kind: 'text',
+          x: pos.dx,
+          y: pos.dy - (flow ? 0 : ctl.textSize * 0.6),
+          w: w,
+          h: ctl.textSize * 1.4,
+          fontSize: ctl.textSize,
+          color: ctl.textColor,
+        );
+    if (existing != null) {
+      page.items = page.items.where((i) => i.id != existing.id).toList();
+      ctl.preview(page);
+    }
+    _textCtl.text = item.text;
+    _textCtl.selection = TextSelection.collapsed(offset: item.text.length);
+    setState(() => _editing = item);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _textFocus.requestFocus();
+    });
+  }
+
+  void _commitInline() {
+    final it = _editing;
+    final before = _editBefore;
+    if (it == null || before == null) return;
+    final text = _textCtl.text;
+    _editing = null;
+    _editBefore = null;
+    if (text.trim().isNotEmpty) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: TextStyle(fontSize: it.fontSize)),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: it.w);
+      it
+        ..text = text
+        ..h = tp.height + 4;
+      page.items = [...page.items, it];
+    }
+    final changed = text != (before.items.where((i) => i.id == it.id).firstOrNull?.text ?? '');
+    if (changed) {
+      ctl.commit(page, before);
+    } else {
+      page.items = before.items.map((i) => i.copyWith()).toList();
+      ctl.preview(page);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Widget _inlineEditor(double k) {
+    final it = _editing!;
+    final cs = Theme.of(context).colorScheme;
+    const colors = [0xFF111111, 0xFF1F3A8A, 0xFFD62828, 0xFF1E8C3A, 0xFF6F2DBD, 0xFFB08D57];
+    return Positioned(
+      left: it.x * k,
+      top: it.y * k,
+      width: it.w * k,
+      child: Column(
+        key: _editorKey,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _textCtl,
+            focusNode: _textFocus,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            cursorColor: Color(it.color),
+            style: TextStyle(
+                fontSize: it.fontSize * k, color: Color(it.color), height: 1.25),
+            decoration: InputDecoration(
+              isCollapsed: true,
+              filled: false,
+              contentPadding: EdgeInsets.zero,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              hintText: ctl.textFlowMode ? 'Scrivi…' : 'Testo',
+              hintStyle: TextStyle(
+                  fontSize: it.fontSize * k, color: Color(it.color).withOpacity(0.3)),
+            ),
+            onTapOutside: (_) {},
+          ),
+          const SizedBox(height: 6),
+          Transform.scale(
+            scale: 1 / widget.zoom,
+            alignment: Alignment.topLeft,
+            child: Material(
+              elevation: 6,
+              color: cs.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(22),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('Dimensione'),
-                    Expanded(
-                      child: Slider(
-                        value: size.clamp(6.0, 60.0),
-                        min: 6,
-                        max: 60,
-                        onChanged: (v) => setS(() => size = v),
-                      ),
+                    IconButton(
+                      tooltip: 'Più piccolo',
+                      icon: const Icon(Icons.text_decrease_rounded, size: 20),
+                      onPressed: () => setState(() {
+                        it.fontSize = math.max(6, it.fontSize - 2);
+                        ctl.textSize = it.fontSize;
+                        ctl.settingsChanged();
+                      }),
                     ),
-                    Text(size.round().toString()),
-                  ],
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final col in colors)
+                    IconButton(
+                      tooltip: 'Più grande',
+                      icon: const Icon(Icons.text_increase_rounded, size: 20),
+                      onPressed: () => setState(() {
+                        it.fontSize = math.min(72, it.fontSize + 2);
+                        ctl.textSize = it.fontSize;
+                        ctl.settingsChanged();
+                      }),
+                    ),
+                    for (final c in colors)
                       GestureDetector(
-                        onTap: () => setS(() => color = col),
-                        child: CircleAvatar(
-                          radius: 14,
-                          backgroundColor: Color(col),
-                          child: color == col
-                              ? const Icon(Icons.check,
-                                  size: 16, color: Colors.white)
-                              : null,
+                        onTap: () => setState(() {
+                          it.color = c;
+                          ctl.textColor = c;
+                          ctl.settingsChanged();
+                        }),
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          decoration: BoxDecoration(
+                            color: Color(c),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: it.color == c ? cs.primary : Colors.transparent, width: 2.5),
+                          ),
                         ),
                       ),
+                    IconButton(
+                      tooltip: 'Elimina',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                      onPressed: () {
+                        _textCtl.clear();
+                        _commitInline();
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Fatto',
+                      icon: Icon(Icons.check_rounded, size: 22, color: cs.primary),
+                      onPressed: _commitInline,
+                    ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
-          actions: [
-            if (existing != null)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, '\u0000delete'),
-                child: const Text('Elimina'),
-              ),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Annulla')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, c.text),
-                child: const Text('Fatto')),
-          ],
-        ),
+        ],
       ),
     );
-    if (res == null) return;
-    if (res == '\u0000delete' || res.trim().isEmpty) {
-      if (existing != null) ctl.removeItem(page, existing.id);
-      return;
-    }
-    ctl.textSize = size;
-    ctl.textColor = color;
-    ctl.settingsChanged();
-    final maxW = existing?.w ??
-        math.max(80.0, math.min(page.w - pos.dx - 16, 360.0));
-    final tp = TextPainter(
-      text: TextSpan(
-          text: res, style: TextStyle(fontSize: size, color: Color(color))),
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: maxW);
-    final w = existing?.w ?? math.min(maxW, tp.width + 4);
-    final item = (existing?.copyWith() ??
-        PageItem(id: newId(), kind: 'text', x: pos.dx, y: pos.dy, w: w, h: 0))
-      ..text = res
-      ..fontSize = size
-      ..color = color
-      ..w = w
-      ..h = tp.height + 4;
-    if (existing == null) {
-      ctl.addItem(page, item);
-    } else {
-      ctl.updateItem(page, item);
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1035,6 +1129,7 @@ class _PageCanvasState extends State<PageCanvas> {
                       onTap: () => widget.onOpenItem(page, it),
                     ),
                   ),
+              if (_editing != null) _inlineEditor(k),
               if (sel != null)
                 Positioned(
                   left: (sel.left * k)

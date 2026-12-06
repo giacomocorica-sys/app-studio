@@ -965,7 +965,7 @@ class _Toolbar extends StatelessWidget {
         case Tool.lasso:
           return 'Cerchia per selezionare';
         case Tool.text:
-          return 'Tocca la pagina per scrivere';
+          return ctl.textFlowMode ? 'Tocca il foglio: scrivi dall\'inizio' : 'Tocca dove vuoi scrivere';
         case Tool.pdfText:
           return 'Tocca una riga del PDF per cambiarla';
         case Tool.redact:
@@ -1079,6 +1079,18 @@ class _Toolbar extends StatelessWidget {
                       ctl.highlighterSnap = !ctl.highlighterSnap;
                       ctl.settingsChanged();
                     },
+                  ),
+                if (ctl.tool == Tool.text)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: FilterChip(
+                      label: const Text('Dall\'inizio del foglio'),
+                      selected: ctl.textFlowMode,
+                      onSelected: (v) {
+                        ctl.textFlowMode = v;
+                        ctl.settingsChanged();
+                      },
+                    ),
                   ),
                 if (slots.isEmpty)
                   Padding(
