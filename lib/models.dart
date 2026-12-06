@@ -1,0 +1,319 @@
+import 'dart:math' as math;
+
+/// Tipi di penna disponibili. L'ordine è quello mostrato nel menu.
+enum PenType {
+  fountain,
+  ballpoint,
+  gel,
+  pencil,
+  calligraphy,
+  brush,
+  marker,
+  technical,
+  highlighter,
+}
+
+extension PenTypeInfo on PenType {
+  String get label {
+    switch (this) {
+      case PenType.fountain:
+        return 'Stilografica';
+      case PenType.ballpoint:
+        return 'Biro';
+      case PenType.gel:
+        return 'Gel / fineliner';
+      case PenType.pencil:
+        return 'Matita';
+      case PenType.calligraphy:
+        return 'Calligrafica';
+      case PenType.brush:
+        return 'Pennello';
+      case PenType.marker:
+        return 'Pennarello';
+      case PenType.technical:
+        return 'Penna tecnica';
+      case PenType.highlighter:
+        return 'Evidenziatore';
+    }
+  }
+
+  String get hint {
+    switch (this) {
+      case PenType.fountain:
+        return 'Il tratto cambia con pressione e velocità';
+      case PenType.ballpoint:
+        return 'Tratto sottile e uniforme';
+      case PenType.gel:
+        return 'Tratto pieno e netto';
+      case PenType.pencil:
+        return 'Grana della carta, sfuma con l\'inclinazione';
+      case PenType.calligraphy:
+        return 'Punta piatta: lo spessore segue la direzione';
+      case PenType.brush:
+        return 'Morbido, molto sensibile alla pressione';
+      case PenType.marker:
+        return 'Largo e coprente';
+      case PenType.technical:
+        return 'Spessore costante, ideale per schemi';
+      case PenType.highlighter:
+        return 'Trasparente, non copre il testo';
+    }
+  }
+
+  double get defaultWidth {
+    switch (this) {
+      case PenType.fountain:
+        return 2.2;
+      case PenType.ballpoint:
+        return 1.4;
+      case PenType.gel:
+        return 1.8;
+      case PenType.pencil:
+        return 1.6;
+      case PenType.calligraphy:
+        return 4.5;
+      case PenType.brush:
+        return 5.0;
+      case PenType.marker:
+        return 6.0;
+      case PenType.technical:
+        return 1.0;
+      case PenType.highlighter:
+        return 14.0;
+    }
+  }
+
+  static PenType fromName(String? n) => PenType.values
+      .firstWhere((e) => e.name == n, orElse: () => PenType.ballpoint);
+}
+
+/// Un tratto: punti salvati come lista piatta [x, y, pressione, inclinazione, ms, ...]
+/// in coordinate della pagina (punti tipografici, 1/72 di pollice).
+class Stroke {
+  Stroke({
+    required this.id,
+    required this.type,
+    required this.color,
+    required this.width,
+    required this.opacity,
+    required this.pts,
+  });
+
+  static const int stride = 5;
+
+  final String id;
+  final PenType type;
+  final int color;
+  final double width;
+  final double opacity;
+  final List<double> pts;
+
+  int get length => pts.length ~/ stride;
+  double x(int i) => pts[i * stride];
+  double y(int i) => pts[i * stride + 1];
+  double p(int i) => pts[i * stride + 2];
+  double tilt(int i) => pts[i * stride + 3];
+  double t(int i) => pts[i * stride + 4];
+
+  /// Rettangolo che contiene il tratto (con margine dello spessore).
+  List<double> bounds() {
+    if (length == 0) return [0, 0, 0, 0];
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    for (var i = 0; i < length; i++) {
+      minX = math.min(minX, x(i));
+      minY = math.min(minY, y(i));
+      maxX = math.max(maxX, x(i));
+      maxY = math.max(maxY, y(i));
+    }
+    final m = width * 2 + 2;
+    return [minX - m, minY - m, maxX + m, maxY + m];
+  }
+
+  Stroke copyWithPoints(List<double> newPts, String newId) => Stroke(
+        id: newId,
+        type: type,
+        color: color,
+        width: width,
+        opacity: opacity,
+        pts: newPts,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'ty': type.name,
+        'c': color,
+        'w': width,
+        'o': opacity,
+        'p': pts.map((v) => (v * 100).roundToDouble() / 100).toList(),
+      };
+
+  factory Stroke.fromJson(Map<String, dynamic> j) => Stroke(
+        id: j['id'] as String,
+        type: PenTypeInfo.fromName(j['ty'] as String?),
+        color: (j['c'] as num).toInt(),
+        width: (j['w'] as num).toDouble(),
+        opacity: (j['o'] as num?)?.toDouble() ?? 1.0,
+        pts: (j['p'] as List).map((e) => (e as num).toDouble()).toList(),
+      );
+}
+
+/// Modelli di pagina vuota.
+enum PageTemplate { plain, lines, narrowLines, grid, smallGrid, dots, cornell }
+
+extension PageTemplateInfo on PageTemplate {
+  String get label {
+    switch (this) {
+      case PageTemplate.plain:
+        return 'Bianca';
+      case PageTemplate.lines:
+        return 'Righe';
+      case PageTemplate.narrowLines:
+        return 'Righe strette';
+      case PageTemplate.grid:
+        return 'Quadretti';
+      case PageTemplate.smallGrid:
+        return 'Quadretti piccoli';
+      case PageTemplate.dots:
+        return 'Puntini';
+      case PageTemplate.cornell:
+        return 'Cornell (appunti)';
+    }
+  }
+
+  static PageTemplate fromName(String? n) => PageTemplate.values
+      .firstWhere((e) => e.name == n, orElse: () => PageTemplate.plain);
+}
+
+/// Colori della carta.
+class PaperColors {
+  static const List<int> values = [0xFFFFFFFF, 0xFFFBF6E9, 0xFFF2F2F2, 0xFF22262B];
+  static const List<String> labels = ['Bianca', 'Avorio', 'Grigia', 'Scura'];
+}
+
+class PageModel {
+  PageModel({
+    required this.id,
+    required this.kind,
+    required this.w,
+    required this.h,
+    this.pdfIndex = 0,
+    this.template = PageTemplate.plain,
+    this.paper = 0xFFFFFFFF,
+    List<Stroke>? strokes,
+  }) : strokes = strokes ?? [];
+
+  final String id;
+
+  /// 'blank' oppure 'pdf'
+  final String kind;
+  final double w;
+  final double h;
+  final int pdfIndex;
+  PageTemplate template;
+  int paper;
+  List<Stroke> strokes;
+
+  bool get isPdf => kind == 'pdf';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'k': kind,
+        'w': w,
+        'h': h,
+        'pi': pdfIndex,
+        'tp': template.name,
+        'pa': paper,
+        's': strokes.map((s) => s.toJson()).toList(),
+      };
+
+  factory PageModel.fromJson(Map<String, dynamic> j) => PageModel(
+        id: j['id'] as String,
+        kind: j['k'] as String,
+        w: (j['w'] as num).toDouble(),
+        h: (j['h'] as num).toDouble(),
+        pdfIndex: (j['pi'] as num?)?.toInt() ?? 0,
+        template: PageTemplateInfo.fromName(j['tp'] as String?),
+        paper: (j['pa'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        strokes: ((j['s'] as List?) ?? [])
+            .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+class Notebook {
+  Notebook({
+    required this.id,
+    required this.title,
+    required this.created,
+    required this.updated,
+    required this.hasPdf,
+    required this.pages,
+  });
+
+  final String id;
+  String title;
+  final int created;
+  int updated;
+  final bool hasPdf;
+  List<PageModel> pages;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'created': created,
+        'updated': updated,
+        'hasPdf': hasPdf,
+        'pages': pages.map((p) => p.toJson()).toList(),
+        'v': 1,
+      };
+
+  factory Notebook.fromJson(Map<String, dynamic> j) => Notebook(
+        id: j['id'] as String,
+        title: j['title'] as String? ?? 'Senza titolo',
+        created: (j['created'] as num?)?.toInt() ?? 0,
+        updated: (j['updated'] as num?)?.toInt() ?? 0,
+        hasPdf: j['hasPdf'] as bool? ?? false,
+        pages: ((j['pages'] as List?) ?? [])
+            .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+/// Impostazioni di uno strumento di scrittura (una "penna" della barra rapida).
+class PenPreset {
+  PenPreset({
+    required this.type,
+    required this.color,
+    required this.width,
+    required this.opacity,
+  });
+
+  PenType type;
+  int color;
+  double width;
+  double opacity;
+
+  PenPreset copy() =>
+      PenPreset(type: type, color: color, width: width, opacity: opacity);
+
+  Map<String, dynamic> toJson() =>
+      {'ty': type.name, 'c': color, 'w': width, 'o': opacity};
+
+  factory PenPreset.fromJson(Map<String, dynamic> j) => PenPreset(
+        type: PenTypeInfo.fromName(j['ty'] as String?),
+        color: (j['c'] as num).toInt(),
+        width: (j['w'] as num).toDouble(),
+        opacity: (j['o'] as num?)?.toDouble() ?? 1.0,
+      );
+}
+
+int _idCounter = 0;
+final math.Random _rnd = math.Random();
+
+String newId() {
+  _idCounter = (_idCounter + 1) & 0xFFFF;
+  final t = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final r = _rnd.nextInt(1 << 30).toRadixString(36);
+  return '$t$r${_idCounter.toRadixString(36)}';
+}
