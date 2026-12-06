@@ -30,7 +30,12 @@ jobs:
         run: |
           flutter create --org it.corica --project-name app_studio --platforms android --no-pub .
           rm -rf test
-          sed -i 's/android:label="app_studio"/android:label="App Studio"/' android/app/src/main/AndroidManifest.xml
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="app_studio"/android:label="App Studio"/' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent></queries>\n    <application|' $M
+          G=android/app/build.gradle
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' $G
+          grep -n "uses-permission\|minSdk" $M $G
 
       - name: Chiave di firma fissa (per poter aggiornare l'app senza disinstallarla)
         run: |

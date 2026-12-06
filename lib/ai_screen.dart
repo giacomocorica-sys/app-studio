@@ -1,0 +1,902 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'ai.dart';
+import 'editor_controller.dart';
+import 'media_cache.dart';
+import 'storage.dart';
+
+const String _system = '''
+Sei l'assistente di studio di App Studio. Rispondi sempre in italiano, in modo chiaro e preciso.
+Usa solo il materiale del quaderno fornito (testo dei PDF, note e immagini delle pagine con la scrittura a mano).
+Quando usi un'informazione indica la pagina tra parentesi, per esempio (p. 3).
+Se l'informazione non è nel materiale, dillo chiaramente prima di aggiungere conoscenze generali.
+''';
+
+/// AI del quaderno (stile NotebookLM): domande, riassunti, flashcard, quiz.
+class AiScreen extends StatefulWidget {
+  const AiScreen({
+    super.key,
+    required this.ctl,
+    required this.media,
+    required this.currentPage,
+  });
+
+  final EditorController ctl;
+  final MediaCache media;
+  final int currentPage;
+
+  @override
+  State<AiScreen> createState() => _AiScreenState();
+}
+
+class _AiScreenState extends State<AiScreen> {
+  String? _key;
+  String _model = '';
+  bool _loading = true;
+  bool _wholeNotebook = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final s = await Storage.instance.loadSettings();
+    setState(() {
+      _key = (s['geminiKey'] as String?)?.trim();
+      _model = s['geminiModel'] as String? ?? '';
+      _loading = false;
+    });
+  }
+
+  Future<void> _saveSettings() async {
+    final s = await Storage.instance.loadSettings();
+    s['geminiKey'] = _key;
+    s['geminiModel'] = _model;
+    await Storage.instance.saveSettings(s);
+  }
+
+  List<int> get scope => _wholeNotebook
+      ? List<int>.generate(widget.ctl.notebook.pages.length, (i) => i)
+      : [widget.currentPage.clamp(0, widget.ctl.notebook.pages.length - 1)];
+
+  GeminiClient get client => GeminiClient(_key!, _model);
+
+  Future<List<Map<String, dynamic>>> material() =>
+      NotebookMaterial.parts(widget.ctl.notebook, widget.media, scope);
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_key == null || _key!.isEmpty || _model.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('AI')),
+        body: _Setup(
+          initialKey: _key ?? '',
+          onDone: (k, m) async {
+            setState(() {
+              _key = k;
+              _model = m;
+            });
+            await _saveSettings();
+          },
+        ),
+      );
+    }
+    return DefaultTabController(
+      length: 4,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('AI del quaderno'),
+          actions: [
+            PopupMenuButton<String>(
+              onSelected: (v) async {
+                if (v == 'key') {
+                  setState(() => _key = '');
+                } else if (v == 'scope') {
+                  setState(() => _wholeNotebook = !_wholeNotebook);
+                }
+              },
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(
+                  value: 'scope',
+                  checked: _wholeNotebook,
+                  child: const Text('Usa tutto il quaderno'),
+                ),
+                const PopupMenuItem(value: 'key', child: Text('Chiave e modello…')),
+              ],
+            ),
+          ],
+          bottom: const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: [
+              Tab(icon: Icon(Icons.chat_outlined), text: 'Domande'),
+              Tab(icon: Icon(Icons.subject), text: 'Riassunto'),
+              Tab(icon: Icon(Icons.style_outlined), text: 'Flashcard'),
+              Tab(icon: Icon(Icons.quiz_outlined), text: 'Quiz'),
+            ],
+          ),
+        ),
+        body: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Text(
+                _wholeNotebook
+                    ? 'Materiale: tutto il quaderno · $_model'
+                    : 'Materiale: pagina ${widget.currentPage + 1} · $_model',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _ChatTab(state: this),
+                  _SummaryTab(state: this),
+                  _FlashcardTab(state: this),
+                  _QuizTab(state: this),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Configurazione della chiave gratuita
+
+class _Setup extends StatefulWidget {
+  const _Setup({required this.initialKey, required this.onDone});
+  final String initialKey;
+  final Future<void> Function(String key, String model) onDone;
+
+  @override
+  State<_Setup> createState() => _SetupState();
+}
+
+class _SetupState extends State<_Setup> {
+  late final TextEditingController _c = TextEditingController(text: widget.initialKey);
+  List<String> _models = [];
+  String? _sel;
+  String? _err;
+  bool _busy = false;
+
+  static String _pickDefault(List<String> models) {
+    int score(String m) {
+      var s = 0;
+      if (m.contains('flash')) s += 50;
+      if (m.contains('lite')) s -= 30;
+      if (m.contains('image') || m.contains('tts') || m.contains('audio') ||
+          m.contains('live') || m.contains('embedding') || m.contains('exp')) {
+        s -= 100;
+      }
+      final v = RegExp(r'gemini-(\d+(?:\.\d+)?)').firstMatch(m)?.group(1);
+      if (v != null) s += (double.parse(v) * 10).round();
+      if (m.contains('preview')) s -= 5;
+      return s;
+    }
+
+    final sorted = List.of(models)..sort((a, b) => score(b).compareTo(score(a)));
+    return sorted.first;
+  }
+
+  Future<void> _check() async {
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      final m = await GeminiClient.listModels(_c.text.trim());
+      if (m.isEmpty) throw GeminiError('Nessun modello disponibile per questa chiave.');
+      setState(() {
+        _models = m;
+        _sel = _pickDefault(m);
+      });
+    } catch (e) {
+      setState(() => _err = '$e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text('Collega Gemini gratuito', style: t.headlineSmall),
+        const SizedBox(height: 12),
+        const Text(
+            '1. Apri Google AI Studio e accedi con il tuo account Google.\n'
+            '2. Premi "Get API key" → "Create API key".\n'
+            '3. Non attivare la fatturazione: così resta gratuito e non ti verrà mai addebitato nulla.\n'
+            '4. Copia la chiave e incollala qui sotto.'),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('Apri Google AI Studio'),
+            onPressed: () => launchUrl(Uri.parse('https://aistudio.google.com/apikey'),
+                mode: LaunchMode.externalApplication),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _c,
+          obscureText: true,
+          decoration: const InputDecoration(
+              labelText: 'Chiave API Gemini', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: _busy ? null : _check,
+          child: Text(_busy ? 'Verifica…' : 'Verifica chiave'),
+        ),
+        if (_err != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(_err!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+        if (_models.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          const Text('Modello'),
+          DropdownButton<String>(
+            isExpanded: true,
+            value: _sel,
+            items: [for (final m in _models) DropdownMenuItem(value: m, child: Text(m))],
+            onChanged: (v) => setState(() => _sel = v),
+          ),
+          const Text(
+              'I modelli "flash" sono veloci e hanno limiti gratuiti generosi. I "pro" sono più potenti ma con pochi utilizzi gratuiti al giorno.'),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _sel == null ? null : () => widget.onDone(_c.text.trim(), _sel!),
+            child: const Text('Salva e inizia'),
+          ),
+        ],
+        const SizedBox(height: 24),
+        const Text(
+            'Nota: con il piano gratuito Google può usare i testi inviati per migliorare i suoi servizi. Non inviare dati identificabili di pazienti.',
+            style: TextStyle(fontSize: 12)),
+      ],
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Domande
+
+class _ChatTab extends StatefulWidget {
+  const _ChatTab({required this.state});
+  final _AiScreenState state;
+
+  @override
+  State<_ChatTab> createState() => _ChatTabState();
+}
+
+class _ChatTabState extends State<_ChatTab> with AutomaticKeepAliveClientMixin {
+  final List<(bool, String)> _msgs = [];
+  final List<Map<String, dynamic>> _history = [];
+  final TextEditingController _c = TextEditingController();
+  bool _busy = false;
+  bool _primed = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  Future<void> _send() async {
+    final q = _c.text.trim();
+    if (q.isEmpty || _busy) return;
+    _c.clear();
+    setState(() {
+      _msgs.add((true, q));
+      _busy = true;
+    });
+    try {
+      if (!_primed) {
+        final mat = await widget.state.material();
+        _history.add({
+          'role': 'user',
+          'parts': [
+            {'text': 'Ecco il materiale del quaderno:'},
+            ...mat,
+            {'text': 'Domanda: $q'},
+          ],
+        });
+        _primed = true;
+      } else {
+        _history.add({
+          'role': 'user',
+          'parts': [
+            {'text': q}
+          ]
+        });
+      }
+      final a = await widget.state.client.generate(system: _system, history: _history);
+      _history.add({
+        'role': 'model',
+        'parts': [
+          {'text': a}
+        ]
+      });
+      setState(() => _msgs.add((false, a)));
+    } catch (e) {
+      if (_history.isNotEmpty && _history.last['role'] == 'user') _history.removeLast();
+      if (_history.isEmpty) _primed = false;
+      setState(() => _msgs.add((false, '⚠️ $e')));
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Expanded(
+          child: _msgs.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Fai una domanda sul quaderno: l\'AI legge il testo dei PDF e la tua scrittura a mano, e indica le pagine.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: _msgs.length,
+                  itemBuilder: (_, i) {
+                    final (me, text) = _msgs[i];
+                    return Align(
+                      alignment: me ? Alignment.centerRight : Alignment.centerLeft,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.all(12),
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        decoration: BoxDecoration(
+                          color: me ? cs.primaryContainer : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: SelectableText(text),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _c,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: const InputDecoration(
+                      hintText: 'Chiedi qualcosa…',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                IconButton.filled(
+                    onPressed: _busy ? null : _send, icon: const Icon(Icons.send)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Riassunto
+
+class _SummaryTab extends StatefulWidget {
+  const _SummaryTab({required this.state});
+  final _AiScreenState state;
+
+  @override
+  State<_SummaryTab> createState() => _SummaryTabState();
+}
+
+class _SummaryTabState extends State<_SummaryTab> with AutomaticKeepAliveClientMixin {
+  String? _text;
+  String? _err;
+  bool _busy = false;
+  String _kind = 'completo';
+
+  @override
+  bool get wantKeepAlive => true;
+
+  Future<void> _run() async {
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    final how = {
+      'breve': 'un riassunto breve (massimo 10 righe)',
+      'completo': 'un riassunto completo e strutturato con titoli e punti elenco',
+      'schema': 'uno schema gerarchico dei concetti (mappa concettuale testuale con livelli)',
+    }[_kind]!;
+    try {
+      final mat = await widget.state.material();
+      final a = await widget.state.client.generate(system: _system, history: [
+        {
+          'role': 'user',
+          'parts': [
+            ...mat,
+            {'text': 'Scrivi $how del materiale, citando le pagine.'}
+          ]
+        }
+      ]);
+      setState(() => _text = a);
+    } catch (e) {
+      setState(() => _err = '$e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'breve', label: Text('Breve')),
+            ButtonSegment(value: 'completo', label: Text('Completo')),
+            ButtonSegment(value: 'schema', label: Text('Schema')),
+          ],
+          selected: {_kind},
+          onSelectionChanged: (s) => setState(() => _kind = s.first),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: _busy ? null : _run,
+          icon: const Icon(Icons.auto_awesome),
+          label: Text(_busy ? 'Sto leggendo il quaderno…' : 'Crea riassunto'),
+        ),
+        if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+        if (_err != null)
+          Padding(padding: const EdgeInsets.only(top: 12), child: Text('⚠️ $_err')),
+        if (_text != null)
+          Padding(padding: const EdgeInsets.only(top: 16), child: SelectableText(_text!)),
+      ],
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Flashcard con ripetizione spaziata (SM-2)
+
+class Flashcard {
+  Flashcard(this.q, this.a, this.page,
+      {this.ease = 2.5, this.interval = 0, this.reps = 0, int? due})
+      : due = due ?? 0;
+  final String q, a;
+  final int page;
+  double ease;
+  int interval; // giorni
+  int reps;
+  int due; // ms
+
+  Map<String, dynamic> toJson() =>
+      {'q': q, 'a': a, 'p': page, 'e': ease, 'i': interval, 'r': reps, 'd': due};
+  factory Flashcard.fromJson(Map<String, dynamic> j) => Flashcard(
+        j['q'] as String,
+        j['a'] as String,
+        (j['p'] as num?)?.toInt() ?? 0,
+        ease: (j['e'] as num?)?.toDouble() ?? 2.5,
+        interval: (j['i'] as num?)?.toInt() ?? 0,
+        reps: (j['r'] as num?)?.toInt() ?? 0,
+        due: (j['d'] as num?)?.toInt() ?? 0,
+      );
+
+  /// grade: 0 = di nuovo, 1 = difficile, 2 = bene, 3 = facile
+  void review(int grade) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (grade == 0) {
+      reps = 0;
+      interval = 0;
+      ease = math.max(1.3, ease - 0.2);
+      due = now + 60 * 1000;
+      return;
+    }
+    final q = [0, 3, 4, 5][grade];
+    ease = math.max(1.3, ease + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
+    reps++;
+    if (reps == 1) {
+      interval = grade == 3 ? 3 : 1;
+    } else if (reps == 2) {
+      interval = grade == 3 ? 8 : 4;
+    } else {
+      interval = (interval * ease * (grade == 1 ? 0.7 : grade == 3 ? 1.3 : 1)).round();
+    }
+    due = now + interval * 86400000;
+  }
+}
+
+class _FlashcardTab extends StatefulWidget {
+  const _FlashcardTab({required this.state});
+  final _AiScreenState state;
+
+  @override
+  State<_FlashcardTab> createState() => _FlashcardTabState();
+}
+
+class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveClientMixin {
+  List<Flashcard> _cards = [];
+  bool _busy = false;
+  String? _err;
+  Flashcard? _current;
+  bool _revealed = false;
+  int _count = 15;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<File> _file() async =>
+      File('${(await Storage.instance.dirOf(widget.state.widget.ctl.notebook.id)).path}/flashcards.json');
+
+  Future<void> _load() async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final l = jsonDecode(await f.readAsString()) as List;
+        _cards = l.map((e) => Flashcard.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+      }
+    } catch (_) {}
+    _next();
+  }
+
+  Future<void> _save() async {
+    final f = await _file();
+    await f.writeAsString(jsonEncode(_cards.map((c) => c.toJson()).toList()));
+  }
+
+  void _next() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final due = _cards.where((c) => c.due <= now).toList()
+      ..sort((a, b) => a.due.compareTo(b.due));
+    setState(() {
+      _current = due.isEmpty ? null : due.first;
+      _revealed = false;
+    });
+  }
+
+  Future<void> _generate() async {
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      final mat = await widget.state.material();
+      final a = await widget.state.client.generate(
+        system: _system,
+        jsonSchemaHint: 'flashcards',
+        history: [
+          {
+            'role': 'user',
+            'parts': [
+              ...mat,
+              {
+                'text':
+                    'Crea $_count flashcard di studio sui concetti più importanti. Rispondi SOLO con un array JSON di oggetti {"q": domanda, "a": risposta breve, "p": numero di pagina}.'
+              }
+            ]
+          }
+        ],
+      );
+      final l = jsonDecode(_cleanJson(a)) as List;
+      final existing = _cards.map((c) => c.q.toLowerCase()).toSet();
+      for (final e in l) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final q = '${m['q'] ?? ''}'.trim();
+        if (q.isEmpty || existing.contains(q.toLowerCase())) continue;
+        _cards.add(Flashcard(q, '${m['a'] ?? ''}'.trim(), (m['p'] as num?)?.toInt() ?? 0));
+      }
+      await _save();
+      _next();
+    } catch (e) {
+      setState(() => _err = '$e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _grade(int g) async {
+    _current?.review(g);
+    await _save();
+    _next();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final dueCount = _cards.where((c) => c.due <= now).length;
+    final cs = Theme.of(context).colorScheme;
+    final c = _current;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('${_cards.length} flashcard · $dueCount da ripassare oggi',
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 12),
+        if (c != null) ...[
+          GestureDetector(
+            onTap: () => setState(() => _revealed = true),
+            child: Card(
+              color: cs.surfaceContainerHighest,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Text(c.q,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 16),
+                    if (_revealed) ...[
+                      const Divider(),
+                      Text(c.a, textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyLarge),
+                      if (c.page > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text('pagina ${c.page}',
+                              style: Theme.of(context).textTheme.labelMedium),
+                        ),
+                    ] else
+                      const Text('Tocca per vedere la risposta'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_revealed)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  OutlinedButton(onPressed: () => _grade(0), child: const Text('Di nuovo')),
+                  OutlinedButton(onPressed: () => _grade(1), child: const Text('Difficile')),
+                  FilledButton.tonal(onPressed: () => _grade(2), child: const Text('Bene')),
+                  FilledButton(onPressed: () => _grade(3), child: const Text('Facile')),
+                ],
+              ),
+            ),
+        ] else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                _cards.isEmpty
+                    ? 'Nessuna flashcard ancora: creale dal quaderno.'
+                    : 'Hai finito il ripasso di oggi 🎉',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            const Text('Quante: '),
+            Expanded(
+              child: Slider(
+                value: _count.toDouble(),
+                min: 5,
+                max: 40,
+                divisions: 7,
+                label: '$_count',
+                onChanged: (v) => setState(() => _count = v.round()),
+              ),
+            ),
+            Text('$_count'),
+          ],
+        ),
+        FilledButton.icon(
+          onPressed: _busy ? null : _generate,
+          icon: const Icon(Icons.auto_awesome),
+          label: Text(_busy ? 'Creo le flashcard…' : 'Crea flashcard dal quaderno'),
+        ),
+        if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+        if (_err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('⚠️ $_err')),
+        if (_cards.isNotEmpty)
+          TextButton(
+            onPressed: () async {
+              setState(() => _cards.clear());
+              await _save();
+              _next();
+            },
+            child: const Text('Elimina tutte le flashcard'),
+          ),
+      ],
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Quiz
+
+class _QuizQ {
+  _QuizQ(this.q, this.options, this.correct, this.explanation, this.page);
+  final String q;
+  final List<String> options;
+  final int correct;
+  final String explanation;
+  final int page;
+  int? chosen;
+}
+
+class _QuizTab extends StatefulWidget {
+  const _QuizTab({required this.state});
+  final _AiScreenState state;
+
+  @override
+  State<_QuizTab> createState() => _QuizTabState();
+}
+
+class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
+  List<_QuizQ> _qs = [];
+  bool _busy = false;
+  String? _err;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  Future<void> _generate() async {
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      final mat = await widget.state.material();
+      final a = await widget.state.client.generate(
+        system: _system,
+        jsonSchemaHint: 'quiz',
+        history: [
+          {
+            'role': 'user',
+            'parts': [
+              ...mat,
+              {
+                'text':
+                    'Crea un quiz di 8 domande a scelta multipla sul materiale. Rispondi SOLO con un array JSON di oggetti {"q": domanda, "o": [4 opzioni], "c": indice della corretta da 0 a 3, "e": spiegazione breve, "p": pagina}.'
+              }
+            ]
+          }
+        ],
+      );
+      final l = jsonDecode(_cleanJson(a)) as List;
+      setState(() {
+        _qs = [
+          for (final e in l)
+            _QuizQ(
+              '${(e as Map)['q']}',
+              ((e['o'] as List?) ?? []).map((x) => '$x').toList(),
+              (e['c'] as num?)?.toInt() ?? 0,
+              '${e['e'] ?? ''}',
+              (e['p'] as num?)?.toInt() ?? 0,
+            )
+        ].where((q) => q.options.length >= 2).toList();
+      });
+    } catch (e) {
+      setState(() => _err = '$e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final answered = _qs.where((q) => q.chosen != null).length;
+    final right = _qs.where((q) => q.chosen == q.correct).length;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        FilledButton.icon(
+          onPressed: _busy ? null : _generate,
+          icon: const Icon(Icons.auto_awesome),
+          label: Text(_busy ? 'Preparo il quiz…' : (_qs.isEmpty ? 'Crea quiz' : 'Nuovo quiz')),
+        ),
+        if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+        if (_err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('⚠️ $_err')),
+        if (_qs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text('Risposte giuste: $right su $answered (${_qs.length} domande)',
+                style: Theme.of(context).textTheme.titleMedium),
+          ),
+        for (var i = 0; i < _qs.length; i++) _question(i, _qs[i]),
+      ],
+    );
+  }
+
+  Widget _question(int i, _QuizQ q) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${i + 1}. ${q.q}', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            for (var k = 0; k < q.options.length; k++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    alignment: Alignment.centerLeft,
+                    backgroundColor: q.chosen == null
+                        ? null
+                        : k == q.correct
+                            ? Colors.green.withOpacity(0.18)
+                            : k == q.chosen
+                                ? cs.error.withOpacity(0.15)
+                                : null,
+                  ),
+                  onPressed: q.chosen != null ? null : () => setState(() => q.chosen = k),
+                  child: Text(q.options[k]),
+                ),
+              ),
+            if (q.chosen != null)
+              Text(
+                '${q.chosen == q.correct ? '✅ Giusto. ' : '❌ Sbagliato. '}${q.explanation}${q.page > 0 ? ' (p. ${q.page})' : ''}',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _cleanJson(String s) {
+  var t = s.trim();
+  if (t.startsWith('```')) {
+    t = t.replaceFirst(RegExp(r'^```[a-zA-Z]*'), '');
+    if (t.endsWith('```')) t = t.substring(0, t.length - 3);
+  }
+  final a = t.indexOf('['), b = t.lastIndexOf(']');
+  if (a >= 0 && b > a) t = t.substring(a, b + 1);
+  return t.trim();
+}

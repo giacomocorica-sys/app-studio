@@ -48,6 +48,7 @@ class _PageCanvasState extends State<PageCanvas> {
   _Mode _mode = _Mode.none;
   List<double> _pts = [];
   int _t0 = 0;
+  int _st = 0;
   PenPreset? _preset;
   List<Stroke>? _eraseBefore;
   Offset? _lastErase;
@@ -144,6 +145,7 @@ class _PageCanvasState extends State<PageCanvas> {
     _mode = _Mode.ink;
     _preset = ctl.activePreset.copy();
     _t0 = e.timeStamp.inMilliseconds;
+    _st = DateTime.now().millisecondsSinceEpoch;
     _pts = [];
     _live.value = null;
     _shapeLocked = false;
@@ -264,6 +266,7 @@ class _PageCanvasState extends State<PageCanvas> {
       width: preset.width,
       opacity: preset.opacity,
       pts: List<double>.from(_pts),
+      st: _st,
     );
   }
 
@@ -554,6 +557,7 @@ class _PageCanvasState extends State<PageCanvas> {
       width: s.width * widthScale,
       opacity: s.opacity,
       pts: pts,
+      st: s.st,
     );
   }
 
@@ -635,7 +639,8 @@ class _PageCanvasState extends State<PageCanvas> {
                 color: c,
                 width: s.width,
                 opacity: s.opacity,
-                pts: s.pts)
+                pts: s.pts,
+                st: s.st)
             : s
     ];
     page.items = [
@@ -824,6 +829,7 @@ class _PageCanvasState extends State<PageCanvas> {
                     visible: widget.visible,
                     media: widget.media,
                     wantPx: wantPx,
+                    playback: ctl.playback,
                   ),
                 ),
               ),
@@ -1006,23 +1012,26 @@ class PagePainter extends CustomPainter {
     required this.visible,
     required this.media,
     required this.wantPx,
-  }) : super(repaint: media);
+    this.playback,
+  }) : super(repaint: playback == null ? media : Listenable.merge([media, playback]));
 
   final PageModel page;
   final int version;
   final bool visible;
   final MediaCache media;
   final int wantPx;
+  final ValueNotifier<PlaybackState?>? playback;
 
   @override
   void paint(Canvas canvas, Size size) {
-    paintPage(canvas, size, page, media, wantPx, visible: visible);
+    paintPage(canvas, size, page, media, wantPx,
+        visible: visible, playback: playback?.value);
   }
 
   /// Disegna una pagina intera; usato anche per le miniature.
   static void paintPage(
       Canvas canvas, Size size, PageModel page, MediaCache media, int wantPx,
-      {bool visible = true}) {
+      {bool visible = true, PlaybackState? playback}) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     canvas.scale(size.width / page.w);
@@ -1050,7 +1059,16 @@ class PagePainter extends CustomPainter {
       _paintItem(canvas, it, media);
     }
     for (final st in page.strokes) {
-      InkRenderer.paintStroke(canvas, st);
+      if (playback != null && playback.isFuture(st.st)) {
+        // Durante l'ascolto, i tratti non ancora "scritti" appaiono sbiaditi.
+        final b = st.bounds();
+        canvas.saveLayer(Rect.fromLTRB(b[0], b[1], b[2], b[3]),
+            Paint()..color = const Color(0x2E000000));
+        InkRenderer.paintStroke(canvas, st);
+        canvas.restore();
+      } else {
+        InkRenderer.paintStroke(canvas, st);
+      }
     }
     canvas.restore();
   }

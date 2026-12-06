@@ -97,9 +97,13 @@ class Stroke {
     required this.width,
     required this.opacity,
     required this.pts,
+    this.st = 0,
   });
 
   static const int stride = 5;
+
+  /// Momento di inizio del tratto (ms dal 1970), per riascoltare le note vocali.
+  final int st;
 
   final String id;
   final PenType type;
@@ -137,10 +141,12 @@ class Stroke {
         width: width,
         opacity: opacity,
         pts: newPts,
+        st: st,
       );
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'st': st,
         'ty': type.name,
         'c': color,
         'w': width,
@@ -155,6 +161,7 @@ class Stroke {
         width: (j['w'] as num).toDouble(),
         opacity: (j['o'] as num?)?.toDouble() ?? 1.0,
         pts: (j['p'] as List).map((e) => (e as num).toDouble()).toList(),
+        st: (j['st'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -281,9 +288,13 @@ class PageItem {
     this.color = 0xFF111111,
     this.file = '',
     this.duration = 0,
+    this.st = 0,
   });
 
   final String id;
+
+  /// Inizio della registrazione (ms dal 1970) per le note vocali.
+  int st;
 
   /// 'text', 'image', 'video', 'audio'
   final String kind;
@@ -310,10 +321,12 @@ class PageItem {
         color: color,
         file: file,
         duration: duration,
+        st: st,
       );
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'st': st,
         'k': kind,
         'x': x,
         'y': y,
@@ -338,6 +351,7 @@ class PageItem {
         color: (j['c'] as num?)?.toInt() ?? 0xFF111111,
         file: j['f'] as String? ?? '',
         duration: (j['d'] as num?)?.toInt() ?? 0,
+        st: (j['st'] as num?)?.toInt() ?? 0,
       );
 }
 

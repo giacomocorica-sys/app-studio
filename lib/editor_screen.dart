@@ -2,13 +2,18 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import 'editor_controller.dart';
+import 'ai_screen.dart';
 import 'export.dart';
 import 'media_cache.dart';
 import 'models.dart';
@@ -33,6 +38,19 @@ class _EditorScreenState extends State<EditorScreen> {
   EditorController? _ctl;
   MediaCache? _media;
   bool _busy = false;
+
+  // Note vocali
+  final AudioRecorder _recorder = AudioRecorder();
+  int? _recStart;
+  String? _recFile;
+  int? _recPage;
+  Timer? _recTimer;
+  final AudioPlayer _player = AudioPlayer();
+  PageItem? _playing;
+  Duration _pos = Duration.zero;
+  bool _isPlaying = false;
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<void>? _doneSub;
   String? _error;
 
   final TransformationController _tc = TransformationController();
@@ -81,6 +99,12 @@ class _EditorScreenState extends State<EditorScreen> {
   void dispose() {
     _tc.removeListener(_onTransform);
     _tc.dispose();
+    _recTimer?.cancel();
+    if (_recStart != null) _recorder.stop();
+    _recorder.dispose();
+    _posSub?.cancel();
+    _doneSub?.cancel();
+    _player.dispose();
     final ctl = _ctl;
     if (ctl != null) {
       ctl.removeListener(_onCtl);
@@ -157,6 +181,19 @@ class _EditorScreenState extends State<EditorScreen> {
             onPressed: ctl.canRedo ? ctl.redo : null,
           ),
           IconButton(
+            tooltip: 'AI: domande, riassunti, flashcard',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => AiScreen(
+                    ctl: ctl, media: _media!, currentPage: _current))),
+          ),
+          IconButton(
+            tooltip: _recStart == null ? 'Registra nota vocale' : 'Ferma registrazione',
+            icon: Icon(_recStart == null ? Icons.mic_none : Icons.stop_circle,
+                color: _recStart == null ? null : Colors.red),
+            onPressed: _recStart == null ? _startRecording : _stopRecording,
+          ),
+          IconButton(
             tooltip: 'Inserisci foto, video…',
             icon: const Icon(Icons.add_photo_alternate_outlined),
             onPressed: _insertMenu,
@@ -204,7 +241,9 @@ class _EditorScreenState extends State<EditorScreen> {
           Column(
             children: [
               _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet),
+              if (_recStart != null) _recBanner(),
               Expanded(child: _viewer(ctl)),
+              if (_playing != null) _playerBar(),
             ],
           ),
           if (_busy)
@@ -536,7 +575,168 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Note vocali sincronizzate con la scrittura
+
+  Future<void> _startRecording() async {
+    if (!await _recorder.hasPermission()) {
+      _snack('Serve il permesso del microfono');
+      return;
+    }
+    final dir = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
+    final name = 'aud_${newId()}.m4a';
+    await _recorder.start(
+      const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 96000),
+      path: '$dir/$name',
+    );
+    setState(() {
+      _recStart = DateTime.now().millisecondsSinceEpoch;
+      _recFile = name;
+      _recPage = _current;
+    });
+    _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _stopRecording() async {
+    final start = _recStart, file = _recFile;
+    _recTimer?.cancel();
+    await _recorder.stop();
+    if (start == null || file == null) return;
+    final dur = DateTime.now().millisecondsSinceEpoch - start;
+    final ctl = _ctl!;
+    final page = ctl.notebook.pages[(_recPage ?? _current).clamp(0, ctl.notebook.pages.length - 1)];
+    final n = page.items.where((i) => i.kind == 'audio').length;
+    ctl.addItem(
+      page,
+      PageItem(
+        id: newId(),
+        kind: 'audio',
+        x: 20,
+        y: 20 + n * 34.0,
+        w: 170,
+        h: 28,
+        file: file,
+        duration: dur,
+        st: start,
+      ),
+    );
+    setState(() {
+      _recStart = null;
+      _recFile = null;
+    });
+    _snack('Nota vocale salvata: toccala per riascoltarla insieme alla scrittura');
+  }
+
+  Widget _recBanner() {
+    final secs = ((DateTime.now().millisecondsSinceEpoch - (_recStart ?? 0)) / 1000).floor();
+    return Material(
+      color: const Color(0xFFFFEBEE),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
+            const SizedBox(width: 8),
+            Text('Registrazione ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+                style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Scrivi pure: i tratti restano collegati all\'audio',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.black54)),
+            ),
+            TextButton(onPressed: _stopRecording, child: const Text('Stop')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _playAudio(PageItem it) async {
+    final dir = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
+    await _player.stop();
+    _posSub?.cancel();
+    _doneSub?.cancel();
+    setState(() {
+      _playing = it;
+      _pos = Duration.zero;
+      _isPlaying = true;
+    });
+    _posSub = _player.onPositionChanged.listen((d) {
+      if (!mounted) return;
+      setState(() => _pos = d);
+      _ctl!.playback.value = PlaybackState(it.st, it.st + it.duration, it.st + d.inMilliseconds);
+    });
+    _doneSub = _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() => _isPlaying = false);
+      _ctl!.playback.value = null;
+    });
+    await _player.play(DeviceFileSource('$dir/${it.file}'));
+  }
+
+  void _closePlayer() {
+    _player.stop();
+    _ctl!.playback.value = null;
+    setState(() {
+      _playing = null;
+      _isPlaying = false;
+    });
+  }
+
+  Widget _playerBar() {
+    final it = _playing!;
+    final total = Duration(milliseconds: math.max(1, it.duration));
+    String f(Duration d) =>
+        '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+    return Material(
+      elevation: 6,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              IconButton(
+                icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
+                onPressed: () async {
+                  if (_isPlaying) {
+                    await _player.pause();
+                    setState(() => _isPlaying = false);
+                  } else {
+                    if (_pos >= total) {
+                      await _playAudio(it);
+                    } else {
+                      await _player.resume();
+                      setState(() => _isPlaying = true);
+                    }
+                  }
+                },
+              ),
+              Text(f(_pos)),
+              Expanded(
+                child: Slider(
+                  value: _pos.inMilliseconds.clamp(0, total.inMilliseconds).toDouble(),
+                  max: total.inMilliseconds.toDouble(),
+                  onChanged: (v) => _player.seek(Duration(milliseconds: v.round())),
+                ),
+              ),
+              Text(f(total)),
+              IconButton(icon: const Icon(Icons.close), onPressed: _closePlayer),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openItem(PageModel page, PageItem it) async {
+    if (it.kind == 'audio') {
+      await _playAudio(it);
+      return;
+    }
     final dir = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
     if (!mounted) return;
     if (it.kind == 'video') {

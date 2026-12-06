@@ -10,6 +10,18 @@ enum Tool { pen, highlighter, eraser, lasso, text, hand }
 
 enum EraserMode { stroke, partial }
 
+/// Stato dell'ascolto di una nota vocale, per sincronizzarlo con i tratti.
+class PlaybackState {
+  PlaybackState(this.start, this.end, this.now);
+  final int start;
+  final int end;
+  final int now;
+
+  /// Il tratto è stato scritto durante la registrazione ma dopo il punto attuale.
+  bool isFuture(int strokeStart) =>
+      strokeStart >= start && strokeStart <= end && strokeStart > now;
+}
+
 /// Fotografia del contenuto di una pagina, per annulla/ripeti.
 class PageSnap {
   PageSnap(List<Stroke> strokes, List<PageItem> items)
@@ -48,6 +60,8 @@ class EditorController extends ChangeNotifier {
   int penIndex = 0;
   int highlighterIndex = 0;
   List<int> recentColors = [];
+
+  final ValueNotifier<PlaybackState?> playback = ValueNotifier(null);
 
   /// Versione per pagina: cambia a ogni modifica, per ridisegnare solo ciò che serve.
   final Map<String, int> pageVersion = {};
@@ -339,6 +353,7 @@ class EditorController extends ChangeNotifier {
 
   @override
   void dispose() {
+    playback.dispose();
     _saveTimer?.cancel();
     if (_settingsTimer?.isActive ?? false) _writeSettings();
     _settingsTimer?.cancel();
