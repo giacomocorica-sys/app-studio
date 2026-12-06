@@ -6,7 +6,14 @@ import 'package:flutter/services.dart';
 import 'library_screen.dart';
 import 'sync.dart';
 
-void main() {
+/// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
+List<String> startupFiles = [];
+
+void main(List<String> args) {
+  startupFiles = args.where((a) {
+    final l = a.toLowerCase();
+    return l.endsWith('.pdf') || l.endsWith('.docx');
+  }).toList();
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(

@@ -10,6 +10,9 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
+import 'package:googleapis_auth/auth_io.dart' as gauth;
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
@@ -24,6 +27,10 @@ class FirebaseConfig {
   static const apiKey = 'AIzaSyC9IsB_OEW_UK4aZUSbMYrJzfF9jFYEN5M';
   static const webClientId =
       '679838679144-c28ug3eos605robjlfjatb9uu4bug3p8.apps.googleusercontent.com';
+  // Client OAuth "applicazione desktop" per Windows (non riservato per definizione).
+  static const desktopClientId =
+      '679838679144-t6sqishg5m5cq18gl7eopgqcav33bgi2.apps.googleusercontent.com';
+  static const desktopSecret = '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';
   static bool get configured => apiKey.isNotEmpty && webClientId.isNotEmpty;
 }
 
@@ -67,10 +74,8 @@ class SyncService extends ChangeNotifier {
   // Avvio e accesso
 
   Future<void> init() async {
-    if (!FirebaseConfig.configured || !(Platform.isAndroid || Platform.isIOS)) {
-      status = Platform.isWindows
-          ? 'Su Windows la sincronizzazione arriva in una prossima versione'
-          : 'Sincronizzazione non configurata';
+    if (!(Platform.isAndroid || Platform.isWindows)) {
+      status = 'Sincronizzazione non disponibile su questo sistema';
       return;
     }
     if (!FirebaseConfig.configured) {
@@ -90,11 +95,25 @@ class SyncService extends ChangeNotifier {
       _db.settings = const Settings(persistenceEnabled: true, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
       await _loadState();
       ready = true;
-      final acc = await _google.signInSilently();
-      if (acc != null && FirebaseAuth.instance.currentUser != null) {
-        await _start(acc);
+      if (Platform.isWindows) {
+        final saved = _state['desktopCreds'];
+        if (saved is Map && FirebaseAuth.instance.currentUser != null) {
+          final creds = _credsFromJson(Map<String, dynamic>.from(saved));
+          final client = gauth.autoRefreshingClient(
+              gauth.ClientId(FirebaseConfig.desktopClientId, FirebaseConfig.desktopSecret),
+              creds,
+              http.Client());
+          await _startCommon(FirebaseAuth.instance.currentUser!.email, client);
+        } else {
+          status = 'Accedi per sincronizzare';
+        }
       } else {
-        status = 'Accedi per sincronizzare';
+        final acc = await _google.signInSilently();
+        if (acc != null && FirebaseAuth.instance.currentUser != null) {
+          await _start(acc);
+        } else {
+          status = 'Accedi per sincronizzare';
+        }
       }
     } catch (e) {
       status = 'Errore di avvio: $e';
@@ -108,6 +127,26 @@ class SyncService extends ChangeNotifier {
       busy = true;
       status = 'Accesso in corso…';
       notifyListeners();
+      if (Platform.isWindows) {
+        final client = await gauth.clientViaUserConsent(
+          gauth.ClientId(FirebaseConfig.desktopClientId, FirebaseConfig.desktopSecret),
+          ['openid', 'email', drive.DriveApi.driveFileScope],
+          (url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+        );
+        final c = client.credentials;
+        await FirebaseAuth.instance.signInWithCredential(
+          GoogleAuthProvider.credential(idToken: c.idToken, accessToken: c.accessToken.data),
+        );
+        _state['desktopCreds'] = _credsToJson(c);
+        await _saveState();
+        client.credentialUpdates.listen((n) {
+          _state['desktopCreds'] = _credsToJson(n);
+          _saveState();
+        });
+        await _startCommon(FirebaseAuth.instance.currentUser?.email, client);
+        await syncAll();
+        return;
+      }
       final acc = await _google.signIn();
       if (acc == null) {
         status = 'Accesso annullato';
@@ -131,7 +170,12 @@ class SyncService extends ChangeNotifier {
     await _nbSub?.cancel();
     await _folderSub?.cancel();
     await FirebaseAuth.instance.signOut();
-    await _google.signOut();
+    if (Platform.isWindows) {
+      _state.remove('desktopCreds');
+      await _saveState();
+    } else {
+      await _google.signOut();
+    }
     _uid = null;
     email = null;
     _drive = null;
@@ -140,9 +184,28 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<void> _start(GoogleSignInAccount acc) async {
+    await _startCommon(acc.email, await _google.authenticatedClient());
+  }
+
+  static Map<String, dynamic> _credsToJson(gauth.AccessCredentials c) => {
+        'type': c.accessToken.type,
+        'data': c.accessToken.data,
+        'expiry': c.accessToken.expiry.toIso8601String(),
+        'refresh': c.refreshToken,
+        'id': c.idToken,
+        'scopes': c.scopes,
+      };
+
+  static gauth.AccessCredentials _credsFromJson(Map<String, dynamic> j) => gauth.AccessCredentials(
+        gauth.AccessToken(j['type'] as String, j['data'] as String, DateTime.parse(j['expiry'] as String).toUtc()),
+        j['refresh'] as String?,
+        ((j['scopes'] as List?) ?? []).cast<String>(),
+        idToken: j['id'] as String?,
+      );
+
+  Future<void> _startCommon(String? mail, http.Client? client) async {
     _uid = FirebaseAuth.instance.currentUser!.uid;
-    email = acc.email;
-    final client = await _google.authenticatedClient();
+    email = mail;
     if (client != null) _drive = drive.DriveApi(client);
     _device = (_state['device'] as String?) ?? newId();
     _state['device'] = _device;

@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'docx_import.dart';
 import 'editor_screen.dart';
-import 'main.dart' show display;
+import 'main.dart' show display, startupFiles;
 import 'models.dart';
 import 'storage.dart';
 import 'search_index.dart';
@@ -41,6 +41,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refresh();
     _remote = SyncService.instance.remoteChanges.stream.listen((_) => _refresh());
     SyncService.instance.addListener(_onSync);
+    if (startupFiles.isNotEmpty) {
+      final files = List<String>.from(startupFiles);
+      startupFiles = [];
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        for (final f in files) {
+          await _importPath(f, f.split(RegExp(r'[\\/]')).last);
+        }
+      });
+    }
     if (Platform.isAndroid) {
       ReceiveSharingIntent.instance.getInitialMedia().then(_onShared);
       _shareSub = ReceiveSharingIntent.instance.getMediaStream().listen(_onShared, onError: (_) {});
