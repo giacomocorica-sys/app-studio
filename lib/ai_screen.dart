@@ -130,13 +130,17 @@ class _AiScreenState extends State<AiScreen> {
           children: [
             Container(
               width: double.infinity,
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                gradient: const LinearGradient(colors: [Color(0xFF1B2A4A), Color(0xFF34466E)]),
+              ),
               child: Text(
                 _wholeNotebook
                     ? 'Materiale: tutto il quaderno · $_model'
                     : 'Materiale: pagina ${widget.currentPage + 1} · $_model',
-                style: Theme.of(context).textTheme.labelMedium,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(color: const Color(0xFFE9DCC0)),
               ),
             ),
             Expanded(
@@ -374,10 +378,17 @@ class _ChatTabState extends State<_ChatTab> with AutomaticKeepAliveClientMixin {
                         padding: const EdgeInsets.all(12),
                         constraints: const BoxConstraints(maxWidth: 640),
                         decoration: BoxDecoration(
-                          color: me ? cs.primaryContainer : cs.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(14),
+                          color: me ? cs.primary : cs.surfaceContainerLowest,
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(20),
+                            topRight: const Radius.circular(20),
+                            bottomLeft: Radius.circular(me ? 20 : 6),
+                            bottomRight: Radius.circular(me ? 6 : 20),
+                          ),
+                          border: me ? null : Border.all(color: cs.outlineVariant),
                         ),
-                        child: SelectableText(text),
+                        child: SelectableText(text,
+                            style: TextStyle(color: me ? cs.onPrimary : cs.onSurface, height: 1.45)),
                       ),
                     );
                   },

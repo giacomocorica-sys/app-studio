@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'docx_import.dart';
 import 'editor_screen.dart';
+import 'main.dart' show display;
 import 'models.dart';
 import 'storage.dart';
 import 'search_index.dart';
@@ -167,6 +168,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   String get _folderId => _folder?.id ?? '';
+
+  static String _today() {
+    const g = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+    const m = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto',
+      'settembre', 'ottobre', 'novembre', 'dicembre'];
+    final d = DateTime.now();
+    return '${g[d.weekday - 1]} ${d.day} ${m[d.month - 1]}';
+  }
 
   Future<void> _open(String id, [int page = 0]) async {
     await Navigator.of(context).push(
@@ -533,8 +542,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                if (_folder == null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Text(_today(),
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(color: theme.colorScheme.secondary)),
+                                  ),
                                 Text(_folder?.name ?? 'Libreria',
-                                    style: theme.textTheme.displaySmall?.copyWith(fontSize: 34)),
+                                    style: theme.textTheme.displaySmall?.copyWith(fontSize: 40)),
                                 Text(
                                   all == null
                                       ? ''
@@ -928,37 +944,38 @@ class _NotebookCard extends StatelessWidget {
               width: 1.5,
               child: Container(color: Colors.white.withOpacity(0.18)),
             ),
-            // Elastico
+            // Trama della tela
+            const Positioned.fill(child: CustomPaint(painter: _LinenPainter())),
+            // Segnalibro in ottone
             Positioned(
-              right: 18,
+              right: 22,
               top: 0,
-              bottom: 0,
-              width: 5,
-              child: Container(color: Colors.black.withOpacity(0.22)),
+              child: CustomPaint(size: const Size(12, 34), painter: _RibbonPainter()),
             ),
-            // Etichetta
+            // Etichetta con filetto dorato
             Positioned(
               left: 26,
-              right: 30,
-              top: 28,
+              right: 18,
+              bottom: 26,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFBF8F2),
-                  borderRadius: BorderRadius.circular(4),
+                  color: const Color(0xFFFBF8F1),
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(color: const Color(0xFFC9A86A), width: 1),
+                  boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 1))],
                 ),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(isAgenda ? Icons.calendar_month_rounded : Icons.edit_note_rounded,
-                        size: 18, color: c),
-                    const SizedBox(height: 4),
+                    Icon(isAgenda ? Icons.calendar_month_rounded : Icons.auto_stories_rounded,
+                        size: 15, color: c),
+                    const SizedBox(height: 6),
                     Text(
                       meta.title,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2A2F36)),
+                      style: display(14, color: const Color(0xFF22262E), weight: 600),
                     ),
                   ],
                 ),
@@ -1018,4 +1035,63 @@ class _NotebookCard extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Trama sottile tipo tela di copertina.
+class _LinenPainter extends CustomPainter {
+  const _LinenPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final a = Paint()
+      ..color = const Color(0x10FFFFFF)
+      ..strokeWidth = 0.6;
+    final b = Paint()
+      ..color = const Color(0x0C000000)
+      ..strokeWidth = 0.6;
+    for (var y = 0.0; y < size.height; y += 2.2) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), a);
+    }
+    for (var x = 0.0; x < size.width; x += 2.6) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), b);
+    }
+    // Riflesso morbido in alto a sinistra
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.center,
+          colors: [Color(0x22FFFFFF), Color(0x00FFFFFF)],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _RibbonPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..lineTo(size.width / 2, size.height - 5)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawShadow(p, Colors.black, 2, false);
+    canvas.drawPath(
+      p,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFE2C48C), Color(0xFFB08D57), Color(0xFF8C6B3C)],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
 }
