@@ -121,7 +121,7 @@ void drawTemplate(
       final dy = g * math.sqrt(3) / 2;
       var row = 0;
       for (var y = 10.0; y < h; y += dy, row++) {
-        for (var x = (row.isOdd ? g / 2 : 0) + 10; x < w; x += g) {
+        for (var x = (row.isOdd ? g / 2 : 0.0) + 10.0; x < w; x += g) {
           s.circle(Offset(x, y), 0.9, strong);
         }
       }
