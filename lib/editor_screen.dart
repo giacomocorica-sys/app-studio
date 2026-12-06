@@ -21,6 +21,7 @@ import 'models.dart';
 import 'page_canvas.dart';
 import 'pages_screen.dart';
 import 'storage.dart';
+import 'search_index.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -29,8 +30,9 @@ const String claudeProjectUrl =
     'https://claude.ai/project/01a24c12-1175-7187-8d6f-846f5026922f';
 
 class EditorScreen extends StatefulWidget {
-  const EditorScreen({super.key, required this.notebookId});
+  const EditorScreen({super.key, required this.notebookId, this.initialPage = 0});
   final String notebookId;
+  final int initialPage;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -88,7 +90,13 @@ class _EditorScreenState extends State<EditorScreen> {
         _ctl = ctl;
         _media = media;
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _onTransform());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _onTransform();
+        final ip = widget.initialPage;
+        if (ip > 0 && ip < _tops.length) {
+          _tc.value = Matrix4.identity()..translate(0.0, -_tops[ip] + 8);
+        }
+      });
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
         if (id != nb.id || !mounted) return;
         try {
@@ -119,9 +127,16 @@ class _EditorScreenState extends State<EditorScreen> {
     final ctl = _ctl;
     if (ctl != null) {
       ctl.removeListener(_onCtl);
-      ctl.saveNow().whenComplete(ctl.dispose);
+      final media = _media;
+      ctl.saveNow().whenComplete(() {
+        if (media != null) {
+          SearchIndex.update(ctl.notebook, media).whenComplete(media.dispose);
+        }
+        ctl.dispose();
+      });
+    } else {
+      _media?.dispose();
     }
-    _media?.dispose();
     super.dispose();
   }
 

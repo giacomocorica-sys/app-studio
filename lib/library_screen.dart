@@ -5,10 +5,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'docx_import.dart';
 import 'editor_screen.dart';
 import 'models.dart';
 import 'storage.dart';
+import 'search_index.dart';
 import 'sync.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'tool_sheets.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -27,6 +30,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   FolderInfo? _folder; // cartella aperta (null = libreria)
 
   StreamSubscription<String>? _remote;
+  StreamSubscription? _shareSub;
+  List<SearchHit> _hits = [];
+  Timer? _searchTimer;
 
   @override
   void initState() {
@@ -34,6 +40,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refresh();
     _remote = SyncService.instance.remoteChanges.stream.listen((_) => _refresh());
     SyncService.instance.addListener(_onSync);
+    if (Platform.isAndroid) {
+      ReceiveSharingIntent.instance.getInitialMedia().then(_onShared);
+      _shareSub = ReceiveSharingIntent.instance.getMediaStream().listen(_onShared, onError: (_) {});
+    }
+  }
+
+  /// PDF o Word aperti da altre app ("Apri con" / Condividi).
+  Future<void> _onShared(List<SharedMediaFile> files) async {
+    if (files.isEmpty) return;
+    ReceiveSharingIntent.instance.reset();
+    for (final f in files) {
+      await _importPath(f.path, f.path.split('/').last);
+    }
+  }
+
+  Future<void> _importPath(String path, String fileName) async {
+    setState(() => _busy = true);
+    try {
+      var name = fileName;
+      final low = name.toLowerCase();
+      var pdfPath = path;
+      if (low.endsWith('.docx')) {
+        name = name.substring(0, name.length - 5);
+        pdfPath = await DocxConverter.toPdf(path, name);
+      } else if (low.endsWith('.pdf')) {
+        name = name.substring(0, name.length - 4);
+      }
+      final nb = await Storage.instance.importPdf(pdfPath, name, folder: _folderId);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _open(nb.id);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack('Non riesco ad aprire il file: $e');
+    }
+  }
+
+  void _onQuery(String v) {
+    setState(() => _query = v);
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 350), () async {
+      final hits = await searchAll(v);
+      if (mounted && v == _query) setState(() => _hits = hits.where((h) => h.pageIndex >= 0).toList());
+    });
   }
 
   void _onSync() {
@@ -43,6 +94,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _remote?.cancel();
+    _shareSub?.cancel();
+    _searchTimer?.cancel();
     SyncService.instance.removeListener(_onSync);
     super.dispose();
   }
@@ -115,9 +168,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   String get _folderId => _folder?.id ?? '';
 
-  Future<void> _open(String id) async {
+  Future<void> _open(String id, [int page = 0]) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => EditorScreen(notebookId: id)),
+      MaterialPageRoute(builder: (_) => EditorScreen(notebookId: id, initialPage: page)),
     );
     _refresh();
   }
@@ -226,22 +279,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _importPdf() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
-    final path = res?.files.single.path;
-    if (path == null) return;
-    setState(() => _busy = true);
-    try {
-      var name = res!.files.single.name;
-      if (name.toLowerCase().endsWith('.pdf')) name = name.substring(0, name.length - 4);
-      final nb = await Storage.instance.importPdf(path, name, folder: _folderId);
-      if (!mounted) return;
-      setState(() => _busy = false);
-      await _open(nb.id);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _snack('Non riesco ad aprire il PDF: $e');
-    }
+    final res = await FilePicker.platform
+        .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx']);
+    final f = res?.files.single;
+    if (f?.path == null) return;
+    await _importPath(f!.path!, f.name);
   }
 
   Future<void> _newFolder() async {
@@ -284,8 +326,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               _BigOption(
                 icon: Icons.picture_as_pdf_rounded,
                 color: const Color(0xFFC4573A),
-                title: 'Importa PDF',
-                subtitle: 'Annota, evidenzia e modifica un PDF',
+                title: 'Importa PDF o Word',
+                subtitle: 'Annota, evidenzia e modifica PDF e documenti Word',
                 onTap: () {
                   Navigator.pop(ctx);
                   _importPdf();
@@ -532,7 +574,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   padding: EdgeInsets.fromLTRB(pad, 8, pad, 8),
                   sliver: SliverToBoxAdapter(
                     child: SearchBar(
-                      hintText: 'Cerca nei quaderni',
+                      hintText: 'Cerca titoli, testo e scrittura a mano',
                       leading: const Padding(
                         padding: EdgeInsets.only(left: 8),
                         child: Icon(Icons.search_rounded),
@@ -540,7 +582,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       elevation: const WidgetStatePropertyAll(0),
                       backgroundColor:
                           WidgetStatePropertyAll(theme.colorScheme.surfaceContainerHigh),
-                      onChanged: (v) => setState(() => _query = v),
+                      onChanged: _onQuery,
                     ),
                   ),
                 ),
@@ -580,9 +622,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           style: theme.textTheme.titleMedium),
                     ),
                   ),
+                if (searching && _hits.isNotEmpty) ...[
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 18, pad, 6),
+                    sliver: SliverToBoxAdapter(
+                        child: Text('Nelle pagine', style: theme.textTheme.titleMedium)),
+                  ),
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: pad),
+                    sliver: SliverList.separated(
+                      itemCount: _hits.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final h = _hits[i];
+                        return Material(
+                          color: theme.colorScheme.surfaceContainerLowest,
+                          borderRadius: BorderRadius.circular(14),
+                          child: ListTile(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            leading: const Icon(Icons.find_in_page_outlined),
+                            title: Text('${h.title} · pagina ${h.pageIndex + 1}'),
+                            subtitle: Text('…${h.snippet}…', maxLines: 2, overflow: TextOverflow.ellipsis),
+                            onTap: () => _open(h.nbId, h.pageIndex),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
                 if (visible == null)
                   const SliverFillRemaining(child: Center(child: CircularProgressIndicator()))
-                else if (visible.isEmpty)
+                else if (visible.isEmpty && !(searching && _hits.isNotEmpty))
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: _EmptyState(searching: searching, inFolder: _folder != null),

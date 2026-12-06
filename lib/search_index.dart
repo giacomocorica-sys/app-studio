@@ -1,0 +1,209 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart'
+    as ink;
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+
+import 'ai.dart';
+import 'media_cache.dart';
+import 'models.dart';
+import 'storage.dart';
+
+/// Indice di ricerca: testo dei PDF, caselle di testo, scrittura a mano
+/// riconosciuta e testo letto (OCR) dai PDF scansionati. Tutto sul dispositivo.
+class SearchIndex {
+  static final Map<String, Future<void>> _running = {};
+
+  static Future<File> _file(String nbId) async =>
+      File('${(await Storage.instance.dirOf(nbId)).path}/search.json');
+
+  static Future<Map<String, dynamic>> load(String nbId) async {
+    try {
+      final f = await _file(nbId);
+      if (await f.exists()) return jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+    } catch (_) {}
+    return {};
+  }
+
+  /// Testo di ogni pagina (pageId -> testo), già indicizzato.
+  static Future<Map<String, String>> texts(String nbId) async {
+    final idx = await load(nbId);
+    return idx.map((k, v) => MapEntry(k, '${(v as Map)['t'] ?? ''}'));
+  }
+
+  static String _hash(PageModel p) {
+    final b = StringBuffer('${p.kind}|${p.src}|${p.pdfIndex}|${p.strokes.length}|');
+    for (final s in p.strokes) {
+      b.write(s.id);
+    }
+    for (final it in p.items) {
+      b.write('${it.id}${it.text}');
+    }
+    return md5.convert(utf8.encode(b.toString())).toString();
+  }
+
+  /// Aggiorna l'indice del quaderno (solo le pagine cambiate).
+  static Future<void> update(Notebook nb, MediaCache media) {
+    return _running[nb.id] ??= _update(nb, media).whenComplete(() => _running.remove(nb.id));
+  }
+
+  static Future<void> _update(Notebook nb, MediaCache media) async {
+    final idx = await load(nb.id);
+    final dir = (await Storage.instance.dirOf(nb.id)).path;
+    final docs = <String, sf.PdfDocument>{};
+    ink.DigitalInkRecognizer? recognizer;
+    TextRecognizer? ocr;
+    var changed = false;
+    try {
+      for (final p in nb.pages) {
+        final h = _hash(p);
+        final old = idx[p.id] as Map?;
+        if (old != null && old['h'] == h) continue;
+        final parts = <String>[];
+        if (p.isPdf) {
+          var t = '';
+          try {
+            final d = docs[p.src] ??=
+                sf.PdfDocument(inputBytes: await File('$dir/${p.src}').readAsBytes());
+            t = sf.PdfTextExtractor(d)
+                .extractText(startPageIndex: p.pdfIndex, endPageIndex: p.pdfIndex)
+                .trim();
+          } catch (_) {}
+          if (t.isEmpty && Platform.isAndroid) {
+            // PDF scansionato: leggo il testo dall'immagine della pagina.
+            ocr ??= TextRecognizer(script: TextRecognitionScript.latin);
+            t = await _ocrPage(p, media, ocr);
+          }
+          if (t.isNotEmpty) parts.add(t);
+        }
+        for (final it in p.items) {
+          if ((it.kind == 'text' || it.kind == 'textedit') && it.text.isNotEmpty) parts.add(it.text);
+        }
+        if (p.strokes.isNotEmpty && Platform.isAndroid) {
+          recognizer ??= await _recognizer();
+          if (recognizer != null) parts.add(await _handwriting(p, recognizer));
+        }
+        idx[p.id] = {'h': h, 't': parts.where((s) => s.trim().isNotEmpty).join('\n')};
+        changed = true;
+      }
+      idx.removeWhere((k, _) => !nb.pages.any((p) => p.id == k));
+      if (changed) await (await _file(nb.id)).writeAsString(jsonEncode(idx));
+    } catch (e) {
+      debugPrint('Indicizzazione interrotta: $e');
+    } finally {
+      for (final d in docs.values) {
+        d.dispose();
+      }
+      recognizer?.close();
+      ocr?.close();
+    }
+  }
+
+  static Future<ink.DigitalInkRecognizer?> _recognizer() async {
+    try {
+      final mm = ink.DigitalInkRecognizerModelManager();
+      if (!await mm.isModelDownloaded('it')) {
+        final ok = await mm.downloadModel('it', isWifiRequired: false);
+        if (!ok) return null;
+      }
+      return ink.DigitalInkRecognizer(languageCode: 'it');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Raggruppa i tratti in righe e riconosce ciascuna riga.
+  static Future<String> _handwriting(PageModel p, ink.DigitalInkRecognizer r) async {
+    final strokes = p.strokes.where((s) => s.type != PenType.highlighter && s.length > 1).toList();
+    if (strokes.isEmpty) return '';
+    final rows = <List<Stroke>>[];
+    final bounds = <List<double>>[];
+    for (final s in strokes) {
+      final b = s.bounds();
+      var placed = false;
+      for (var i = 0; i < rows.length; i++) {
+        final rb = bounds[i];
+        final overlap = (b[3] < rb[3] ? b[3] : rb[3]) - (b[1] > rb[1] ? b[1] : rb[1]);
+        final hgt = (b[3] - b[1]) < (rb[3] - rb[1]) ? (b[3] - b[1]) : (rb[3] - rb[1]);
+        if (overlap > hgt * 0.4) {
+          rows[i].add(s);
+          rb[1] = rb[1] < b[1] ? rb[1] : b[1];
+          rb[3] = rb[3] > b[3] ? rb[3] : b[3];
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.add([s]);
+        bounds.add(List.of(b));
+      }
+    }
+    final out = <String>[];
+    for (final row in rows) {
+      final i = ink.Ink();
+      for (final s in row) {
+        final st = ink.Stroke();
+        for (var k = 0; k < s.length; k++) {
+          st.points.add(ink.StrokePoint(x: s.x(k), y: s.y(k), t: s.st + s.t(k).round()));
+        }
+        i.strokes.add(st);
+      }
+      try {
+        final c = await r.recognize(i);
+        if (c.isNotEmpty) out.add(c.first.text);
+      } catch (_) {}
+    }
+    return out.join('\n');
+  }
+
+  static Future<String> _ocrPage(PageModel p, MediaCache media, TextRecognizer ocr) async {
+    try {
+      final png = await NotebookMaterial.renderPagePng(p, media, 1600);
+      if (png == null) return '';
+      final tmp = File('${(await getTemporaryDirectory()).path}/ocr_${p.id}.png');
+      await tmp.writeAsBytes(png);
+      final res = await ocr.processImage(InputImage.fromFilePath(tmp.path));
+      await tmp.delete();
+      return res.text.trim();
+    } catch (_) {
+      return '';
+    }
+  }
+}
+
+/// Un risultato della ricerca globale.
+class SearchHit {
+  SearchHit(this.nbId, this.title, this.pageIndex, this.snippet);
+  final String nbId;
+  final String title;
+  final int pageIndex; // -1 = solo titolo
+  final String snippet;
+}
+
+Future<List<SearchHit>> searchAll(String query) async {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return [];
+  final out = <SearchHit>[];
+  for (final m in await Storage.instance.list()) {
+    if (m.title.toLowerCase().contains(q)) out.add(SearchHit(m.id, m.title, -1, ''));
+    final idx = await SearchIndex.load(m.id);
+    if (idx.isEmpty) continue;
+    Notebook? nb;
+    for (final e in idx.entries) {
+      final t = '${(e.value as Map)['t'] ?? ''}';
+      final pos = t.toLowerCase().indexOf(q);
+      if (pos < 0) continue;
+      nb ??= await Storage.instance.load(m.id);
+      final pi = nb.pages.indexWhere((p) => p.id == e.key);
+      if (pi < 0) continue;
+      final a = (pos - 40).clamp(0, t.length), b = (pos + q.length + 60).clamp(0, t.length);
+      out.add(SearchHit(m.id, m.title, pi, t.substring(a, b).replaceAll('\n', ' ')));
+    }
+  }
+  return out;
+}

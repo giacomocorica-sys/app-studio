@@ -1,7 +1,7 @@
 name: app_studio
 description: App Studio - quaderni, PDF e annotazioni a mano per Android.
 publish_to: 'none'
-version: 0.6.0+6
+version: 1.1.0+11
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -28,6 +28,11 @@ dependencies:
   googleapis: ^13.2.0
   extension_google_sign_in_as_googleapis_auth: ^2.0.12
   crypto: ^3.0.3
+  google_mlkit_digital_ink_recognition: ^0.12.0
+  google_mlkit_text_recognition: ^0.13.1
+  archive: ^3.6.1
+  xml: ^6.5.0
+  receive_sharing_intent: ^1.8.0
 
 dev_dependencies:
   flutter_test:
