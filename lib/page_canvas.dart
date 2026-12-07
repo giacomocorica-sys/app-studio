@@ -1083,7 +1083,7 @@ class _PageCanvasState extends State<PageCanvas> {
                   () => EagerScaleRecognizer(),
                   (g) {
                     g
-                      ..onStart = (_) => _lastScale = 1
+                      ..onStart = ((_) => _lastScale = 1)
                       ..onUpdate = (d) {
                         final sc = d.pointerCount > 1 && !it.compact ? d.scale / _lastScale : 1.0;
                         _lastScale = d.scale;

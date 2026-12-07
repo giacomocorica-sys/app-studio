@@ -1833,7 +1833,7 @@ class _RulerOverlayState extends State<_RulerOverlay> {
                   () => EagerScaleRecognizer(supportedDevices: {PointerDeviceKind.touch}),
                   (g) {
                     g
-                      ..onStart = (_) => _lastRot = 0
+                      ..onStart = ((_) => _lastRot = 0)
                       ..onUpdate = (d) {
                         final cur = widget.ctl.ruler.value;
                         if (cur == null) return;
