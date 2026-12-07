@@ -50,6 +50,18 @@ jobs:
           open(p, 'w').write(s)
           PY
           cp ci/QuickNoteActivity.kt android/app/src/main/kotlin/it/corica/app_studio/QuickNoteActivity.kt
+          cp ci/MainActivity.kt android/app/src/main/kotlin/it/corica/app_studio/MainActivity.kt
+          cp ci/QuickWidget.kt android/app/src/main/kotlin/it/corica/app_studio/QuickWidget.kt
+          cp -r ci/res/. android/app/src/main/res/
+          W='<receiver android:name=".QuickWidget" android:exported="false"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/></receiver>'
+          python3 - "$M" "$W" <<'PY'
+          import sys
+          p, a = sys.argv[1], sys.argv[2]
+          s = open(p).read()
+          s = s.replace('</application>', a + '\n    </application>', 1)
+          s = s.replace('<application', '<uses-permission android:name="android.permission.READ_CALENDAR"/>\n    <application', 1)
+          open(p, 'w').write(s)
+          PY
           grep -c "QuickNoteActivity" $M
           echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
           cp ci/proguard-rules.pro android/app/proguard-rules.pro

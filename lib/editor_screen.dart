@@ -8,6 +8,9 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -138,6 +141,7 @@ class _EditorScreenState extends State<EditorScreen> {
           _tc.value = Matrix4.identity()..translate(0.0, -_tops[ip] + 8);
         }
       });
+      if (Platform.isAndroid && !widget.restricted) _fillCalendar(quiet: true);
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
         if (id != nb.id || !mounted) return;
         try {
@@ -321,6 +325,10 @@ class _EditorScreenState extends State<EditorScreen> {
               PopupMenuItem(
                   value: 'read', child: Text(ReadAloud.speaking ? 'Ferma la lettura' : 'Leggi ad alta voce')),
               const PopupMenuItem(value: 'history', child: Text('Cronologia della pagina…')),
+              const PopupMenuItem(value: 'calendar', child: Text('Appuntamenti dal calendario')),
+              const PopupMenuItem(value: 'pngexport', child: Text('Invia la pagina come immagine')),
+              const PopupMenuItem(value: 'txtexport', child: Text('Invia la pagina come testo')),
+              CheckedPopupMenuItem(value: 'dark', checked: ctl.darkPages, child: const Text('Pagine scure (notte)')),
               const PopupMenuItem(value: 'present', child: Text('Presentazione')),
               CheckedPopupMenuItem(
                 value: 'ruler',
@@ -457,7 +465,7 @@ class _EditorScreenState extends State<EditorScreen> {
       _heights = heights;
       return Stack(
         children: [
-          InteractiveViewer(
+          _darkWrap(ctl, InteractiveViewer(
             key: _viewerKey,
             transformationController: _tc,
             constrained: false,
@@ -486,6 +494,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 ],
               ),
             ),
+          ),
           ),
           if (_zoomWin) _zoomBoxOverlay(ctl, pages, tops, widths, baseW, left),
           _RulerOverlay(ctl: ctl),
@@ -703,6 +712,20 @@ class _EditorScreenState extends State<EditorScreen> {
       case 'history':
         await _historySheet();
         break;
+      case 'calendar':
+        await _fillCalendar();
+        break;
+      case 'pngexport':
+        await _exportPng();
+        break;
+      case 'txtexport':
+        await _exportText();
+        break;
+      case 'dark':
+        ctl.darkPages = !ctl.darkPages;
+        ctl.settingsChanged();
+        setState(() {});
+        break;
       case 'present':
         _setPresent(true);
         break;
@@ -857,6 +880,24 @@ class _EditorScreenState extends State<EditorScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 _insertVideo();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.content_paste_rounded),
+              title: const Text('Incolla ritaglio'),
+              subtitle: const Text('L\'ultimo ritaglio fatto col lazo (anche da un PDF)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pasteClip();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.dashboard_customize_outlined),
+              title: const Text('Pagina da modello personale'),
+              subtitle: const Text('Un tuo PDF o una foto usati come foglio'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _customTemplateSheet();
               },
             ),
             ListTile(
@@ -2109,6 +2150,172 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Calendario, esportazioni, pagine scure, modelli personali, ritagli
+
+  static const List<double> _nightMatrix = [
+    0.574, -1.43, -0.144, 0, 255, //
+    -0.426, -0.43, -0.144, 0, 255, //
+    -0.426, -1.43, 0.856, 0, 255, //
+    0, 0, 0, 1, 0,
+  ];
+
+  Widget _darkWrap(EditorController ctl, Widget child) =>
+      ctl.darkPages ? ColorFiltered(colorFilter: const ColorFilter.matrix(_nightMatrix), child: child) : child;
+
+  Future<void> _fillCalendar({bool quiet = false}) async {
+    final ctl = _ctl!;
+    if (!CalendarFill.hasDatedPages(ctl.notebook)) {
+      if (!quiet) _snack('Funziona con le pagine dell\'agenda (giorno, settimana, mese)');
+      return;
+    }
+    try {
+      final n = await CalendarFill.fill(ctl, askPermission: !quiet, onlyDays: quiet ? 60 : null);
+      if (!quiet) _snack(n == 0 ? 'Appuntamenti già aggiornati' : 'Appuntamenti aggiornati su $n pagine');
+    } catch (e) {
+      if (!quiet) _snack('$e');
+    }
+  }
+
+  Future<void> _exportPng() async {
+    final page = _currentPage;
+    final media = _media!;
+    final path = await withProgress(context, 'Preparo l\'immagine…', () async {
+      final png = await SmartInk.renderRegion(page, media, Rect.fromLTWH(0, 0, page.w, page.h),
+          maxPx: 2400, pad: 0);
+      if (png == null) throw 'Pagina vuota';
+      final f = File('${(await getTemporaryDirectory()).path}/${_ctl!.notebook.title.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '')} pag ${_current + 1}.png');
+      await f.writeAsBytes(png);
+      return f.path;
+    });
+    if (path == null) return;
+    await Share.shareXFiles([XFile(path)]);
+  }
+
+  Future<void> _exportText() async {
+    final page = _currentPage;
+    final text = await withProgress(context, 'Leggo la pagina…', () async {
+      await _ctl!.saveNow();
+      return _pageText(page);
+    });
+    if (text == null || !mounted) return;
+    if (text.trim().isEmpty) {
+      _snack('In questa pagina non c\'è testo');
+      return;
+    }
+    final res = await showTextResult(context, title: 'Testo della pagina', text: text, actions: {'send': 'Invia'});
+    if (res != null) await Share.share(res.$2);
+  }
+
+  Future<void> _pasteClip() async {
+    final ctl = _ctl!;
+    final c = await ClipStore.last();
+    if (c == null) {
+      _snack('Nessun ritaglio: seleziona col lazo e tocca le forbici');
+      return;
+    }
+    final name = await Storage.instance.addMedia(ctl.notebook.id, c.$1, 'clip');
+    final page = _currentPage;
+    var w = c.$2, h = c.$3;
+    if (w > page.w * 0.9) {
+      h *= page.w * 0.9 / w;
+      w = page.w * 0.9;
+    }
+    ctl.addItem(
+        page,
+        PageItem(
+            id: newId(), kind: 'image', x: (page.w - w) / 2, y: math.max(20, (page.h - h) / 3), w: w, h: h,
+            file: name));
+    ctl.setTool(Tool.lasso);
+    _snack('Ritaglio incollato: spostalo col lazo o tenendolo premuto');
+  }
+
+  Future<void> _customTemplateSheet() async {
+    final ctl = _ctl!;
+    var list = await TemplateStore.load();
+    if (!mounted) return;
+    final pick = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text('Modelli personali'),
+                subtitle: Text('Tieni premuto un modello per eliminarlo'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_photo_alternate_outlined),
+                title: const Text('Importa un nuovo modello'),
+                subtitle: const Text('PDF (prima pagina) o foto di un modulo, di un foglio…'),
+                onTap: () => Navigator.pop(ctx, 'import'),
+              ),
+              const Divider(),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.45),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final t in list)
+                      ListTile(
+                        leading: const Icon(Icons.description_outlined),
+                        title: Text(t.name),
+                        onTap: () => Navigator.pop(ctx, t),
+                        onLongPress: () async {
+                          await TemplateStore.remove(t);
+                          list = await TemplateStore.load();
+                          setS(() {});
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (pick == 'import') {
+      final res = await FilePicker.platform
+          .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg']);
+      final path = res?.files.single.path;
+      if (path == null || !mounted) return;
+      final c = TextEditingController(text: res!.files.single.name.replaceAll(RegExp(r'\.[^.]+$'), ''));
+      final name = await showDialog<String>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: const Text('Nome del modello'),
+          content: TextField(controller: c, autofocus: true),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Annulla')),
+            FilledButton(onPressed: () => Navigator.pop(dctx, c.text), child: const Text('Salva')),
+          ],
+        ),
+      );
+      if (name == null) return;
+      final ok = await withProgress(context, 'Importo il modello…', () async {
+        await TemplateStore.import(path, name.trim().isEmpty ? 'Modello' : name.trim());
+        return true;
+      });
+      if (ok == true && mounted) await _customTemplateSheet();
+      return;
+    }
+    final t = pick as CustomTemplate;
+    setState(() => _busy = true);
+    try {
+      final pages = await Storage.instance.addPdf(ctl.notebook.id, await TemplateStore.pathOf(t));
+      ctl.insertPages(_current, pages.take(1).toList());
+      _snack('Pagina "${t.name}" aggiunta');
+    } catch (e) {
+      _snack('Non riuscito: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   PreferredSizeWidget _restrictedBar(EditorController ctl) => AppBar(
         automaticallyImplyLeading: false,
         title: const Text('Nota rapida'),
@@ -2567,6 +2774,18 @@ class _ContextBar extends StatelessWidget {
           selected: ctl.textFlowMode,
           onSelected: (v) {
             ctl.textFlowMode = v;
+            if (v) ctl.checkMode = false;
+            ctl.settingsChanged();
+          },
+        ),
+        const SizedBox(width: 8),
+        FilterChip(
+          avatar: const Icon(Icons.check_box_outlined, size: 18),
+          label: const Text('Lista con caselle'),
+          selected: ctl.checkMode,
+          onSelected: (v) {
+            ctl.checkMode = v;
+            if (v) ctl.textFlowMode = false;
             ctl.settingsChanged();
           },
         ),

@@ -1,7 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:typed_data';
+
 import 'package:archive/archive_io.dart';
+import 'package:device_calendar/device_calendar.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
@@ -366,5 +370,245 @@ class SplitScreen extends StatelessWidget {
           ? Row(children: [Expanded(child: a), divider, Expanded(child: b)])
           : Column(children: [Expanded(child: a), divider, Expanded(child: b)]),
     );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Appuntamenti dal calendario del telefono (Google Calendar, Samsung Calendar…)
+
+class CalendarFill {
+  static (DateTime, DateTime)? _range(PageModel p) {
+    if (p.date == 0) return null;
+    final d = DateTime.fromMillisecondsSinceEpoch(p.date);
+    final day = DateTime(d.year, d.month, d.day);
+    switch (p.template.dateKind) {
+      case 'day':
+        return (day, day.add(const Duration(days: 1)));
+      case 'week':
+        return (day, day.add(const Duration(days: 7)));
+      case 'month':
+        return (DateTime(d.year, d.month, 1), DateTime(d.year, d.month + 1, 1));
+    }
+    return null;
+  }
+
+  static const _wd = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
+
+  static bool hasDatedPages(Notebook nb) => nb.pages.any((p) => _range(p) != null);
+
+  /// Scrive gli appuntamenti sulle pagine con data. Restituisce quante pagine ha aggiornato.
+  static Future<int> fill(EditorController ctl, {bool askPermission = true, int? onlyDays}) async {
+    if (!Platform.isAndroid) {
+      throw 'Gli appuntamenti si leggono dal telefono o dal tablet: poi arrivano anche qui con la sincronizzazione.';
+    }
+    final plugin = DeviceCalendarPlugin();
+    var perm = await plugin.hasPermissions();
+    if (!(perm.data ?? false)) {
+      if (!askPermission) return 0;
+      perm = await plugin.requestPermissions();
+      if (!(perm.data ?? false)) throw 'Serve il permesso di leggere il calendario';
+    }
+    final now = DateTime.now();
+    final pages = <PageModel, (DateTime, DateTime)>{};
+    for (final p in ctl.notebook.pages) {
+      final r = _range(p);
+      if (r == null) continue;
+      if (onlyDays != null &&
+          (r.$2.isBefore(now.subtract(const Duration(days: 1))) || r.$1.isAfter(now.add(Duration(days: onlyDays))))) {
+        continue;
+      }
+      pages[p] = r;
+    }
+    if (pages.isEmpty) return 0;
+    var start = pages.values.first.$1, end = pages.values.first.$2;
+    for (final r in pages.values) {
+      if (r.$1.isBefore(start)) start = r.$1;
+      if (r.$2.isAfter(end)) end = r.$2;
+    }
+    final events = <(DateTime, bool, String)>[];
+    final cals = (await plugin.retrieveCalendars()).data ?? [];
+    for (final c in cals) {
+      if (c.id == null) continue;
+      final res = await plugin.retrieveEvents(c.id, RetrieveEventsParams(startDate: start, endDate: end));
+      for (final e in res.data ?? <Event>[]) {
+        final s = e.start;
+        if (s == null) continue;
+        events.add((DateTime.fromMillisecondsSinceEpoch(s.millisecondsSinceEpoch), e.allDay ?? false, e.title ?? ''));
+      }
+    }
+    events.sort((a, b) => a.$1.compareTo(b.$1));
+    var changed = 0;
+    for (final entry in pages.entries) {
+      final p = entry.key;
+      final (a, b) = entry.value;
+      final kind = p.template.dateKind;
+      final lines = <String>[];
+      for (final e in events) {
+        if (e.$1.isBefore(a) || !e.$1.isBefore(b)) continue;
+        final hm = e.$2 ? 'tutto il giorno' : '${e.$1.hour.toString().padLeft(2, '0')}:${e.$1.minute.toString().padLeft(2, '0')}';
+        lines.add(switch (kind) {
+          'day' => '$hm  ${e.$3}',
+          'week' => '${_wd[e.$1.weekday - 1]} ${e.$1.day} · $hm  ${e.$3}',
+          _ => '${e.$1.day} · ${e.$3}',
+        });
+        if (lines.length >= 24) break;
+      }
+      final id = 'cal_${p.id}';
+      final old = p.items.where((i) => i.id == id).firstOrNull;
+      final text = lines.isEmpty ? '' : '📅 Appuntamenti\n${lines.join('\n')}';
+      if ((old?.text ?? '') == text) continue;
+      p.items = p.items.where((i) => i.id != id).toList();
+      if (text.isNotEmpty) {
+        const fs = 7.5;
+        final w = p.w * 0.44;
+        final tp = TextPainter(
+          text: TextSpan(text: text, style: const TextStyle(fontSize: fs)),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: w);
+        p.items = [
+          ...p.items,
+          PageItem(
+              id: id, kind: 'text', x: p.w - w - 18, y: p.h - tp.height - 22, w: w, h: tp.height + 4,
+              text: text, fontSize: fs, color: 0xFF8A6A3B),
+        ];
+      }
+      changed++;
+    }
+    if (changed > 0) ctl.pagesChanged();
+    return changed;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Testo evidenziato (per le flashcard)
+
+class Highlights {
+  static Future<String> collect(Notebook nb, MediaCache media) async {
+    final out = StringBuffer();
+    for (var i = 0; i < nb.pages.length; i++) {
+      final p = nb.pages[i];
+      final marks = [
+        for (final s in p.strokes)
+          if (s.type == PenType.highlighter)
+            () {
+              final b = s.bounds();
+              return Rect.fromLTRB(b[0], b[1], b[2], b[3]).inflate(2);
+            }()
+      ];
+      if (marks.isEmpty) continue;
+      final found = <String>[];
+      if (p.isPdf) {
+        final lines = await media.pdfLines(p.src, p.pdfIndex);
+        for (final l in lines) {
+          final words = l.words.isEmpty ? [l] : l.words;
+          final hit = words.where((w) => marks.any((m) => m.contains(w.bounds.center))).map((w) => w.text).join(' ');
+          if (hit.trim().isNotEmpty) found.add(hit.trim());
+        }
+      }
+      for (final it in p.items) {
+        if (it.kind == 'text' && marks.any((m) => m.overlaps(it.rect))) found.add(it.text.trim());
+      }
+      if (found.isNotEmpty) out.writeln('Pagina ${i + 1}: ${found.join(' … ')}');
+    }
+    return out.toString();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Modelli personali (un PDF o una foto da usare come foglio)
+
+class CustomTemplate {
+  CustomTemplate(this.id, this.name, this.file);
+  final String id, name, file;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'file': file};
+  factory CustomTemplate.fromJson(Map<String, dynamic> j) =>
+      CustomTemplate(j['id'] as String, j['name'] as String, j['file'] as String);
+}
+
+class TemplateStore {
+  static Future<Directory> dir() async {
+    final d = Directory('${(await Storage.instance.root()).path}/templates');
+    if (!await d.exists()) await d.create(recursive: true);
+    return d;
+  }
+
+  static Future<List<CustomTemplate>> load() async {
+    try {
+      final f = File('${(await dir()).path}/templates.json');
+      if (!await f.exists()) return [];
+      return (jsonDecode(await f.readAsString()) as List)
+          .map((e) => CustomTemplate.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> _save(List<CustomTemplate> l) async => File('${(await dir()).path}/templates.json')
+      .writeAsString(jsonEncode(l.map((t) => t.toJson()).toList()));
+
+  static Future<String> pathOf(CustomTemplate t) async => '${(await dir()).path}/${t.file}';
+
+  /// Importa un PDF (prima pagina) o una foto, convertita in PDF.
+  static Future<void> import(String path, String name) async {
+    final id = newId();
+    final file = 'tpl_$id.pdf';
+    final dest = '${(await dir()).path}/$file';
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.pdf')) {
+      final src = sf.PdfDocument(inputBytes: await File(path).readAsBytes());
+      final out = sf.PdfDocument();
+      final first = src.pages[0];
+      final size = first.size;
+      out.pageSettings.margins.all = 0;
+      out.pageSettings.size = size;
+      final tpl = first.createTemplate();
+      out.pages.add().graphics.drawPdfTemplate(tpl, Offset.zero, size);
+      await File(dest).writeAsBytes(await out.save());
+      out.dispose();
+      src.dispose();
+    } else {
+      final bytes = await File(path).readAsBytes();
+      final img = sf.PdfBitmap(bytes);
+      final w = 595.0, h = 595.0 * img.height / img.width;
+      final doc = sf.PdfDocument();
+      doc.pageSettings.margins.all = 0;
+      doc.pageSettings.size = Size(w, h);
+      doc.pages.add().graphics.drawImage(img, Rect.fromLTWH(0, 0, w, h));
+      await File(dest).writeAsBytes(await doc.save());
+      doc.dispose();
+    }
+    final l = await load();
+    l.add(CustomTemplate(id, name, file));
+    await _save(l);
+  }
+
+  static Future<void> remove(CustomTemplate t) async {
+    final l = await load();
+    l.removeWhere((x) => x.id == t.id);
+    await _save(l);
+    try {
+      await File(await pathOf(t)).delete();
+    } catch (_) {}
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Ritagli: una zona della pagina (anche di un PDF) da incollare altrove
+
+class ClipStore {
+  static Future<File> _file() async => File('${(await Storage.instance.root()).path}/clip.png');
+  static Future<File> _meta() async => File('${(await Storage.instance.root()).path}/clip.json');
+
+  static Future<void> save(Uint8List png, double w, double h) async {
+    await (await _file()).writeAsBytes(png);
+    await (await _meta()).writeAsString(jsonEncode({'w': w, 'h': h}));
+  }
+
+  static Future<(String, double, double)?> last() async {
+    final f = await _file(), m = await _meta();
+    if (!await f.exists() || !await m.exists()) return null;
+    final j = jsonDecode(await m.readAsString()) as Map;
+    return (f.path, (j['w'] as num).toDouble(), (j['h'] as num).toDouble());
   }
 }

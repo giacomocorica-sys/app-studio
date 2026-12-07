@@ -58,6 +58,12 @@ class EditorController extends ChangeNotifier {
 
   /// Clic del tasto della S Pen vicino allo schermo: 'undo', 'next', 'toggle', 'none'.
   String penButtonHover = 'undo';
+
+  /// Testo: ogni tocco crea una casella di spunta con la riga accanto.
+  bool checkMode = false;
+
+  /// Pagine scure per scrivere di notte.
+  bool darkPages = false;
   bool paperHaptics = false;
   bool paperSound = false;
   int tapeColor = 0xFFF4B6C2;
@@ -136,6 +142,7 @@ class EditorController extends ChangeNotifier {
       penGestures = s['gestures'] as bool? ?? true;
       paperTexture = s['paperTex'] as bool? ?? false;
       penButtonHover = s['penBtn'] as String? ?? 'undo';
+      darkPages = s['darkPages'] as bool? ?? false;
       paperHaptics = s['paperHap'] as bool? ?? false;
       paperSound = s['paperSnd'] as bool? ?? false;
       tapeColor = (s['tapeColor'] as num?)?.toInt() ?? 0xFFF4B6C2;
@@ -183,6 +190,7 @@ class EditorController extends ChangeNotifier {
         'gestures': penGestures,
         'paperTex': paperTexture,
         'penBtn': penButtonHover,
+        'darkPages': darkPages,
         'paperHap': paperHaptics,
         'paperSnd': paperSound,
         'tapeColor': tapeColor,

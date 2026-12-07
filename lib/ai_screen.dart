@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'ai.dart';
+import 'extras.dart';
 import 'editor_controller.dart';
 import 'media_cache.dart';
 import 'storage.dart';
@@ -609,13 +610,24 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
     });
   }
 
-  Future<void> _generate() async {
+  Future<void> _generate({bool fromHighlights = false}) async {
     setState(() {
       _busy = true;
       _err = null;
     });
     try {
-      final mat = await widget.state.material();
+      final List<Map<String, dynamic>> mat;
+      if (fromHighlights) {
+        final hl = await Highlights.collect(widget.state.widget.ctl.notebook, widget.state.widget.media);
+        if (hl.trim().isEmpty) {
+          throw 'Non ho trovato testo evidenziato: evidenzia frasi nei PDF o nei testi e riprova.';
+        }
+        mat = [
+          {'text': 'Passaggi che ho evidenziato nel quaderno:\n$hl'}
+        ];
+      } else {
+        mat = (await widget.state.material()).cast<Map<String, dynamic>>();
+      }
       final a = await widget.state.client.generate(
         system: _system,
         jsonSchemaHint: 'flashcards',
@@ -626,7 +638,7 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
               ...mat,
               {
                 'text':
-                    'Crea $_count flashcard di studio sui concetti più importanti. Rispondi SOLO con un array JSON di oggetti {"q": domanda, "a": risposta breve, "p": numero di pagina}.'
+                    '${fromHighlights ? 'Usa SOLO i passaggi evidenziati. ' : ''}Crea $_count flashcard di studio sui concetti più importanti. Rispondi SOLO con un array JSON di oggetti {"q": domanda, "a": risposta breve, "p": numero di pagina}.'
               }
             ]
           }
@@ -743,9 +755,15 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
           ],
         ),
         FilledButton.icon(
-          onPressed: _busy ? null : _generate,
+          onPressed: _busy ? null : () => _generate(),
           icon: const Icon(Icons.auto_awesome),
           label: Text(_busy ? 'Creo le flashcard…' : 'Crea flashcard dal quaderno'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _generate(fromHighlights: true),
+          icon: const Icon(Icons.border_color_rounded),
+          label: const Text('Crea flashcard solo dagli evidenziati'),
         ),
         if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
         if (_err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('⚠️ $_err')),

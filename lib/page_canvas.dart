@@ -309,6 +309,16 @@ class _PageCanvasState extends State<PageCanvas> {
     });
   }
 
+  bool _toggleCheckAt(Offset pos) {
+    for (final it in page.items.reversed) {
+      if (it.kind == 'check' && it.rect.inflate(4).contains(pos)) {
+        ctl.updateItem(page, it.copyWith()..duration = it.duration == 1 ? 0 : 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _toggleTapeAt(Offset pos) {
     for (final it in page.items.reversed) {
       if (it.kind == 'tape' && it.rect.contains(pos)) {
@@ -378,7 +388,11 @@ class _PageCanvasState extends State<PageCanvas> {
         if (!_shapeLocked && _preset != null && _pts.isNotEmpty) _publishLive();
         final s = _live.value;
         if (s != null && s.length > 0) {
-          if (ctl.penGestures &&
+          final sb = s.bounds();
+          final isTap = (sb[2] - sb[0]) < 4 && (sb[3] - sb[1]) < 4;
+          if (isTap && page.items.any((i) => i.kind == 'check') && _toggleCheckAt(Offset(sb[0], sb[1]))) {
+            _live.value = null;
+          } else if (ctl.penGestures &&
               !_shapeLocked &&
               _rulerEdge == null &&
               s.type != PenType.highlighter &&
@@ -980,6 +994,17 @@ class _PageCanvasState extends State<PageCanvas> {
     _clearSelection();
   }
 
+  Future<void> _clipSelection() async {
+    final b = _selBounds;
+    if (b == null) return;
+    final png = await SmartInk.renderRegion(page, widget.media, b, maxPx: 1800);
+    if (png == null) return;
+    final r = b.inflate(14).intersect(Rect.fromLTWH(0, 0, page.w, page.h));
+    await ClipStore.save(png, r.width, r.height);
+    _snack('Ritaglio pronto: in qualsiasi quaderno usa Inserisci → Incolla ritaglio');
+    _clearSelection();
+  }
+
   Future<void> _saveSticker() async {
     final b = _selBounds;
     if (b == null) return;
@@ -1443,6 +1468,17 @@ class _PageCanvasState extends State<PageCanvas> {
         break;
       }
     }
+    if (hit == null && ctl.checkMode) {
+      // Lista di cose da fare: casella + riga di testo accanto
+      final sz = ctl.textSize * 1.05;
+      ctl.addItem(
+          page,
+          PageItem(
+              id: newId(), kind: 'check', x: pos.dx, y: pos.dy - sz * 0.75, w: sz, h: sz,
+              color: ctl.textColor, duration: 0));
+      _startInline(null, Offset(pos.dx + sz + 6, pos.dy));
+      return;
+    }
     _startInline(hit, pos);
   }
 
@@ -1710,6 +1746,17 @@ class _PageCanvasState extends State<PageCanvas> {
                       onLongPress: () => _startMediaEdit(it),
                     ),
                   )
+                else if (it.kind == 'check')
+                  Positioned(
+                    left: it.x * k - 6,
+                    top: it.y * k - 6,
+                    width: it.w * k + 12,
+                    height: it.h * k + 12,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => _toggleCheckAt(it.rect.center),
+                    ),
+                  )
                 else if (it.kind == 'link')
                   Positioned(
                     left: it.x * k,
@@ -1762,6 +1809,10 @@ class _PageCanvasState extends State<PageCanvas> {
                                 tooltip: 'Converti in testo',
                                 icon: const Icon(Icons.text_snippet_outlined),
                                 onPressed: _convertSelection),
+                          IconButton(
+                              tooltip: 'Ritaglia (anche il PDF sotto) da incollare altrove',
+                              icon: const Icon(Icons.content_cut_rounded),
+                              onPressed: _clipSelection),
                           IconButton(
                               tooltip: 'Salva come adesivo',
                               icon: const Icon(Icons.collections_bookmark_outlined),
@@ -1985,6 +2036,30 @@ class PagePainter extends CustomPainter {
         break;
       case 'tape':
         paintTape(canvas, it);
+        break;
+      case 'check':
+        final c = Color(it.color);
+        final box = RRect.fromRectAndRadius(r.deflate(r.width * 0.06), Radius.circular(r.width * 0.18));
+        canvas.drawRRect(
+            box,
+            Paint()
+              ..color = c
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = math.max(0.8, r.width * 0.09));
+        if (it.duration == 1) {
+          final tick = Path()
+            ..moveTo(r.left + r.width * 0.22, r.top + r.height * 0.52)
+            ..lineTo(r.left + r.width * 0.43, r.top + r.height * 0.74)
+            ..lineTo(r.left + r.width * 0.82, r.top + r.height * 0.26);
+          canvas.drawPath(
+              tick,
+              Paint()
+                ..color = const Color(0xFF1F8A5B)
+                ..style = PaintingStyle.stroke
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round
+                ..strokeWidth = math.max(1.0, r.width * 0.14));
+        }
         break;
       case 'link':
         final rr = RRect.fromRectAndRadius(r, const Radius.circular(6));

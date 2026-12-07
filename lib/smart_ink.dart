@@ -64,10 +64,10 @@ class AiQuick {
 class SmartInk {
   /// Immagine di una zona della pagina (solo i tratti indicati, se dati).
   static Future<Uint8List?> renderRegion(PageModel p, MediaCache media, Rect r,
-      {Set<String>? onlyStrokes}) async {
-    final rr = r.inflate(14).intersect(Rect.fromLTWH(0, 0, p.w, p.h));
+      {Set<String>? onlyStrokes, double maxPx = 1100, double pad = 14}) async {
+    final rr = r.inflate(pad).intersect(Rect.fromLTWH(0, 0, p.w, p.h));
     if (rr.width < 2 || rr.height < 2) return null;
-    final scale = (1100 / math.max(rr.width, rr.height)).clamp(1.0, 6.0);
+    final scale = (maxPx / math.max(rr.width, rr.height)).clamp(1.0, 6.0);
     final w = (rr.width * scale).round(), h = (rr.height * scale).round();
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);

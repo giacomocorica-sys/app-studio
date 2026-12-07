@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:padding="8dp" android:background="@drawable/widget_bg"
+    android:gravity="center_vertical">
+    <TextView android:id="@+id/w_note" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
+        android:background="@drawable/widget_btn" android:text="✎  Nota rapida"
+        android:textColor="#F7F1E3" android:textSize="14sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/w_last" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
+        android:background="@drawable/widget_btn" android:text="📖  Ultimo quaderno"
+        android:textColor="#F7F1E3" android:textSize="14sp"/>
+    <TextView android:id="@+id/w_lib" android:layout_width="0dp" android:layout_weight="0.7"
+        android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
+        android:background="@drawable/widget_btn" android:text="▦  Libreria"
+        android:textColor="#D4B47E" android:textSize="14sp"/>
+</LinearLayout>

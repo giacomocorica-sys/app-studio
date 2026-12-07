@@ -9,7 +9,10 @@ import 'dart:io' show Platform;
 
 import 'package:quick_actions/quick_actions.dart';
 
+
+import 'doc_screen.dart';
 import 'editor_screen.dart';
+import 'smart_ink.dart';
 import 'library_screen.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -38,6 +41,13 @@ final GlobalKey<NavigatorState> appNavigator = GlobalKey<NavigatorState>();
 /// Tenendo premuta l'icona dell'app: "Nota rapida".
 void _setupShortcuts() {
   if (!Platform.isAndroid) return;
+  const ch = MethodChannel('app_studio/launch');
+  ch.setMethodCallHandler((call) async {
+    if (call.method == 'action') await _handleLaunch('${call.arguments}');
+  });
+  ch.invokeMethod<String>('takeAction').then((a) {
+    if (a != null) _handleLaunch(a);
+  }).catchError((_) {});
   const qa = QuickActions();
   qa.initialize((type) async {
     if (type != 'quick_note') return;
@@ -52,6 +62,26 @@ void _setupShortcuts() {
   qa.setShortcutItems(const [
     ShortcutItem(type: 'quick_note', localizedTitle: 'Nota rapida', icon: 'ic_launcher'),
   ]);
+}
+
+/// Dal widget nella schermata Home: apre l'ultimo quaderno usato.
+Future<void> _handleLaunch(String action) async {
+  if (action != 'open_last') return;
+  for (var i = 0; i < 60 && appNavigator.currentState == null; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  final metas = await Storage.instance.list();
+  if (metas.isEmpty) return;
+  metas.sort((a, b) => b.updated.compareTo(a.updated));
+  final m = metas.first;
+  final ctx = appNavigator.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  if (m.locked) {
+    final nb = await Storage.instance.load(m.id);
+    if (!ctx.mounted || !await NotebookLock.unlock(ctx, nb)) return;
+  }
+  appNavigator.currentState?.push(MaterialPageRoute(
+      builder: (_) => m.isDoc ? DocScreen(notebookId: m.id) : EditorScreen(notebookId: m.id)));
 }
 
 /// Avvio separato per la nota rapida dalla schermata di blocco (Android):
