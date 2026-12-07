@@ -102,7 +102,7 @@ class _EquationDialogState extends State<_EquationDialog> {
     if (q == null || q.trim().isEmpty) return;
     setState(() => _busy = true);
     try {
-      var out = await AiQuick.ask('Converti descrizioni di formule in LaTeX valido per KaTeX. Rispondi solo con il codice LaTeX, senza $ né spiegazioni.', q);
+      var out = await AiQuick.ask('Converti descrizioni di formule in LaTeX valido per KaTeX. Rispondi solo con il codice LaTeX, senza simboli dollaro né spiegazioni.', q);
       out = out.replaceAll('```latex', '').replaceAll('```', '').replaceAll(r'$$', '').trim();
       if (out.startsWith(r'$') && out.endsWith(r'$')) out = out.substring(1, out.length - 1);
       _c.text = out;
