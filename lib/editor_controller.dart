@@ -54,6 +54,9 @@ class EditorController extends ChangeNotifier {
 
   /// Gesti con la penna: scarabocchia per cancellare, cerchia e tieni per selezionare.
   bool penGestures = true;
+  bool paperTexture = false;
+  bool paperHaptics = false;
+  bool paperSound = false;
   int tapeColor = 0xFFF4B6C2;
   String tapePattern = 'stripes';
 
@@ -128,6 +131,9 @@ class EditorController extends ChangeNotifier {
       highlighterSnap = s['hlSnap'] as bool? ?? true;
       textFlowMode = s['textFlow'] as bool? ?? false;
       penGestures = s['gestures'] as bool? ?? true;
+      paperTexture = s['paperTex'] as bool? ?? false;
+      paperHaptics = s['paperHap'] as bool? ?? false;
+      paperSound = s['paperSnd'] as bool? ?? false;
       tapeColor = (s['tapeColor'] as num?)?.toInt() ?? 0xFFF4B6C2;
       tapePattern = s['tapePattern'] as String? ?? 'stripes';
       textSize = (s['textSize'] as num?)?.toDouble() ?? 14;
@@ -139,7 +145,19 @@ class EditorController extends ChangeNotifier {
       highlighterIndex =
           math.min((s['hlIndex'] as num?)?.toInt() ?? 0, highlighterSlots.length - 1);
     } catch (_) {}
+    await applyPaperFeel();
     notifyListeners();
+  }
+
+  Future<void> applyPaperFeel() async {
+    PaperFeel.texture = paperTexture;
+    PaperFeel.haptics = paperHaptics;
+    PaperFeel.sound = paperSound;
+    if (paperTexture) await PaperFeel.ensureGrain();
+    if (paperSound) await PaperFeel.ensureSound();
+    for (final p in notebook.pages) {
+      _bump(p.id);
+    }
   }
 
   void settingsChanged() {
@@ -159,6 +177,9 @@ class EditorController extends ChangeNotifier {
         'hlSnap': highlighterSnap,
         'textFlow': textFlowMode,
         'gestures': penGestures,
+        'paperTex': paperTexture,
+        'paperHap': paperHaptics,
+        'paperSnd': paperSound,
         'tapeColor': tapeColor,
         'tapePattern': tapePattern,
         'textSize': textSize,

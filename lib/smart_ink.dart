@@ -1,13 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 
 import 'ai.dart';
@@ -608,5 +610,153 @@ Future<String?> scanDocumentPdf() async {
     return null;
   } finally {
     scanner.close();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Sensazione di carta: grana del foglio, vibrazione leggera e fruscio della penna
+
+class PaperFeel {
+  static bool texture = false;
+  static bool haptics = false;
+  static bool sound = false;
+
+  /// Durante la registrazione di una nota vocale il fruscio resta spento.
+  static bool muted = false;
+
+  static ui.Image? _grain;
+  static AudioPlayer? _player;
+  static bool _soundReady = false;
+  static int _lastVol = 0;
+  static double _hapticDist = 0;
+
+  static Future<void> ensureGrain() async {
+    if (_grain != null) return;
+    const n = 256;
+    final rnd = math.Random(11);
+    final v = List<double>.generate(n * n, (_) => rnd.nextDouble());
+    // grana morbida: media con i vicini, più qualche fibra
+    final px = Uint8List(n * n * 4);
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        double s = 0;
+        for (final d in const [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)]) {
+          s += v[((y + d.$2) % n) * n + (x + d.$1) % n];
+        }
+        s /= 5;
+        var g = 255 - (math.pow(s, 2.2) * 30).round();
+        if (rnd.nextDouble() < 0.0015) g -= 18;
+        g = g.clamp(205, 255);
+        final i = (y * n + x) * 4;
+        px[i] = g;
+        px[i + 1] = g;
+        px[i + 2] = (g - 2).clamp(0, 255);
+        px[i + 3] = 255;
+      }
+    }
+    final c = Completer<ui.Image>();
+    ui.decodeImageFromPixels(px, n, n, ui.PixelFormat.rgba8888, c.complete);
+    _grain = await c.future;
+  }
+
+  static void paintGrain(Canvas c, Rect r) {
+    final g = _grain;
+    if (!texture || g == null) return;
+    c.drawRect(
+        r,
+        Paint()
+          ..shader = ImageShader(g, TileMode.repeated, TileMode.repeated,
+              Matrix4.diagonal3Values(0.55, 0.55, 1).storage)
+          ..blendMode = BlendMode.multiply);
+  }
+
+  static Future<void> ensureSound() async {
+    if (_player != null) return;
+    try {
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/paper_noise_v1.wav');
+      if (!await f.exists()) await f.writeAsBytes(_noiseWav());
+      final p = AudioPlayer();
+      await p.setAudioContext(AudioContextConfig(
+        focus: AudioContextConfigFocus.mixWithOthers,
+        respectSilence: true,
+      ).build());
+      await p.setReleaseMode(ReleaseMode.loop);
+      await p.setVolume(0);
+      await p.setSource(DeviceFileSource(f.path));
+      _player = p;
+      _soundReady = true;
+    } catch (_) {
+      _soundReady = false;
+    }
+  }
+
+  static void strokeStart() {
+    _hapticDist = 0;
+    if (!sound || muted || !_soundReady) return;
+    _lastVol = 0;
+    _player!.setVolume(0);
+    _player!.resume();
+  }
+
+  /// Distanza (pixel dello schermo) e velocità (pixel/ms) dell'ultimo tratto.
+  static void strokeMove(double dist, double speed) {
+    if (haptics) {
+      _hapticDist += dist;
+      if (_hapticDist > 16) {
+        _hapticDist = 0;
+        HapticFeedback.selectionClick();
+      }
+    }
+    if (!sound || muted || !_soundReady) return;
+    final vol = ((speed / 1.6).clamp(0.0, 1.0) * 10).round(); // 0..10
+    if (vol != _lastVol) {
+      _lastVol = vol;
+      _player!.setVolume(vol * 0.055);
+    }
+  }
+
+  static void strokeEnd() {
+    if (_soundReady) _player!.pause();
+  }
+
+  /// Fruscio di matita su carta: rumore filtrato, generato al volo.
+  static Uint8List _noiseWav() {
+    const sr = 22050, n = sr * 2;
+    final rnd = math.Random(3);
+    final b = ByteData(44 + n * 2);
+    void str(int o, String s) {
+      for (var i = 0; i < s.length; i++) {
+        b.setUint8(o + i, s.codeUnitAt(i));
+      }
+    }
+
+    str(0, 'RIFF');
+    b.setUint32(4, 36 + n * 2, Endian.little);
+    str(8, 'WAVE');
+    str(12, 'fmt ');
+    b.setUint32(16, 16, Endian.little);
+    b.setUint16(20, 1, Endian.little);
+    b.setUint16(22, 1, Endian.little);
+    b.setUint32(24, sr, Endian.little);
+    b.setUint32(28, sr * 2, Endian.little);
+    b.setUint16(32, 2, Endian.little);
+    b.setUint16(34, 16, Endian.little);
+    str(36, 'data');
+    b.setUint32(40, n * 2, Endian.little);
+    double lp = 0, hpIn = 0, hpOut = 0, env = 0.7;
+    for (var i = 0; i < n; i++) {
+      final w = rnd.nextDouble() * 2 - 1;
+      lp += 0.45 * (w - lp);
+      final hp = 0.9 * (hpOut + lp - hpIn);
+      hpIn = lp;
+      hpOut = hp;
+      if (i % 220 == 0) env = 0.55 + 0.45 * rnd.nextDouble();
+      // dissolvenza ai bordi per un giro continuo senza scatti
+      final edge = math.min(1.0, math.min(i, n - i) / 600);
+      final s = (hp * env * edge * 0.55 * 32767).round().clamp(-32768, 32767);
+      b.setInt16(44 + i * 2, s, Endian.little);
+    }
+    return b.buffer.asUint8List();
   }
 }

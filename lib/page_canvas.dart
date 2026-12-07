@@ -68,6 +68,8 @@ class _PageCanvasState extends State<PageCanvas> {
   Offset? _tapeStart;
   int? _rulerEdge;
   Tool? _returnTool;
+  Offset? _lastFeel;
+  int _lastFeelT = 0;
 
   // Video, foto e note vocali da spostare o ridimensionare
   String? _mediaEdit;
@@ -224,6 +226,9 @@ class _PageCanvasState extends State<PageCanvas> {
     _live.value = null;
     _shapeLocked = false;
     _holdAnchor = e.localPosition;
+    _lastFeel = e.localPosition;
+    _lastFeelT = e.timeStamp.inMicroseconds;
+    PaperFeel.strokeStart();
     _addPoint(e);
     _armHold();
   }
@@ -237,6 +242,14 @@ class _PageCanvasState extends State<PageCanvas> {
         break;
       case _Mode.ink:
         if (_shapeLocked) return;
+        final lf = _lastFeel;
+        if (lf != null) {
+          final d = (e.localPosition - lf).distance * widget.zoom;
+          final dt = (e.timeStamp.inMicroseconds - _lastFeelT) / 1000;
+          PaperFeel.strokeMove(d, dt > 0 ? d / dt : 0);
+        }
+        _lastFeel = e.localPosition;
+        _lastFeelT = e.timeStamp.inMicroseconds;
         _addPoint(e);
         final a = _holdAnchor;
         if (a == null || (e.localPosition - a).distance > 3) {
@@ -350,6 +363,7 @@ class _PageCanvasState extends State<PageCanvas> {
 
   void _onEnd() {
     _holdTimer?.cancel();
+    if (_mode == _Mode.ink) PaperFeel.strokeEnd();
     switch (_mode) {
       case _Mode.erase:
         final before = _eraseBefore;
@@ -562,6 +576,7 @@ class _PageCanvasState extends State<PageCanvas> {
 
   void _onCancel() {
     _holdTimer?.cancel();
+    PaperFeel.strokeEnd();
     if (_mode == _Mode.erase) {
       final before = _eraseBefore;
       if (before != null) ctl.previewStrokes(page, before);
@@ -1852,6 +1867,7 @@ class PagePainter extends CustomPainter {
     } else {
       TemplatePainter.paint(
           canvas, page.template, page.paper, page.w, page.h, page.date);
+      PaperFeel.paintGrain(canvas, pageRect);
     }
     for (final it in page.items) {
       _paintItem(canvas, it, media);

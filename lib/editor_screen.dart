@@ -293,6 +293,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 checked: ctl.textFlowMode,
                 child: const Text('Testo dall\'inizio del foglio'),
               ),
+              const PopupMenuItem(value: 'paper', child: Text('Sensazione di carta…')),
               CheckedPopupMenuItem(
                 value: 'gestures',
                 checked: ctl.penGestures,
@@ -543,6 +544,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'tidy':
         await _tidyPage();
+        break;
+      case 'paper':
+        await _paperSheet();
         break;
       case 'present':
         _setPresent(true);
@@ -849,6 +853,7 @@ class _EditorScreenState extends State<EditorScreen> {
       const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 96000),
       path: '$dir/$name',
     );
+    PaperFeel.muted = true;
     setState(() {
       _recStart = DateTime.now().millisecondsSinceEpoch;
       _recFile = name;
@@ -863,6 +868,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final start = _recStart, file = _recFile;
     _recTimer?.cancel();
     await _recorder.stop();
+    PaperFeel.muted = false;
     if (start == null || file == null) return;
     final dur = DateTime.now().millisecondsSinceEpoch - start;
     final ctl = _ctl!;
@@ -1158,6 +1164,72 @@ class _EditorScreenState extends State<EditorScreen> {
     } else if (ctl.tool == Tool.laser) {
       ctl.setTool(Tool.pen);
     }
+  }
+
+  Future<void> _paperSheet() async {
+    final ctl = _ctl!;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          Future<void> apply() async {
+            ctl.settingsChanged();
+            await ctl.applyPaperFeel();
+            setS(() {});
+            if (mounted) setState(() {});
+          }
+
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const ListTile(
+                  title: Text('Sensazione di carta'),
+                  subtitle: Text('Per scrivere come su un foglio vero'),
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.grain_rounded),
+                  title: const Text('Grana della carta'),
+                  subtitle: const Text('Superficie leggermente ruvida sulle pagine'),
+                  value: ctl.paperTexture,
+                  onChanged: (v) {
+                    ctl.paperTexture = v;
+                    apply();
+                  },
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.vibration_rounded),
+                  title: const Text('Vibrazione mentre scrivi'),
+                  subtitle: const Text('Piccoli tocchi che imitano l\'attrito della punta'),
+                  value: ctl.paperHaptics,
+                  onChanged: (v) {
+                    ctl.paperHaptics = v;
+                    apply();
+                  },
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.graphic_eq_rounded),
+                  title: const Text('Fruscio della penna'),
+                  subtitle: const Text('Suono di matita su carta, più forte se scrivi veloce'),
+                  value: ctl.paperSound,
+                  onChanged: (v) {
+                    ctl.paperSound = v;
+                    apply();
+                  },
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Text(
+                    'Per l\'attrito vero sotto la punta serve una pellicola effetto carta sullo schermo.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _goToPage(int i) {

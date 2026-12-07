@@ -1,7 +1,7 @@
 name: app_studio
 description: App Studio - quaderni, PDF e annotazioni a mano per Android.
 publish_to: 'none'
-version: 1.8.0+18
+version: 1.8.1+19
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
