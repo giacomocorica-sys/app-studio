@@ -8,6 +8,7 @@ import 'package:device_calendar/device_calendar.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart' as ink;
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -22,6 +23,8 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'page_canvas.dart';
 import 'pdf_cache.dart';
+import 'search_index.dart';
+import 'smart_ink.dart';
 import 'storage.dart';
 
 // -----------------------------------------------------------------------------
@@ -838,5 +841,124 @@ class ArticleImport {
     } catch (_) {
       return null;
     }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Totale automatico nel modello "Spese e budget"
+
+class BudgetTotals {
+  static const double _m = 36, _top = 104, _row = 22;
+  static final Map<String, double?> _cache = {};
+
+  static bool applies(PageModel p) => p.template == PageTemplate.budget && !p.isPdf;
+
+  static List<double> _cols(PageModel p) => [_m, _m + 70, p.w - _m - 170, p.w - _m - 85, p.w - _m];
+
+  static double? _parse(String raw) {
+    var t = raw.toLowerCase().replaceAll(RegExp(r'[€\s]'), '');
+    t = t.replaceAll('o', '0').replaceAll('l', '1').replaceAll('i', '1').replaceAll('s', '5');
+    final neg = t.startsWith('-');
+    t = t.replaceAll(RegExp(r'[^0-9,.]'), '');
+    if (t.isEmpty) return null;
+    // 1.234,50 → 1234.50 ; 12,5 → 12.5
+    if (t.contains(',') && t.contains('.')) {
+      t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replaceAll('.', '').replaceAll(',', '.') : t.replaceAll(',', '');
+    } else {
+      t = t.replaceAll(',', '.');
+    }
+    final v = double.tryParse(t);
+    if (v == null) return null;
+    return neg ? -v : v;
+  }
+
+  static String _fmt(double v) {
+    final s = v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2).replaceAll('.', ',');
+    final parts = s.split(',');
+    final intPart = parts[0].replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]}.');
+    return parts.length > 1 ? '$intPart,${parts[1]}' : intPart;
+  }
+
+  /// Ricalcola entrate, uscite e saldo e li scrive nel riquadro "Totale".
+  static Future<bool> update(EditorController ctl, PageModel p, MediaCache media) async {
+    if (!applies(p)) return false;
+    final c = _cols(p);
+    final bottom = p.h - 80;
+    // celle: (colonna 0 = entrate, 1 = uscite, riga) → tratti
+    final cells = <(int, int), List<Stroke>>{};
+    for (final s in p.strokes) {
+      if (s.type == PenType.highlighter || s.length < 2) continue;
+      final b = s.bounds();
+      final cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+      if (cy < _top || cy > bottom) continue;
+      final col = cx >= c[2] && cx < c[3] ? 0 : (cx >= c[3] && cx <= c[4] ? 1 : -1);
+      if (col < 0) continue;
+      final row = ((cy - _top) / _row).floor();
+      (cells[(col, row)] ??= []).add(s);
+    }
+    var inc = 0.0, out = 0.0;
+    var any = false;
+    ink.DigitalInkRecognizer? rec;
+    try {
+      for (final e in cells.entries) {
+        final key = '${p.id}:${e.value.map((s) => s.id).join(',')}';
+        double? v;
+        if (_cache.containsKey(key)) {
+          v = _cache[key];
+        } else {
+          String text = '';
+          if (Platform.isAndroid) {
+            rec ??= await SearchIndex.recognizer();
+            if (rec != null) text = await SearchIndex.handwriting(e.value, rec);
+          } else {
+            try {
+              text = await SmartInk.readHandwriting(e.value, p, media);
+            } catch (_) {}
+          }
+          v = _parse(text);
+          _cache[key] = v;
+        }
+        if (v == null) continue;
+        any = true;
+        if (e.key.$1 == 0) {
+          inc += v;
+        } else {
+          out += v;
+        }
+      }
+    } finally {
+      rec?.close();
+    }
+    // numeri scritti come testo nelle colonne
+    for (final it in p.items) {
+      if (it.kind != 'text' || it.id.startsWith('total_')) continue;
+      final cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+      if (cy < _top || cy > bottom) continue;
+      final v = _parse(it.text);
+      if (v == null) continue;
+      if (cx >= c[2] && cx < c[3]) {
+        inc += v;
+        any = true;
+      } else if (cx >= c[3] && cx <= c[4]) {
+        out += v;
+        any = true;
+      }
+    }
+    final id = 'total_${p.id}';
+    final text = any ? 'Entrate € ${_fmt(inc)}    Uscite € ${_fmt(out)}    Saldo € ${_fmt(inc - out)}' : '';
+    final old = p.items.where((i) => i.id == id).firstOrNull;
+    if ((old?.text ?? '') == text) return false;
+    p.items = p.items.where((i) => i.id != id).toList();
+    if (text.isNotEmpty) {
+      p.items = [
+        ...p.items,
+        PageItem(
+            id: id, kind: 'text', x: _m + 70, y: p.h - 63, w: p.w - 2 * _m - 80, h: 18, text: text,
+            fontSize: 10.5, color: inc - out < 0 ? 0xFFB3261E : 0xFF1B2A4A),
+      ];
+    }
+    ctl.preview(p);
+    ctl.pagesChanged();
+    return true;
   }
 }

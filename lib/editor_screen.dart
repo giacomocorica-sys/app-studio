@@ -155,7 +155,29 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  Timer? _budgetTimer;
+  final Map<String, int> _budgetSeen = {};
+
+  /// Pagine "Spese e budget": ricalcola il totale poco dopo che hai scritto.
+  void _scheduleBudget() {
+    final ctl = _ctl;
+    if (ctl == null) return;
+    final pages = ctl.notebook.pages.where(BudgetTotals.applies).toList();
+    if (pages.isEmpty) return;
+    _budgetTimer?.cancel();
+    _budgetTimer = Timer(const Duration(milliseconds: 1500), () async {
+      for (final p in pages) {
+        final v = Object.hashAll([...p.strokes.map((s) => s.id), ...p.items.where((i) => !i.id.startsWith('total_')).map((i) => '${i.id}${i.text}')]);
+        if (_budgetSeen[p.id] == v) continue;
+        _budgetSeen[p.id] = v;
+        if (!mounted) return;
+        await BudgetTotals.update(ctl, p, _media!);
+      }
+    });
+  }
+
   void _onCtl() {
+    _scheduleBudget();
     if (_zoomWin) _zoomAdvance();
     if (mounted) setState(() {});
   }
@@ -167,6 +189,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _recTimer?.cancel();
     _studyTimer?.cancel();
     _historyTimer?.cancel();
+    _budgetTimer?.cancel();
     _keys.dispose();
     ReadAloud.stop();
     if (_present) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
