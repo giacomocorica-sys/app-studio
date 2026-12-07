@@ -133,6 +133,7 @@ class _EditorScreenState extends State<EditorScreen> {
       setState(() {
         _ctl = ctl;
         _media = media;
+        _thumbs = !widget.restricted && !widget.inSplit && MediaQuery.of(context).size.width >= 1000;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _onTransform();
@@ -390,6 +391,7 @@ class _EditorScreenState extends State<EditorScreen> {
         child: Focus(
           focusNode: _keys,
           autofocus: !widget.inSplit,
+          onKeyEvent: (node, e) => _toolKey(ctl, e),
           child: Stack(
         children: [
           Column(
@@ -398,6 +400,9 @@ class _EditorScreenState extends State<EditorScreen> {
               if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
               Expanded(
+                child: Row(children: [
+                  if (_wide && _thumbs && !_present) _thumbSidebar(ctl),
+                  Expanded(
                 child: Listener(
                   onPointerDown: (e) {
                     if (e.kind == PointerDeviceKind.touch) _swipeStart = e.position;
@@ -414,8 +419,10 @@ class _EditorScreenState extends State<EditorScreen> {
                   child: _viewer(ctl),
                 ),
               ),
+                ]),
+              ),
               if (_zoomWin && !_present) _zoomPanel(ctl),
-              if (_thumbs && !_present) _thumbStrip(ctl),
+              if (_thumbs && !_present && !_wide) _thumbStrip(ctl),
               if (_playing != null) _playerBar(),
             ],
           ),
@@ -1769,6 +1776,70 @@ class _EditorScreenState extends State<EditorScreen> {
 
   // ---------------------------------------------------------------------------
   // Miniature, indice, segnalibri
+
+  /// Schermo grande (DeX, tablet in orizzontale, Galaxy Book).
+  bool get _wide => MediaQuery.of(context).size.width >= 1000;
+
+  /// Tasti rapidi degli strumenti (quando non stai scrivendo testo).
+  KeyEventResult _toolKey(EditorController ctl, KeyEvent e) {
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    final f = FocusManager.instance.primaryFocus?.context;
+    if (f != null && (f.widget is EditableText || f.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final map = {
+      LogicalKeyboardKey.keyP: Tool.pen,
+      LogicalKeyboardKey.keyH: Tool.highlighter,
+      LogicalKeyboardKey.keyE: Tool.eraser,
+      LogicalKeyboardKey.keyL: Tool.lasso,
+      LogicalKeyboardKey.keyT: Tool.text,
+      LogicalKeyboardKey.space: Tool.hand,
+    };
+    final t = map[e.logicalKey];
+    if (t != null) {
+      ctl.setTool(t);
+      return KeyEventResult.handled;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.keyM) {
+      setState(() => _thumbs = !_thumbs);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _thumbSidebar(EditorController ctl) {
+    final pages = ctl.notebook.pages;
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: 132,
+      color: cs.surfaceContainerLow,
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        itemCount: pages.length,
+        itemBuilder: (_, i) => InkWell(
+          onTap: () => _goToPage(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(children: [
+              Container(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                      color: i == _current ? AppColors.brass : cs.outlineVariant, width: i == _current ? 2.5 : 1),
+                ),
+                child: PageThumb(page: pages[i], ctl: ctl, media: _media!, width: 96),
+              ),
+              const SizedBox(height: 3),
+              Text(pages[i].bookmark.isNotEmpty ? '🔖 ${pages[i].bookmark}' : '${i + 1}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _thumbStrip(EditorController ctl) {
     final pages = ctl.notebook.pages;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -598,6 +599,7 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
   Future<void> _save() async {
     final f = await _file();
     await f.writeAsString(jsonEncode(_cards.map((c) => c.toJson()).toList()));
+    unawaited(StudyReminder.refresh());
   }
 
   void _next() {
@@ -679,6 +681,7 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
       children: [
         Text('${_cards.length} flashcard · $dueCount da ripassare oggi',
             style: Theme.of(context).textTheme.titleMedium),
+        if (Platform.isAndroid) const _ReminderTile(),
         const SizedBox(height: 12),
         if (c != null) ...[
           GestureDetector(
@@ -928,4 +931,69 @@ String _cleanJson(String s) {
   final a = t.indexOf('['), b = t.lastIndexOf(']');
   if (a >= 0 && b > a) t = t.substring(a, b + 1);
   return t.trim();
+}
+
+
+/// Promemoria giornaliero per il ripasso.
+class _ReminderTile extends StatefulWidget {
+  const _ReminderTile();
+  @override
+  State<_ReminderTile> createState() => _ReminderTileState();
+}
+
+class _ReminderTileState extends State<_ReminderTile> {
+  bool _on = false;
+  TimeOfDay _t = const TimeOfDay(hour: 19, minute: 0);
+
+  @override
+  void initState() {
+    super.initState();
+    Storage.instance.loadSettings().then((st) {
+      if (!mounted) return;
+      setState(() {
+        _on = st['remind'] == true;
+        _t = TimeOfDay(hour: (st['remindHour'] as num?)?.toInt() ?? 19, minute: (st['remindMin'] as num?)?.toInt() ?? 0);
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.notifications_active_outlined),
+          title: const Text('Promemoria giornaliero'),
+          subtitle: Text(_on ? 'Ogni giorno alle ${_t.format(context)}' : 'Ti ricorda le flashcard da ripassare'),
+          value: _on,
+          onChanged: (v) async {
+            final messenger = ScaffoldMessenger.of(context);
+            if (v) {
+              final ok = await StudyReminder.schedule(_t.hour, _t.minute);
+              if (!ok) messenger.showSnackBar(const SnackBar(content: Text('Serve il permesso per le notifiche')));
+              if (mounted) setState(() => _on = ok);
+            } else {
+              await StudyReminder.disable();
+              if (mounted) setState(() => _on = false);
+            }
+          },
+        ),
+        if (_on)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.schedule_rounded),
+              label: const Text('Cambia ora'),
+              onPressed: () async {
+                final t = await showTimePicker(context: context, initialTime: _t);
+                if (t == null) return;
+                setState(() => _t = t);
+                await StudyReminder.schedule(t.hour, t.minute, ask: false);
+              },
+            ),
+          ),
+      ],
+    );
+  }
 }

@@ -76,6 +76,8 @@ class _PageCanvasState extends State<PageCanvas> {
   String? _mediaEdit;
   PageSnap? _mediaBefore;
   double _lastScale = 1;
+  bool _dictating = false;
+  String _dictBase = '';
 
   Set<String> _selStrokes = {};
   Set<String> _selItems = {};
@@ -307,6 +309,31 @@ class _PageCanvasState extends State<PageCanvas> {
         _laserTimer = null;
       }
     });
+  }
+
+  Future<void> _toggleDictation() async {
+    if (_dictating) {
+      await Dictation.stop();
+      if (mounted) setState(() => _dictating = false);
+      return;
+    }
+    _dictBase = _textCtl.text;
+    final ok = await Dictation.start((words, done) {
+      if (!mounted || _editing == null) return;
+      final sep = _dictBase.isEmpty || _dictBase.endsWith('\n') || _dictBase.endsWith(' ') ? '' : ' ';
+      _textCtl.text = '$_dictBase$sep$words';
+      _textCtl.selection = TextSelection.collapsed(offset: _textCtl.text.length);
+      if (done) {
+        _dictBase = _textCtl.text;
+        setState(() => _dictating = false);
+      }
+    });
+    if (!mounted) return;
+    if (!ok) {
+      _snack('Dettatura non disponibile su questo dispositivo');
+      return;
+    }
+    setState(() => _dictating = true);
   }
 
   bool _toggleCheckAt(Offset pos) {
@@ -1621,6 +1648,12 @@ class _PageCanvasState extends State<PageCanvas> {
                           ),
                         ),
                       ),
+                    IconButton(
+                      tooltip: _dictating ? 'Ferma la dettatura' : 'Detta: parla e scrivo io',
+                      icon: Icon(_dictating ? Icons.mic_rounded : Icons.mic_none_rounded,
+                          size: 21, color: _dictating ? Colors.redAccent : null),
+                      onPressed: _toggleDictation,
+                    ),
                     IconButton(
                       tooltip: 'Scrivi dall\'inizio del foglio',
                       icon: Icon(Icons.vertical_align_top_rounded,

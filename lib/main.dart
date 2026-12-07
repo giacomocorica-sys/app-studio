@@ -12,6 +12,7 @@ import 'package:quick_actions/quick_actions.dart';
 
 import 'doc_screen.dart';
 import 'editor_screen.dart';
+import 'extras.dart';
 import 'smart_ink.dart';
 import 'library_screen.dart';
 import 'storage.dart';
@@ -34,6 +35,7 @@ void main(List<String> args) {
   runApp(const AppStudio());
   SyncService.instance.init();
   _setupShortcuts();
+  StudyReminder.refresh();
 }
 
 final GlobalKey<NavigatorState> appNavigator = GlobalKey<NavigatorState>();

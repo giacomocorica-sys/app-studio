@@ -32,7 +32,7 @@ jobs:
           rm -rf test
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="app_studio"/android:label="App Studio"/' $M
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>\n    <application|' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent></queries>\n    <application|' $M
           F='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:scheme="file"/><data android:mimeType="application/pdf"/><data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="application/pdf"/><data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></intent-filter>'
           python3 - "$M" "$F" <<'PY'
           import sys
@@ -59,7 +59,8 @@ jobs:
           p, a = sys.argv[1], sys.argv[2]
           s = open(p).read()
           s = s.replace('</application>', a + '\n    </application>', 1)
-          s = s.replace('<application', '<uses-permission android:name="android.permission.READ_CALENDAR"/>\n    <application', 1)
+          s = s.replace('<application', '<uses-permission android:name="android.permission.READ_CALENDAR"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <application', 1)
+          s = s.replace('</application>', '<receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/><receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>\n    </application>', 1)
           open(p, 'w').write(s)
           PY
           grep -c "QuickNoteActivity" $M
@@ -75,6 +76,8 @@ jobs:
           sign = 'signingConfigs {\n        fixed {\n            storeFile file("debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n    defaultConfig {'
           s = s.replace('defaultConfig {', sign, 1)
           s = s.replace('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.fixed')
+          s = s.replace('compileOptions {', 'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
+          s += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
           s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.fixed')
           assert 'signingConfigs.fixed' in s, 'firma fissa non applicata'
           open(p, 'w').write(s)

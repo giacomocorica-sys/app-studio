@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -366,6 +367,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.article_rounded,
+                color: const Color(0xFF8E3B46),
+                title: 'Articolo da link, DOI o PubMed',
+                subtitle: 'Scarica il PDF libero con la citazione pronta',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await _importArticle();
+                },
+              ),
+              _BigOption(
                 icon: Icons.group_add_rounded,
                 color: const Color(0xFF2B5FD9),
                 title: 'Unisciti con un codice',
@@ -598,6 +609,69 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   String? _tag;
+
+  Future<void> _importArticle() async {
+    final clip = (await Clipboard.getData('text/plain'))?.text ?? '';
+    final c = TextEditingController(
+        text: RegExp(r'10\.\d{4,9}/|pubmed|PMC\d|^https?://', caseSensitive: false).hasMatch(clip.trim()) ? clip.trim() : '');
+    if (!mounted) return;
+    final input = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Importa un articolo'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(
+              labelText: 'Link, DOI o PMID', hintText: 'es. 10.1056/NEJMoa… o pubmed.ncbi.nlm.nih.gov/…'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Importa')),
+        ],
+      ),
+    );
+    if (input == null || input.trim().isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final a = await ArticleImport.resolve(input);
+      final path = await ArticleImport.download(a);
+      if (path == null) {
+        if (!mounted) return;
+        setState(() => _busy = false);
+        final open = await _confirm(
+            a.title.isEmpty ? 'PDF non disponibile' : a.title,
+            'Non ho trovato un PDF ad accesso libero. Aprilo dal sito (anche con l\'accesso dell\'ospedale o '
+                'dell\'università), scaricalo e importalo con "Importa PDF o Word".\n\n${a.citation}\n\nVuoi aprire il sito?');
+        if (open && a.landing.isNotEmpty) {
+          await launchUrl(Uri.parse(a.landing), mode: LaunchMode.externalApplication);
+        }
+        return;
+      }
+      final title = a.title.isEmpty ? 'Articolo' : (a.title.length > 90 ? '${a.title.substring(0, 88)}…' : a.title);
+      final nb = await Storage.instance.importPdf(path, title, folder: _folderId);
+      nb.tags = {...nb.tags, 'articoli'}.toList();
+      if (a.citation.isNotEmpty && nb.pages.isNotEmpty) {
+        nb.pages.first.bookmark = 'Citazione';
+        final p = nb.pages.first;
+        p.items = [
+          ...p.items,
+          PageItem(
+              id: newId(), kind: 'text', x: 14, y: 4, w: p.w - 28, h: 22, text: a.citation, fontSize: 6.5,
+              color: 0xFF8E3B46),
+        ];
+      }
+      await Storage.instance.save(nb);
+      await Clipboard.setData(ClipboardData(text: a.citation));
+      _snack('Articolo importato · citazione copiata negli appunti');
+      await _refresh();
+      if (mounted) await _open(nb.id);
+    } catch (e) {
+      _snack('Importazione non riuscita: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _joinShared() async {
     if (!SyncService.instance.signedIn) {

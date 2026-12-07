@@ -7,7 +7,12 @@ import 'package:archive/archive_io.dart';
 import 'package:device_calendar/device_calendar.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 import 'package:path_provider/path_provider.dart';
 
 import 'editor_controller.dart';
@@ -610,5 +615,228 @@ class ClipStore {
     if (!await f.exists() || !await m.exists()) return null;
     final j = jsonDecode(await m.readAsString()) as Map;
     return (f.path, (j['w'] as num).toDouble(), (j['h'] as num).toDouble());
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Dettatura: parli e il testo compare sulla pagina
+
+class Dictation {
+  static final stt.SpeechToText _s = stt.SpeechToText();
+  static bool _ready = false;
+  static bool get listening => _s.isListening;
+
+  static Future<bool> start(void Function(String words, bool done) onWords, {String locale = 'it_IT'}) async {
+    try {
+      _ready = _ready || await _s.initialize(onError: (_) {});
+      if (!_ready) return false;
+      await _s.listen(
+        onResult: (r) => onWords(r.recognizedWords, r.finalResult),
+        localeId: locale,
+        listenFor: const Duration(minutes: 2),
+        pauseFor: const Duration(seconds: 6),
+        partialResults: true,
+        cancelOnError: true,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> stop() async {
+    try {
+      await _s.stop();
+    } catch (_) {}
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Promemoria giornaliero per il ripasso delle flashcard
+
+class StudyReminder {
+  static final FlutterLocalNotificationsPlugin _n = FlutterLocalNotificationsPlugin();
+  static bool _init = false;
+
+  static Future<void> _ensure() async {
+    if (_init) return;
+    tzdata.initializeTimeZones();
+    await _n.initialize(const InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    ));
+    _init = true;
+  }
+
+  /// Flashcard in scadenza entro [until] in tutti i quaderni.
+  static Future<int> dueCount(DateTime until) async {
+    var n = 0;
+    final limit = until.millisecondsSinceEpoch;
+    try {
+      for (final m in await Storage.instance.list()) {
+        final f = File('${(await Storage.instance.dirOf(m.id)).path}/flashcards.json');
+        if (!await f.exists()) continue;
+        for (final c in jsonDecode(await f.readAsString()) as List) {
+          if ((((c as Map)['due'] as num?) ?? 0) <= limit) n++;
+        }
+      }
+    } catch (_) {}
+    return n;
+  }
+
+  /// Riprogramma il promemoria (all'avvio e dopo il ripasso).
+  static Future<void> refresh() async {
+    if (!Platform.isAndroid) return;
+    final st = await Storage.instance.loadSettings();
+    if (st['remind'] != true) return;
+    await schedule((st['remindHour'] as num?)?.toInt() ?? 19, (st['remindMin'] as num?)?.toInt() ?? 0,
+        ask: false);
+  }
+
+  static Future<bool> schedule(int hour, int minute, {bool ask = true}) async {
+    if (!Platform.isAndroid) return false;
+    await _ensure();
+    if (ask) {
+      final ok = await _n
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+      if (ok == false) return false;
+    }
+    final now = DateTime.now();
+    var at = DateTime(now.year, now.month, now.day, hour, minute);
+    if (!at.isAfter(now)) at = at.add(const Duration(days: 1));
+    final due = await dueCount(at);
+    await _n.cancel(7);
+    await _n.zonedSchedule(
+      7,
+      'Ripasso del giorno',
+      due > 0 ? '$due flashcard ti aspettano: bastano pochi minuti' : 'Dai un\'occhiata ai tuoi appunti di oggi',
+      tz.TZDateTime.from(at, tz.UTC),
+      const NotificationDetails(
+        android: AndroidNotificationDetails('ripasso', 'Ripasso flashcard',
+            channelDescription: 'Promemoria giornaliero per il ripasso'),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+    await Storage.instance.saveSettings({'remind': true, 'remindHour': hour, 'remindMin': minute});
+    return true;
+  }
+
+  static Future<void> disable() async {
+    if (Platform.isAndroid) {
+      await _ensure();
+      await _n.cancel(7);
+    }
+    await Storage.instance.saveSettings({'remind': false});
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Articoli scientifici da link, DOI o PubMed (Europe PMC e OpenAlex, gratuiti)
+
+class ArticleInfo {
+  String doi = '', title = '', journal = '', year = '', pdfUrl = '', landing = '';
+  List<String> authors = [];
+
+  /// Citazione in stile Vancouver.
+  String get citation {
+    final a = authors.length > 6 ? '${authors.take(6).join(', ')}, et al' : authors.join(', ');
+    return [
+      if (a.isNotEmpty) '$a.',
+      if (title.isNotEmpty) '$title.',
+      if (journal.isNotEmpty) '$journal${year.isNotEmpty ? '. $year' : ''}.',
+      if (doi.isNotEmpty) 'doi:$doi',
+    ].join(' ');
+  }
+}
+
+class ArticleImport {
+  static Future<Map<String, dynamic>?> _json(String url) async {
+    try {
+      final r = await http.get(Uri.parse(url), headers: {'User-Agent': 'AppStudio/2.2'});
+      if (r.statusCode != 200) return null;
+      return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<ArticleInfo> resolve(String input) async {
+    final s = input.trim();
+    final info = ArticleInfo();
+    if (s.startsWith('http')) info.landing = s;
+    if (RegExp(r'\.pdf(\?|$)', caseSensitive: false).hasMatch(s)) info.pdfUrl = s;
+    final doiM = RegExp(r'10\.\d{4,9}/[^\s"<>]+').firstMatch(s);
+    if (doiM != null) info.doi = doiM.group(0)!.replaceAll(RegExp(r'[.,;)]+$'), '');
+    final pmid = RegExp(r'pubmed\.ncbi\.nlm\.nih\.gov/(\d+)').firstMatch(s)?.group(1) ??
+        (RegExp(r'^\d{6,9}$').hasMatch(s) ? s : null);
+    final pmc = RegExp(r'PMC\d+', caseSensitive: false).firstMatch(s)?.group(0);
+    if (pmid != null || pmc != null) {
+      final q = pmid != null ? 'EXT_ID:$pmid%20AND%20SRC:MED' : 'PMCID:${pmc!.toUpperCase()}';
+      final j = await _json(
+          'https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=$q&format=json&resultType=core');
+      final list = ((j?['resultList'] as Map?)?['result'] as List?) ?? [];
+      if (list.isNotEmpty) {
+        final r = Map<String, dynamic>.from(list.first as Map);
+        if (info.doi.isEmpty) info.doi = '${r['doi'] ?? ''}';
+        info.title = '${r['title'] ?? ''}'.replaceAll(RegExp(r'\.$'), '');
+        info.journal = '${r['journalTitle'] ?? ''}';
+        info.year = '${r['pubYear'] ?? ''}';
+        final authors = ((r['authorList'] as Map?)?['author'] as List?) ?? [];
+        info.authors = [
+          for (final a in authors) '${(a as Map)['lastName'] ?? ''} ${a['initials'] ?? ''}'.trim()
+        ].where((a) => a.isNotEmpty).toList();
+        final urls = ((r['fullTextUrlList'] as Map?)?['fullTextUrl'] as List?) ?? [];
+        for (final u in urls) {
+          final m = u as Map;
+          if (m['documentStyle'] == 'pdf' && m['availabilityCode'] == 'OA' && info.pdfUrl.isEmpty) {
+            info.pdfUrl = '${m['url']}';
+          }
+        }
+      }
+    }
+    if (info.doi.isNotEmpty) {
+      final w = await _json('https://api.openalex.org/works/doi:${info.doi}');
+      if (w != null) {
+        if (info.title.isEmpty) info.title = '${w['title'] ?? ''}';
+        if (info.year.isEmpty) info.year = '${w['publication_year'] ?? ''}';
+        final src = ((w['primary_location'] as Map?)?['source'] as Map?);
+        if (info.journal.isEmpty) info.journal = '${src?['display_name'] ?? ''}';
+        if (info.authors.isEmpty) {
+          info.authors = [
+            for (final a in (w['authorships'] as List?) ?? [])
+              () {
+                final n = '${((a as Map)['author'] as Map?)?['display_name'] ?? ''}'.trim().split(RegExp(r'\s+'));
+                if (n.length < 2) return n.join(' ');
+                return '${n.last} ${n.take(n.length - 1).map((p) => p.isEmpty ? '' : p[0]).join()}';
+              }()
+          ].where((a) => a.isNotEmpty).toList();
+        }
+        if (info.pdfUrl.isEmpty) {
+          final best = w['best_oa_location'] as Map?;
+          final pdf = best?['pdf_url'];
+          if (pdf != null) info.pdfUrl = '$pdf';
+        }
+      }
+      if (info.landing.isEmpty) info.landing = 'https://doi.org/${info.doi}';
+    }
+    return info;
+  }
+
+  /// Scarica il PDF se è ad accesso libero. Restituisce il percorso o null.
+  static Future<String?> download(ArticleInfo a) async {
+    if (a.pdfUrl.isEmpty) return null;
+    try {
+      final r = await http.get(Uri.parse(a.pdfUrl), headers: {'User-Agent': 'Mozilla/5.0 AppStudio'});
+      final b = r.bodyBytes;
+      if (r.statusCode != 200 || b.length < 1000) return null;
+      if (!(b[0] == 0x25 && b[1] == 0x50 && b[2] == 0x44 && b[3] == 0x46)) return null;
+      final f = File('${(await getTemporaryDirectory()).path}/articolo_${DateTime.now().millisecondsSinceEpoch}.pdf');
+      await f.writeAsBytes(b);
+      return f.path;
+    } catch (_) {
+      return null;
+    }
   }
 }
