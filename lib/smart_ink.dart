@@ -761,3 +761,18 @@ class PaperFeel {
     return b.buffer.asUint8List();
   }
 }
+
+/// Contenuto dei menu dal basso: rispetta i bordi dello schermo e scorre
+/// se le voci non ci stanno.
+class ScrollSheet extends StatelessWidget {
+  const ScrollSheet({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: child,
+        ),
+      );
+}

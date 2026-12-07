@@ -12,6 +12,7 @@ import 'docx_import.dart';
 import 'editor_screen.dart';
 import 'main.dart' show display;
 import 'models.dart';
+import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
 import 'word_doc.dart';
@@ -245,7 +246,7 @@ class _DocScreenState extends State<DocScreen> {
             icon: const Icon(Icons.add_photo_alternate_outlined),
             onPressed: () => showModalBottomSheet(
               context: context,
-              builder: (ctx) => SafeArea(
+              builder: (ctx) => ScrollSheet(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   ListTile(
                       leading: const Icon(Icons.photo_library_outlined),

@@ -862,7 +862,7 @@ class _EditorScreenState extends State<EditorScreen> {
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ScrollSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -993,7 +993,7 @@ class _EditorScreenState extends State<EditorScreen> {
       if (!mounted) return;
       final choice = await showModalBottomSheet<String>(
         context: context,
-        builder: (ctx) => SafeArea(
+        builder: (ctx) => ScrollSheet(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1527,7 +1527,7 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _studySheet() async {
     final r = await showModalBottomSheet<(int, int)>(
       context: context,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ScrollSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2021,7 +2021,7 @@ class _EditorScreenState extends State<EditorScreen> {
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => SafeArea(
+        builder: (ctx, setS) => ScrollSheet(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2286,7 +2286,7 @@ class _EditorScreenState extends State<EditorScreen> {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => SafeArea(
+        builder: (ctx, setS) => ScrollSheet(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: Column(
@@ -2440,7 +2440,7 @@ class _EditorScreenState extends State<EditorScreen> {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => SafeArea(
+        builder: (ctx, setS) => ScrollSheet(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

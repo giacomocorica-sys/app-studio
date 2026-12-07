@@ -337,12 +337,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _newMenu() {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.62,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        builder: (ctx, sc) => ListView(
+          controller: sc,
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(ctx).padding.bottom),
+          children: [
               _BigOption(
                 icon: Icons.menu_book_rounded,
                 color: const Color(0xFF233D9C),
@@ -442,8 +448,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     _newFolder();
                   },
                 ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -455,7 +460,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _itemMenu(NotebookMeta m) async {
     final v = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ScrollSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -554,7 +559,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _folderMenu(FolderInfo f) async {
     final v = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ScrollSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -711,7 +716,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _backupSheet() async {
     final v = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ScrollSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
