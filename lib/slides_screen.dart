@@ -1,0 +1,1079 @@
+// Interfaccia delle presentazioni (PowerPoint).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'models.dart';
+import 'office_common.dart';
+import 'slides_model.dart';
+import 'smart_ink.dart';
+import 'storage.dart';
+import 'sync.dart';
+
+class SlidesScreen extends StatefulWidget {
+  const SlidesScreen({super.key, required this.notebookId});
+  final String notebookId;
+
+  @override
+  State<SlidesScreen> createState() => _SlidesScreenState();
+}
+
+enum _Mode { select, pen, highlighter, eraser }
+
+class _SlidesScreenState extends State<SlidesScreen> {
+  Notebook? _nb;
+  Deck? _deck;
+  String _dir = '';
+  int _cur = 0;
+  String? _sel;
+  Map<String, ui.Image> _images = {};
+  final List<String> _undo = [], _redo = [];
+  Timer? _saveTimer;
+  StreamSubscription? _remote;
+  _Mode _mode = _Mode.select;
+  int _penColor = 0xFFC62828;
+  List<double> _pts = [];
+  Stroke? _live;
+  final TextEditingController _notes = TextEditingController();
+  bool _showNotes = false;
+  int _tab = 0;
+
+  // trascinamento
+  String _drag = ''; // move, resize
+  Offset _dragStart = Offset.zero;
+  Rect _startRect = Rect.zero;
+  int _corner = 0;
+
+  Slide get _slide => _deck!.slides[_cur.clamp(0, _deck!.slides.length - 1)];
+  SlideItem? get _item => _sel == null ? null : _slide.items.where((i) => i.id == _sel).firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _remote = SyncService.instance.remoteChanges.stream.listen((id) async {
+      if (id != widget.notebookId || _drag.isNotEmpty) return;
+      final d = await Storage.instance.loadOffice(id);
+      if (!mounted || d.isEmpty) return;
+      final deck = Deck.fromJson(d);
+      final imgs = await loadDeckImages(deck, _dir, _images);
+      if (!mounted) return;
+      setState(() {
+        _deck = deck;
+        _images = imgs;
+        _cur = _cur.clamp(0, deck.slides.length - 1);
+      });
+    });
+  }
+
+  Future<void> _load() async {
+    final nb = await Storage.instance.load(widget.notebookId);
+    final d = await Storage.instance.loadOffice(widget.notebookId);
+    final dir = (await Storage.instance.dirOf(widget.notebookId)).path;
+    final deck = d.isEmpty ? (Deck()..slides.add(Deck().newSlide('title'))) : Deck.fromJson(d);
+    final imgs = await loadDeckImages(deck, dir);
+    if (!mounted) return;
+    setState(() {
+      _nb = nb;
+      _deck = deck;
+      _dir = dir;
+      _images = imgs;
+    });
+    _notes.text = _slide.notes;
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    _remote?.cancel();
+    if (_nb != null && _deck != null) {
+      _slide.notes = _notes.text;
+      Storage.instance.saveOffice(_nb!, _deck!.toJson());
+    }
+    _notes.dispose();
+    super.dispose();
+  }
+
+  void _snapshot() {
+    _undo.add(jsonEncode(_deck!.toJson()));
+    if (_undo.length > 60) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void _changed() {
+    setState(() {});
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 700), () {
+      if (_nb != null) Storage.instance.saveOffice(_nb!, _deck!.toJson());
+    });
+  }
+
+  void _mutate(void Function() f) {
+    _snapshot();
+    f();
+    _changed();
+  }
+
+  void _undoAct() {
+    if (_undo.isEmpty) return;
+    _redo.add(jsonEncode(_deck!.toJson()));
+    _deck = Deck.fromJson(jsonDecode(_undo.removeLast()) as Map<String, dynamic>);
+    _cur = _cur.clamp(0, _deck!.slides.length - 1);
+    _changed();
+  }
+
+  void _redoAct() {
+    if (_redo.isEmpty) return;
+    _undo.add(jsonEncode(_deck!.toJson()));
+    _deck = Deck.fromJson(jsonDecode(_redo.removeLast()) as Map<String, dynamic>);
+    _changed();
+  }
+
+  void _goTo(int i) {
+    _slide.notes = _notes.text;
+    setState(() {
+      _cur = i.clamp(0, _deck!.slides.length - 1);
+      _sel = null;
+    });
+    _notes.text = _slide.notes;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Diapositive
+
+  Future<void> _newSlide() async {
+    final v = await pickFrom(context, 'Nuova diapositiva', {
+      'content': 'Titolo e contenuto',
+      'title': 'Titolo',
+      'two': 'Due colonne',
+      'section': 'Sezione',
+      'image': 'Titolo e immagine',
+      'blank': 'Vuota',
+    });
+    if (v == null) return;
+    _mutate(() {
+      _deck!.slides.insert(_cur + 1, _deck!.newSlide(v));
+    });
+    _goTo(_cur + 1);
+    if (v == 'image') await _insertImage();
+  }
+
+  void _duplicate() {
+    _mutate(() => _deck!.slides.insert(_cur + 1, _slide.copy()));
+    _goTo(_cur + 1);
+  }
+
+  void _delete() {
+    if (_deck!.slides.length < 2) return;
+    _mutate(() => _deck!.slides.removeAt(_cur));
+    _goTo(math.min(_cur, _deck!.slides.length - 1));
+  }
+
+  void _move(int d) {
+    final j = _cur + d;
+    if (j < 0 || j >= _deck!.slides.length) return;
+    _mutate(() {
+      final s = _deck!.slides.removeAt(_cur);
+      _deck!.slides.insert(j, s);
+    });
+    _goTo(j);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Elementi
+
+  void _addText() {
+    final it = SlideItem(
+        id: newId(), kind: 'text', x: _deck!.w * 0.2, y: _deck!.h * 0.4, w: _deck!.w * 0.6, h: 60, text: 'Testo', size: 24, color: _deck!.th.text);
+    _mutate(() => _slide.items.add(it));
+    setState(() {
+      _sel = it.id;
+      _mode = _Mode.select;
+    });
+    _editText(it);
+  }
+
+  Future<void> _addShape() async {
+    final g = await pickFrom(context, 'Forma', {
+      'rect': 'Rettangolo',
+      'round': 'Rettangolo arrotondato',
+      'ellipse': 'Ellisse',
+      'triangle': 'Triangolo',
+      'arrow': 'Freccia',
+      'star': 'Stella',
+      'line': 'Linea',
+    });
+    if (g == null) return;
+    final it = SlideItem(
+      id: newId(),
+      kind: 'shape',
+      x: _deck!.w * 0.35,
+      y: _deck!.h * 0.35,
+      w: g == 'line' ? 240 : 200,
+      h: g == 'line' ? 3 : 120,
+      geom: g,
+      fill: _deck!.th.accent,
+      color: 0xFFFFFFFF,
+      align: 'c',
+      valign: 'c',
+      size: 20,
+    );
+    _mutate(() => _slide.items.add(it));
+    setState(() {
+      _sel = it.id;
+      _mode = _Mode.select;
+    });
+  }
+
+  Future<void> _insertImage() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2400);
+    if (x == null) return;
+    final ext = x.path.split('.').last.toLowerCase();
+    final name = 'img_${newId()}.${['png', 'jpg', 'jpeg', 'gif', 'webp'].contains(ext) ? ext : 'jpg'}';
+    await File(x.path).copy('$_dir/$name');
+    final codec = await ui.instantiateImageCodec(await File('$_dir/$name').readAsBytes());
+    final img = (await codec.getNextFrame()).image;
+    final ar = img.width / img.height;
+    var w = _deck!.w * 0.5, h = w / ar;
+    if (h > _deck!.h * 0.65) {
+      h = _deck!.h * 0.65;
+      w = h * ar;
+    }
+    final it = SlideItem(id: newId(), kind: 'image', x: (_deck!.w - w) / 2, y: _deck!.h * 0.25, w: w, h: h, file: name);
+    _images[name] = img;
+    _mutate(() {
+      _slide.items.add(it);
+      _deck!.media.add(name);
+    });
+    setState(() => _sel = it.id);
+  }
+
+  Future<void> _editText(SlideItem it) async {
+    final c = TextEditingController(text: it.text);
+    final t = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Testo'),
+        content: SizedBox(
+          width: 520,
+          child: TextField(controller: c, autofocus: true, minLines: 3, maxLines: 12, decoration: const InputDecoration(border: OutlineInputBorder(), helperText: 'Ogni riga è un paragrafo')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('OK')),
+        ],
+      ),
+    );
+    if (t == null) return;
+    _mutate(() => it.text = t);
+  }
+
+  void _itemStyle(void Function(SlideItem it) f) {
+    final it = _item;
+    if (it == null) {
+      _snack('Seleziona prima un elemento della diapositiva');
+      return;
+    }
+    _mutate(() => f(it));
+  }
+
+  void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
+
+  // ---------------------------------------------------------------------------
+  // Tocchi sulla diapositiva
+
+  Offset _toSlide(Offset local, Size size) => local * (_deck!.w / size.width);
+
+  void _down(PointerDownEvent e, Size size) {
+    final p = _toSlide(e.localPosition, size);
+    if (_mode == _Mode.pen || _mode == _Mode.highlighter) {
+      if (e.kind == PointerDeviceKind.touch && e.buttons == 0) return;
+      _pts = [p.dx, p.dy, e.pressure <= 0 ? 0.5 : e.pressure, 0, 0];
+      _updateLive();
+      return;
+    }
+    if (_mode == _Mode.eraser) {
+      _eraseAt(p);
+      return;
+    }
+    final it = _item;
+    if (it != null) {
+      final k = _deck!.w / size.width;
+      final corners = [it.rect.topLeft, it.rect.topRight, it.rect.bottomLeft, it.rect.bottomRight];
+      for (var i = 0; i < 4; i++) {
+        if ((corners[i] - p).distance < 22 * k) {
+          _drag = 'resize';
+          _corner = i;
+          _dragStart = p;
+          _startRect = it.rect;
+          _snapshot();
+          return;
+        }
+      }
+      if (it.rect.inflate(6 * k).contains(p)) {
+        _drag = 'move';
+        _dragStart = p;
+        _startRect = it.rect;
+        _snapshot();
+        return;
+      }
+    }
+    String? hit;
+    for (final x in _slide.items.reversed) {
+      if (x.rect.inflate(4).contains(p)) {
+        hit = x.id;
+        break;
+      }
+    }
+    setState(() => _sel = hit);
+    if (hit != null) {
+      final x = _item!;
+      _drag = 'move';
+      _dragStart = p;
+      _startRect = x.rect;
+      _snapshot();
+    }
+  }
+
+  void _move2(PointerMoveEvent e, Size size) {
+    final p = _toSlide(e.localPosition, size);
+    if (_pts.isNotEmpty) {
+      _pts.addAll([p.dx, p.dy, e.pressure <= 0 ? 0.5 : e.pressure, 0, e.timeStamp.inMilliseconds.toDouble()]);
+      _updateLive();
+      return;
+    }
+    if (_mode == _Mode.eraser) {
+      _eraseAt(p);
+      return;
+    }
+    final it = _item;
+    if (it == null || _drag.isEmpty) return;
+    final d = p - _dragStart;
+    setState(() {
+      if (_drag == 'move') {
+        var nx = _startRect.left + d.dx, ny = _startRect.top + d.dy;
+        // si aggancia al centro della diapositiva
+        if ((nx + it.w / 2 - _deck!.w / 2).abs() < 6) nx = _deck!.w / 2 - it.w / 2;
+        if ((ny + it.h / 2 - _deck!.h / 2).abs() < 6) ny = _deck!.h / 2 - it.h / 2;
+        it.x = nx;
+        it.y = ny;
+      } else {
+        var r = _startRect;
+        switch (_corner) {
+          case 0:
+            r = Rect.fromLTRB(r.left + d.dx, r.top + d.dy, r.right, r.bottom);
+            break;
+          case 1:
+            r = Rect.fromLTRB(r.left, r.top + d.dy, r.right + d.dx, r.bottom);
+            break;
+          case 2:
+            r = Rect.fromLTRB(r.left + d.dx, r.top, r.right, r.bottom + d.dy);
+            break;
+          default:
+            r = Rect.fromLTRB(r.left, r.top, r.right + d.dx, r.bottom + d.dy);
+        }
+        if (it.kind == 'image' && _startRect.height > 0) {
+          final ar = _startRect.width / _startRect.height;
+          r = Rect.fromLTWH(r.left, r.top, r.width, r.width / ar);
+        }
+        it.x = math.min(r.left, r.right);
+        it.y = math.min(r.top, r.bottom);
+        it.w = math.max(10, r.width.abs());
+        it.h = math.max(it.geom == 'line' ? 1 : 10, r.height.abs());
+      }
+    });
+  }
+
+  void _up(PointerUpEvent e) {
+    if (_pts.isNotEmpty) {
+      final s = _live;
+      _pts = [];
+      _live = null;
+      if (s != null) _mutate(() => _slide.ink.add(s));
+      return;
+    }
+    if (_drag.isNotEmpty) {
+      _drag = '';
+      _changed();
+    }
+  }
+
+  void _updateLive() {
+    setState(() {
+      _live = Stroke(
+        id: _live?.id ?? newId(),
+        type: _mode == _Mode.highlighter ? PenType.highlighter : PenType.ballpoint,
+        color: _mode == _Mode.highlighter ? 0xFFFFEB3B : _penColor,
+        width: _mode == _Mode.highlighter ? 16 : 3,
+        opacity: _mode == _Mode.highlighter ? 0.45 : 1,
+        pts: List.of(_pts),
+      );
+    });
+  }
+
+  void _eraseAt(Offset p) {
+    final before = _slide.ink.length;
+    final keep = _slide.ink.where((s) {
+      for (var i = 0; i < s.length; i++) {
+        if ((Offset(s.x(i), s.y(i)) - p).distance < 14) return false;
+      }
+      return true;
+    }).toList();
+    if (keep.length != before) _mutate(() => _slide.ink = keep);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Esportazione
+
+  Future<String> _pptxPath() async {
+    _slide.notes = _notes.text;
+    final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)}.pptx');
+    await f.writeAsBytes(await PptxExport.build(_deck!, _dir));
+    return f.path;
+  }
+
+  Future<void> _menu(String v) async {
+    switch (v) {
+      case 'pptx':
+        final p = await withProgress(context, 'Preparo il file PowerPoint…', _pptxPath);
+        if (p != null) await Share.shareXFiles([XFile(p)]);
+        break;
+      case 'pdf':
+        final p = await withProgress(context, 'Preparo il PDF…', () async {
+          final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)}.pdf');
+          await f.writeAsBytes(await deckToPdf(_deck!, _dir));
+          return f.path;
+        });
+        if (p != null) await Share.shareXFiles([XFile(p)]);
+        break;
+      case 'png':
+        final png = await renderSlidePng(_deck!, _slide, _images, scale: 2);
+        if (png == null) return;
+        final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)} ${_cur + 1}.png');
+        await f.writeAsBytes(png);
+        await Share.shareXFiles([XFile(f.path)]);
+        break;
+      case 'rename':
+        final n = await askText(context, 'Rinomina', _nb!.title);
+        if (n != null && n.trim().isNotEmpty) {
+          _nb!.title = n.trim();
+          await Storage.instance.saveOffice(_nb!, _deck!.toJson());
+          setState(() {});
+        }
+        break;
+      case 'ai':
+        await _aiSlides();
+        break;
+    }
+  }
+
+  Future<void> _aiSlides() async {
+    final q = await askText(context, 'Crea diapositive con l\'AI', '', hint: 'Argomento, es. "Gestione della via aerea difficile, 6 slide"');
+    if (q == null || q.trim().isEmpty || !mounted) return;
+    final out = await withProgress(context, 'Preparo le diapositive…', () => AiQuick.ask(
+        'Crei presentazioni chiare e accurate in italiano. Rispondi SOLO in JSON.',
+        'Crea una presentazione su: $q. Formato: [{"titolo": "...", "punti": ["...", "..."], "note": "..."}]. Massimo 5 punti brevi per diapositiva.'));
+    if (out == null || !mounted) return;
+    try {
+      final json = jsonDecode(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) as List;
+      _mutate(() {
+        for (final s in json) {
+          final m = s as Map;
+          final slide = _deck!.newSlide('content');
+          slide.items[0].text = '${m['titolo'] ?? ''}';
+          slide.items[1].text = ((m['punti'] as List?) ?? []).join('\n');
+          slide.notes = '${m['note'] ?? ''}';
+          _deck!.slides.add(slide);
+        }
+      });
+      _snack('${json.length} diapositive aggiunte in fondo');
+    } catch (_) {
+      _snack('Non sono riuscito a creare le diapositive, riprova');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+
+  @override
+  Widget build(BuildContext context) {
+    final deck = _deck;
+    if (deck == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final cs = Theme.of(context).colorScheme;
+    final wide = MediaQuery.of(context).size.width >= 900;
+    return Scaffold(
+      backgroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF101216) : const Color(0xFFE9E6E1),
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Row(children: [
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: const Color(0xFFC43E1C), borderRadius: BorderRadius.circular(6)),
+            child: const Text('P', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(_nb!.title, overflow: TextOverflow.ellipsis)),
+        ]),
+        actions: [
+          IconButton(tooltip: 'Annulla', icon: const Icon(Icons.undo), onPressed: _undo.isEmpty ? null : _undoAct),
+          IconButton(tooltip: 'Ripeti', icon: const Icon(Icons.redo), onPressed: _redo.isEmpty ? null : _redoAct),
+          IconButton(
+            tooltip: 'Presenta',
+            icon: const Icon(Icons.slideshow_rounded),
+            onPressed: () {
+              _slide.notes = _notes.text;
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => PresentScreen(deck: deck, images: _images, start: _cur)));
+            },
+          ),
+          ClaudeButton(fileFor: _pptxPath),
+          PopupMenuButton<String>(
+            onSelected: _menu,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'pptx', child: Text('Esporta PowerPoint (.pptx)')),
+              PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
+              PopupMenuItem(value: 'png', child: Text('Diapositiva come immagine')),
+              PopupMenuItem(value: 'ai', child: Text('Crea diapositive con l\'AI')),
+              PopupMenuItem(value: 'rename', child: Text('Rinomina')),
+            ],
+          ),
+        ],
+      ),
+      body: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undoAct,
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redoAct,
+          const SingleActivator(LogicalKeyboardKey.pageDown): () => _goTo(_cur + 1),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () => _goTo(_cur - 1),
+          const SingleActivator(LogicalKeyboardKey.delete): () {
+            if (_sel != null) _mutate(() => _slide.items.removeWhere((i) => i.id == _sel));
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: Column(children: [
+            _ribbon(cs),
+            Expanded(
+              child: Row(children: [
+                if (wide) SizedBox(width: 190, child: _thumbs(cs, vertical: true)),
+                Expanded(
+                  child: Column(children: [
+                    Expanded(child: Center(child: Padding(padding: const EdgeInsets.all(14), child: _canvas()))),
+                    if (_showNotes)
+                      Container(
+                        color: cs.surface,
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                        child: TextField(
+                          controller: _notes,
+                          minLines: 2,
+                          maxLines: 5,
+                          decoration: const InputDecoration(labelText: 'Note del relatore (le vedi solo tu mentre presenti)', border: OutlineInputBorder()),
+                          onChanged: (_) {
+                            _slide.notes = _notes.text;
+                            _changed();
+                          },
+                        ),
+                      ),
+                  ]),
+                ),
+              ]),
+            ),
+            if (!wide) SizedBox(height: 92, child: _thumbs(cs, vertical: false)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _canvas() {
+    return AspectRatio(
+      aspectRatio: _deck!.w / _deck!.h,
+      child: LayoutBuilder(builder: (context, cons) {
+        final size = cons.biggest;
+        return DecoratedBox(
+          decoration: BoxDecoration(boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.18), blurRadius: 14, offset: const Offset(0, 4))]),
+          child: GestureDetector(
+            onDoubleTap: () {
+              final it = _item;
+              if (it != null && it.kind != 'image') _editText(it);
+            },
+            child: Listener(
+              onPointerDown: (e) => _down(e, size),
+              onPointerMove: (e) => _move2(e, size),
+              onPointerUp: _up,
+              child: CustomPaint(
+                size: size,
+                painter: SlidePainter(_deck!, _slide, _dir, images: _images, selected: _mode == _Mode.select ? _sel : null, liveInk: _live),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _thumbs(ColorScheme cs, {required bool vertical}) {
+    final deck = _deck!;
+    return Container(
+      color: cs.surfaceContainerLow,
+      child: ReorderableListView.builder(
+        scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
+        padding: const EdgeInsets.all(8),
+        itemCount: deck.slides.length + 1,
+        buildDefaultDragHandles: false,
+        onReorder: (a, b) {
+          if (a >= deck.slides.length) return;
+          if (b > deck.slides.length) b = deck.slides.length;
+          _mutate(() {
+            final s = deck.slides.removeAt(a);
+            deck.slides.insert(b > a ? b - 1 : b, s);
+          });
+        },
+        itemBuilder: (_, i) {
+          if (i == deck.slides.length) {
+            return Padding(
+              key: const ValueKey('add'),
+              padding: const EdgeInsets.all(6),
+              child: OutlinedButton(onPressed: _newSlide, child: const Icon(Icons.add)),
+            );
+          }
+          final s = deck.slides[i];
+          final w = vertical ? 160.0 : 120.0;
+          return ReorderableDelayedDragStartListener(
+            key: ValueKey(s.id),
+            index: i,
+            child: GestureDetector(
+              onTap: () => _goTo(i),
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (vertical) SizedBox(width: 18, child: Text('${i + 1}', style: const TextStyle(fontSize: 11))),
+                  Opacity(
+                    opacity: s.hidden ? 0.4 : 1,
+                    child: Container(
+                      width: w,
+                      height: w * deck.h / deck.w,
+                      decoration: BoxDecoration(border: Border.all(color: i == _cur ? const Color(0xFFC43E1C) : cs.outlineVariant, width: i == _cur ? 2.5 : 1)),
+                      child: CustomPaint(painter: SlidePainter(deck, s, _dir, images: _images)),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _ribbon(ColorScheme cs) {
+    const tabs = ['Home', 'Inserisci', 'Formato', 'Disegna', 'Design'];
+    Widget b(IconData i, String tip, VoidCallback? f, {bool on = false, String? label}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1),
+          child: label == null
+              ? IconButton(
+                  tooltip: tip,
+                  style: IconButton.styleFrom(backgroundColor: on ? cs.primaryContainer : null),
+                  icon: Icon(i, size: 21),
+                  onPressed: f)
+              : TextButton.icon(onPressed: f, icon: Icon(i, size: 19), label: Text(label)),
+        );
+    final it = _item;
+    final items = switch (_tab) {
+      0 => [
+          b(Icons.add_box_outlined, 'Nuova diapositiva', _newSlide, label: 'Nuova'),
+          b(Icons.copy_all_outlined, 'Duplica', _duplicate, label: 'Duplica'),
+          b(Icons.delete_outline, 'Elimina diapositiva', _delete, label: 'Elimina'),
+          b(Icons.arrow_upward, 'Sposta prima', () => _move(-1)),
+          b(Icons.arrow_downward, 'Sposta dopo', () => _move(1)),
+          b(_slide.hidden ? Icons.visibility : Icons.visibility_off_outlined, 'Nascondi in presentazione',
+              () => _mutate(() => _slide.hidden = !_slide.hidden), label: _slide.hidden ? 'Mostra' : 'Nascondi'),
+          b(Icons.speaker_notes_outlined, 'Note del relatore', () => setState(() => _showNotes = !_showNotes), on: _showNotes, label: 'Note'),
+        ],
+      1 => [
+          b(Icons.text_fields, 'Casella di testo', _addText, label: 'Testo'),
+          b(Icons.category_outlined, 'Forma', _addShape, label: 'Forma'),
+          b(Icons.image_outlined, 'Immagine', _insertImage, label: 'Immagine'),
+          b(Icons.auto_awesome, 'Diapositive con l\'AI', _aiSlides, label: 'AI'),
+        ],
+      2 => [
+          b(Icons.edit_note, 'Modifica testo', it == null || it.kind == 'image' ? null : () => _editText(it), label: 'Modifica'),
+          b(Icons.format_bold, 'Grassetto', () => _itemStyle((x) => x.bold = !x.bold), on: it?.bold == true),
+          b(Icons.format_italic, 'Corsivo', () => _itemStyle((x) => x.italic = !x.italic), on: it?.italic == true),
+          b(Icons.format_underline, 'Sottolineato', () => _itemStyle((x) => x.underline = !x.underline), on: it?.underline == true),
+          b(Icons.text_decrease, 'Più piccolo', () => _itemStyle((x) => x.size = math.max(8, x.size - 2))),
+          b(Icons.text_increase, 'Più grande', () => _itemStyle((x) => x.size = math.min(120, x.size + 2))),
+          b(Icons.format_color_text, 'Colore testo', () async {
+            final c = await pickColor(context, 'Colore del testo');
+            if (c != null && c != 0) _itemStyle((x) => x.color = c);
+          }),
+          b(Icons.format_color_fill, 'Riempimento', () async {
+            final c = await pickColor(context, 'Riempimento');
+            if (c != null) _itemStyle((x) => x.fill = c == 0 ? null : c);
+          }),
+          b(Icons.border_style, 'Bordo', () async {
+            final c = await pickColor(context, 'Bordo');
+            if (c != null) _itemStyle((x) => x.line = c == 0 ? null : c);
+          }),
+          b(Icons.format_align_left, 'Sinistra', () => _itemStyle((x) => x.align = 'l'), on: it?.align == 'l'),
+          b(Icons.format_align_center, 'Centro', () => _itemStyle((x) => x.align = 'c'), on: it?.align == 'c'),
+          b(Icons.format_align_right, 'Destra', () => _itemStyle((x) => x.align = 'r'), on: it?.align == 'r'),
+          b(Icons.vertical_align_center, 'Centra in verticale', () => _itemStyle((x) => x.valign = x.valign == 'c' ? 't' : 'c'), on: it?.valign == 'c'),
+          b(Icons.format_list_bulleted, 'Elenco puntato', () => _itemStyle((x) => x.bullets = !x.bullets), on: it?.bullets == true),
+          b(Icons.flip_to_front, 'Porta in primo piano', () => _itemStyle((x) {
+                _slide.items.remove(x);
+                _slide.items.add(x);
+              })),
+          b(Icons.flip_to_back, 'Porta in fondo', () => _itemStyle((x) {
+                _slide.items.remove(x);
+                _slide.items.insert(0, x);
+              })),
+          b(Icons.control_point_duplicate, 'Duplica elemento', () => _itemStyle((x) {
+                final c = x.copy(id: newId())
+                  ..x += 20
+                  ..y += 20;
+                _slide.items.add(c);
+                _sel = c.id;
+              })),
+          b(Icons.align_horizontal_center, 'Centra nella diapositiva', () => _itemStyle((x) => x.x = (_deck!.w - x.w) / 2)),
+          b(Icons.delete_outline, 'Elimina elemento', it == null ? null : () => _mutate(() {
+                _slide.items.remove(it);
+                _sel = null;
+              })),
+        ],
+      3 => [
+          b(Icons.near_me_outlined, 'Seleziona', () => setState(() => _mode = _Mode.select), on: _mode == _Mode.select, label: 'Seleziona'),
+          b(Icons.edit, 'Penna', () => setState(() => _mode = _Mode.pen), on: _mode == _Mode.pen),
+          b(Icons.border_color, 'Evidenziatore', () => setState(() => _mode = _Mode.highlighter), on: _mode == _Mode.highlighter),
+          b(Icons.cleaning_services_outlined, 'Gomma', () => setState(() => _mode = _Mode.eraser), on: _mode == _Mode.eraser),
+          for (final c in const [0xFFC62828, 0xFF1B2A4A, 0xFF1D6F42, 0xFF2B579A, 0xFF000000])
+            GestureDetector(
+              onTap: () => setState(() {
+                _penColor = c;
+                _mode = _Mode.pen;
+              }),
+              child: Container(
+                width: 24,
+                height: 24,
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(color: Color(c), shape: BoxShape.circle, border: Border.all(color: _penColor == c ? Colors.amber : Colors.transparent, width: 3)),
+              ),
+            ),
+          b(Icons.layers_clear_outlined, 'Cancella tutto l\'inchiostro', () => _mutate(() => _slide.ink.clear()), label: 'Pulisci'),
+        ],
+      _ => [
+          for (var i = 0; i < slideThemes.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: InkWell(
+                onTap: () => _mutate(() => _deck!.applyTheme(i)),
+                child: Container(
+                  width: 74,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: Color(slideThemes[i].bg),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: _deck!.theme == i ? Colors.amber : Colors.black26, width: _deck!.theme == i ? 2.5 : 1),
+                  ),
+                  child: Text(slideThemes[i].name, style: TextStyle(fontSize: 11, color: Color(slideThemes[i].title), fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          b(Icons.format_paint_outlined, 'Colore di sfondo', () async {
+            final c = await pickColor(context, 'Sfondo della diapositiva');
+            if (c != null) _mutate(() => _slide.bg = c == 0 ? null : c);
+          }, label: 'Sfondo'),
+          b(Icons.wallpaper, 'Applica lo sfondo a tutte', () => _mutate(() {
+                for (final s in _deck!.slides) {
+                  s.bg = _slide.bg;
+                }
+              }), label: 'A tutte'),
+          b(Icons.aspect_ratio, 'Formato', () async {
+            final v = await pickFrom(context, 'Formato', {'169': '16:9 (panoramico)', '43': '4:3 (standard)'});
+            if (v == null) return;
+            _mutate(() {
+              final nh = v == '169' ? _deck!.w * 9 / 16 : _deck!.w * 3 / 4;
+              final k = nh / _deck!.h;
+              for (final s in _deck!.slides) {
+                for (final it in s.items) {
+                  it.y *= k;
+                  it.h *= k;
+                }
+              }
+              _deck!.h = nh;
+            });
+          }, label: 'Formato'),
+        ],
+    };
+    return Container(
+      color: cs.surface,
+      child: Column(children: [
+        SizedBox(
+          height: 36,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+            for (var i = 0; i < tabs.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(tabs[i]),
+                  selected: _tab == i,
+                  selectedColor: const Color(0xFFC43E1C).withOpacity(0.18),
+                  onSelected: (_) => setState(() => _tab = i),
+                ),
+              ),
+          ]),
+        ),
+        SizedBox(
+          height: 46,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 6), children: [for (final w in items) Center(child: w)]),
+        ),
+        const Divider(height: 1),
+      ]),
+    );
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Presentazione
+
+class PresentScreen extends StatefulWidget {
+  const PresentScreen({super.key, required this.deck, required this.images, this.start = 0});
+  final Deck deck;
+  final Map<String, ui.Image> images;
+  final int start;
+
+  @override
+  State<PresentScreen> createState() => _PresentScreenState();
+}
+
+class _PresentScreenState extends State<PresentScreen> {
+  late List<Slide> _slides;
+  int _i = 0;
+  bool _notes = false, _pen = false;
+  final List<(Offset, int)> _laser = [];
+  Timer? _laserTimer;
+  final Map<String, List<Stroke>> _ink = {};
+  List<double> _pts = [];
+  int _hoverButtons = 0;
+  final FocusNode _focus = FocusNode();
+  DateTime _startTime = DateTime.now();
+  Timer? _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _slides = widget.deck.slides.where((s) => !s.hidden).toList();
+    if (_slides.isEmpty) _slides = widget.deck.slides;
+    final start = widget.deck.slides[widget.start.clamp(0, widget.deck.slides.length - 1)];
+    _i = math.max(0, _slides.indexOf(start));
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _laserTimer?.cancel();
+    _clock?.cancel();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _go(int d) => setState(() => _i = (_i + d).clamp(0, _slides.length - 1));
+
+  void _addLaser(Offset p) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _laser.add((p, now));
+    _laserTimer ??= Timer.periodic(const Duration(milliseconds: 33), (_) {
+      final n = DateTime.now().millisecondsSinceEpoch;
+      _laser.removeWhere((e) => n - e.$2 > 800);
+      if (_laser.isEmpty) {
+        _laserTimer?.cancel();
+        _laserTimer = null;
+      }
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _slides[_i];
+    final elapsed = DateTime.now().difference(_startTime);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: KeyboardListener(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: (e) {
+          if (e is! KeyDownEvent) return;
+          final k = e.logicalKey;
+          if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.enter) _go(1);
+          if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.pageUp || k == LogicalKeyboardKey.backspace) _go(-1);
+          if (k == LogicalKeyboardKey.escape) Navigator.pop(context);
+        },
+        child: Listener(
+          onPointerHover: (e) {
+            // tasto della S Pen: avanti
+            final b = e.buttons & (kPrimaryStylusButton | kSecondaryStylusButton);
+            if (b != 0 && _hoverButtons == 0) _go(1);
+            _hoverButtons = b;
+          },
+          child: Stack(children: [
+            Center(
+              child: AspectRatio(
+                aspectRatio: widget.deck.w / widget.deck.h,
+                child: LayoutBuilder(builder: (context, cons) {
+                  final k = widget.deck.w / cons.maxWidth;
+                  return GestureDetector(
+                    onTapUp: (d) {
+                      if (_pen) return;
+                      d.localPosition.dx > cons.maxWidth * 0.35 ? _go(1) : _go(-1);
+                    },
+                    onHorizontalDragEnd: (d) {
+                      if (_pen) return;
+                      if ((d.primaryVelocity ?? 0) < -200) _go(1);
+                      if ((d.primaryVelocity ?? 0) > 200) _go(-1);
+                    },
+                    onLongPressMoveUpdate: _pen ? null : (d) => _addLaser(d.localPosition * k),
+                    onLongPressStart: _pen ? null : (d) => _addLaser(d.localPosition * k),
+                    child: Listener(
+                      onPointerDown: (e) {
+                        if (!_pen) return;
+                        final p = e.localPosition * k;
+                        _pts = [p.dx, p.dy, 0.5, 0, 0];
+                      },
+                      onPointerMove: (e) {
+                        if (!_pen || _pts.isEmpty) return;
+                        final p = e.localPosition * k;
+                        setState(() => _pts.addAll([p.dx, p.dy, 0.5, 0, 0]));
+                      },
+                      onPointerUp: (_) {
+                        if (!_pen || _pts.isEmpty) return;
+                        setState(() {
+                          (_ink[s.id] ??= []).add(Stroke(id: newId(), type: PenType.marker, color: 0xFFE53935, width: 4, opacity: 1, pts: _pts));
+                          _pts = [];
+                        });
+                      },
+                      child: CustomPaint(
+                        painter: _PresentPainter(widget.deck, s, widget.images, _ink[s.id] ?? const [], _pts, _laser),
+                        size: Size.infinite,
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 10,
+              child: Row(children: [
+                _pill('${_i + 1} / ${_slides.length}'),
+                const SizedBox(width: 8),
+                _pill('${elapsed.inMinutes}:${(elapsed.inSeconds % 60).toString().padLeft(2, '0')}'),
+                const Spacer(),
+                _btn(Icons.speaker_notes_outlined, 'Note', () => setState(() => _notes = !_notes), on: _notes),
+                _btn(Icons.edit, 'Penna', () => setState(() => _pen = !_pen), on: _pen),
+                _btn(Icons.layers_clear_outlined, 'Pulisci', () => setState(() => _ink.remove(s.id))),
+                _btn(Icons.replay, 'Azzera il tempo', () => setState(() => _startTime = DateTime.now())),
+                _btn(Icons.close, 'Esci', () => Navigator.pop(context)),
+              ]),
+            ),
+            if (_notes)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 56,
+                child: Container(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xE6202228), borderRadius: BorderRadius.circular(12)),
+                  child: SingleChildScrollView(
+                    child: Text(s.notes.isEmpty ? 'Nessuna nota per questa diapositiva' : s.notes,
+                        style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.35)),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _pill(String t) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(color: const Color(0x99202228), borderRadius: BorderRadius.circular(16)),
+        child: Text(t, style: const TextStyle(color: Colors.white70)),
+      );
+
+  Widget _btn(IconData i, String tip, VoidCallback f, {bool on = false}) => IconButton(
+        tooltip: tip,
+        onPressed: f,
+        icon: Icon(i, color: on ? const Color(0xFFD4B47E) : Colors.white70),
+      );
+}
+
+class _PresentPainter extends CustomPainter {
+  _PresentPainter(this.deck, this.slide, this.images, this.ink, this.pts, this.laser);
+  final Deck deck;
+  final Slide slide;
+  final Map<String, ui.Image> images;
+  final List<Stroke> ink;
+  final List<double> pts;
+  final List<(Offset, int)> laser;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / deck.w;
+    canvas.save();
+    canvas.scale(k);
+    paintSlide(canvas, deck, slide, images);
+    final p = Paint()
+      ..color = const Color(0xFFE53935)
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    void line(List<double> v) {
+      final path = Path();
+      for (var i = 0; i + 1 < v.length; i += 5) {
+        i == 0 ? path.moveTo(v[i], v[i + 1]) : path.lineTo(v[i], v[i + 1]);
+      }
+      canvas.drawPath(path, p);
+    }
+
+    for (final s in ink) {
+      line(s.pts);
+    }
+    line(pts);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (var i = 1; i < laser.length; i++) {
+      final a = (1 - (now - laser[i].$2) / 800).clamp(0.0, 1.0);
+      canvas.drawLine(laser[i - 1].$1, laser[i].$1, Paint()
+        ..color = const Color(0xFFFF3B3B).withOpacity(a * 0.5)
+        ..strokeWidth = 14
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+      canvas.drawLine(laser[i - 1].$1, laser[i].$1, Paint()
+        ..color = const Color(0xFFFF5A5A).withOpacity(a)
+        ..strokeWidth = 5
+        ..strokeCap = StrokeCap.round);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}

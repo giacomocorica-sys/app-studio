@@ -283,7 +283,7 @@ class SyncService extends ChangeNotifier {
       }
       final batch = _db.batch();
       var changed = false;
-      if (nb.isDoc) {
+      if (nb.isOffice) {
         final content = jsonEncode(await Storage.instance.loadDoc(id));
         final h = md5.convert(utf8.encode(content)).toString();
         final key = '$id/_doc';
@@ -358,6 +358,12 @@ class SyncService extends ChangeNotifier {
     if (api == null && !nb.isShared) return;
     final dir = await Storage.instance.dirOf(nb.id);
     final docImages = <String>{};
+    if (nb.isSlides) {
+      final d = await Storage.instance.loadOffice(nb.id);
+      for (final m in (d['media'] as List?) ?? []) {
+        docImages.add('$m');
+      }
+    }
     if (nb.isDoc) {
       for (final op in await Storage.instance.loadDoc(nb.id)) {
         final ins = (op as Map)['insert'];
@@ -367,6 +373,8 @@ class SyncService extends ChangeNotifier {
     final names = <String>{
       ...docImages,
       if (nb.isDoc) 'originale.docx',
+      if (nb.isSheet) 'originale.xlsx',
+      if (nb.isSlides) 'originale.pptx',
       for (final p in nb.pages)
         if (p.isPdf) p.src,
       for (final p in nb.pages)
@@ -483,7 +491,7 @@ class SyncService extends ChangeNotifier {
       if (share.isEmpty && local != null && local.updated >= remoteUpdated) return;
 
       final ref = share.isEmpty ? _user.collection('notebooks').doc(id) : _shared(share);
-      if (d['kind'] == 'doc') {
+      if (d['kind'] == 'doc' || d['kind'] == 'sheet' || d['kind'] == 'slides') {
         final pd = (await ref.collection('pages').doc('_doc').get()).data();
         final nb = Notebook.fromJson(Map<String, dynamic>.from(d)..['pages'] = <dynamic>[]);
         nb.updated = remoteUpdated;

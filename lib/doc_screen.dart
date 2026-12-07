@@ -12,6 +12,7 @@ import 'docx_import.dart';
 import 'editor_screen.dart';
 import 'main.dart' show display;
 import 'models.dart';
+import 'office_common.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -236,6 +237,7 @@ class _DocScreenState extends State<DocScreen> {
           ],
         ),
         actions: [
+          ClaudeButton(fileFor: _writeDocx),
           IconButton(
             tooltip: 'Inserisci tabella',
             icon: const Icon(Icons.table_chart_outlined),

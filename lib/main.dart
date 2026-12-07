@@ -11,6 +11,8 @@ import 'package:quick_actions/quick_actions.dart';
 
 
 import 'doc_screen.dart';
+import 'sheet_screen.dart';
+import 'slides_screen.dart';
 import 'editor_screen.dart';
 import 'extras.dart';
 import 'smart_ink.dart';
@@ -24,7 +26,7 @@ List<String> startupFiles = [];
 void main(List<String> args) {
   startupFiles = args.where((a) {
     final l = a.toLowerCase();
-    return l.endsWith('.pdf') || l.endsWith('.docx');
+    return l.endsWith('.pdf') || l.endsWith('.docx') || l.endsWith('.xlsx') || l.endsWith('.xlsm') || l.endsWith('.pptx') || l.endsWith('.csv');
   }).toList();
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -83,7 +85,13 @@ Future<void> _handleLaunch(String action) async {
     if (!ctx.mounted || !await NotebookLock.unlock(ctx, nb)) return;
   }
   appNavigator.currentState?.push(MaterialPageRoute(
-      builder: (_) => m.isDoc ? DocScreen(notebookId: m.id) : EditorScreen(notebookId: m.id)));
+      builder: (_) => m.isDoc
+          ? DocScreen(notebookId: m.id)
+          : m.isSheet
+              ? SheetScreen(notebookId: m.id)
+              : m.isSlides
+                  ? SlidesScreen(notebookId: m.id)
+                  : EditorScreen(notebookId: m.id)));
 }
 
 /// Avvio separato per la nota rapida dalla schermata di blocco (Android):

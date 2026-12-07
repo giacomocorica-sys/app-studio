@@ -235,6 +235,7 @@ Future<List<SearchHit>> searchAll(String query) async {
   for (final m in await Storage.instance.list()) {
     if (m.title.toLowerCase().contains(q)) out.add(SearchHit(m.id, m.title, -1, ''));
     if (m.locked) continue; // il contenuto dei quaderni protetti non compare nella ricerca
+    if (m.isSheet || m.isSlides) continue;
     if (m.isDoc) {
       final t = (await Storage.instance.loadDoc(m.id))
           .map((op) => (op as Map)['insert'])

@@ -505,6 +505,9 @@ class Notebook {
   /// 'notebook' (pagine da scrivere a mano/PDF) oppure 'doc' (documento Word modificabile).
   final String kind;
   bool get isDoc => kind == 'doc';
+  bool get isSheet => kind == 'sheet';
+  bool get isSlides => kind == 'slides';
+  bool get isOffice => kind == 'doc' || kind == 'sheet' || kind == 'slides';
   final int created;
   int updated;
   final bool hasPdf;

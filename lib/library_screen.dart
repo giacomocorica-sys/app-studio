@@ -8,6 +8,11 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'extras.dart';
+import 'office_common.dart';
+import 'sheet_model.dart';
+import 'sheet_screen.dart';
+import 'slides_model.dart';
+import 'slides_screen.dart';
 
 import 'doc_screen.dart';
 import 'word_doc.dart';
@@ -85,6 +90,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final (ops, header, footer) = await WordDoc.read(path, dir.path);
         final nb = await Storage.instance.createDoc(name, ops,
             folder: _folderId, id: id, sourceDocx: path, header: header, footer: footer);
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await _open(nb.id);
+        return;
+      }
+      if (low.endsWith('.xlsx') || low.endsWith('.xlsm') || low.endsWith('.csv')) {
+        name = name.substring(0, name.lastIndexOf('.'));
+        final wb = await File(path).readWorkbook();
+        final nb = await Storage.instance.createOffice('sheet', name, wb.toJson(),
+            folder: _folderId, source: low.endsWith('.csv') ? null : path);
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await _open(nb.id);
+        return;
+      }
+      if (low.endsWith('.pptx')) {
+        name = name.substring(0, name.length - 5);
+        final id = newId();
+        final dir = await Storage.instance.dirOf(id);
+        await dir.create(recursive: true);
+        final deck = await PptxImport.read(path, dir.path);
+        final nb = await Storage.instance.createOffice('slides', name, deck.toJson(), folder: _folderId, id: id, source: path);
         if (!mounted) return;
         setState(() => _busy = false);
         await _open(nb.id);
@@ -210,7 +237,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       MaterialPageRoute(
           builder: (_) => isDoc
               ? DocScreen(notebookId: id)
-              : EditorScreen(notebookId: id, initialPage: page)),
+              : nb.isSheet
+                  ? SheetScreen(notebookId: id)
+                  : nb.isSlides
+                      ? SlidesScreen(notebookId: id)
+                      : EditorScreen(notebookId: id, initialPage: page)),
     );
     _refresh();
   }
@@ -320,7 +351,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _importPdf() async {
     final res = await FilePicker.platform
-        .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx']);
+        .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'xlsx', 'xlsm', 'csv', 'pptx']);
     final f = res?.files.single;
     if (f?.path == null) return;
     await _importPath(f!.path!, f.name);
@@ -370,6 +401,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     {'insert': '\n'}
                   ], folder: _folderId);
                   await _open(nb.id);
+                },
+              ),
+              _BigOption(
+                icon: Icons.grid_on_rounded,
+                color: const Color(0xFF1D6F42),
+                title: 'Foglio di calcolo Excel',
+                subtitle: 'Formule, tabelle, grafici · si salva in .xlsx',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _section = 'sheet');
+                  _newForSection();
+                },
+              ),
+              _BigOption(
+                icon: Icons.slideshow_rounded,
+                color: const Color(0xFFC43E1C),
+                title: 'Presentazione PowerPoint',
+                subtitle: 'Diapositive, temi, presentazione con laser · .pptx',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _section = 'slides');
+                  _newForSection();
                 },
               ),
               _BigOption(
@@ -802,10 +855,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final searching = _query.trim().isNotEmpty;
     final allTags = <String>{for (final m in all ?? <NotebookMeta>[]) ...m.tags}.toList()..sort();
     if (_tag != null && !allTags.contains(_tag)) _tag = null;
+    final officeSection = _section == 'doc' || _section == 'sheet' || _section == 'slides';
     final visible = all
-        ?.where((m) => searching
-            ? m.title.toLowerCase().contains(_query.toLowerCase()) ||
-                m.tags.any((t) => t.toLowerCase().contains(_query.toLowerCase()))
+        ?.where((m) => _section == 'all' ||
+            (_section == 'notebook' ? !m.isOffice : m.kind == _section))
+        .where((m) => searching || officeSection
+            ? (!searching ||
+                m.title.toLowerCase().contains(_query.toLowerCase()) ||
+                m.tags.any((t) => t.toLowerCase().contains(_query.toLowerCase())))
             : _tag != null
                 ? m.tags.contains(_tag)
                 : m.folder == _folderId ||
@@ -820,12 +877,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!didPop) setState(() => _folder = null);
       },
       child: Scaffold(
+        drawer: width >= 1000 ? null : Drawer(child: SafeArea(child: _sectionMenu(theme, inDrawer: true))),
         floatingActionButton: FloatingActionButton.extended(
-          onPressed: _busy ? null : _newMenu,
+          onPressed: _busy ? null : _newForSection,
           icon: const Icon(Icons.add_rounded),
-          label: const Text('Nuovo'),
+          label: Text(switch (_section) {
+            'doc' => 'Nuovo Word',
+            'sheet' => 'Nuovo Excel',
+            'slides' => 'Nuova presentazione',
+            _ => 'Nuovo',
+          }),
         ),
-        body: Stack(
+        body: Row(children: [
+          if (width >= 1000) SizedBox(width: 230, child: _sectionMenu(theme, inDrawer: false)),
+          if (width >= 1000) const VerticalDivider(width: 1),
+          Expanded(child: Stack(
           children: [
             CustomScrollView(
               slivers: [
@@ -840,6 +906,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             IconButton(
                               icon: const Icon(Icons.arrow_back_rounded),
                               onPressed: () => setState(() => _folder = null),
+                            )
+                          else if (width < 1000)
+                            Builder(
+                              builder: (c) => IconButton(
+                                tooltip: 'Sezioni',
+                                icon: const Icon(Icons.menu_rounded),
+                                onPressed: () => Scaffold.of(c).openDrawer(),
+                              ),
                             ),
                           Expanded(
                             child: Column(
@@ -852,7 +926,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         style: theme.textTheme.labelLarge
                                             ?.copyWith(color: theme.colorScheme.secondary)),
                                   ),
-                                Text(_folder?.name ?? 'Libreria',
+                                Text(_folder?.name ?? (_section == 'all' ? 'Libreria' : _sections.firstWhere((x) => x.$1 == _section).$2),
                                     style: theme.textTheme.displaySmall?.copyWith(fontSize: 40)),
                                 Text(
                                   all == null
@@ -1062,9 +1136,115 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: Center(child: CircularProgressIndicator()),
               ),
           ],
-        ),
+        )),
+        ]),
       ),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sezioni: Quaderni, Word, Excel, PowerPoint
+
+  String _section = 'all';
+
+  static const _sections = [
+    ('all', 'Tutto', Icons.dashboard_outlined, 0xFFB08D57),
+    ('notebook', 'Quaderni e PDF', Icons.menu_book_rounded, 0xFF233D9C),
+    ('doc', 'Word', Icons.description_rounded, 0xFF2B579A),
+    ('sheet', 'Excel', Icons.grid_on_rounded, 0xFF1D6F42),
+    ('slides', 'PowerPoint', Icons.slideshow_rounded, 0xFFC43E1C),
+  ];
+
+  Widget _sectionMenu(ThemeData theme, {required bool inDrawer}) {
+    final counts = <String, int>{};
+    for (final m in _items ?? <NotebookMeta>[]) {
+      final k = m.isOffice ? m.kind : 'notebook';
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 18, 12, 12),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
+          child: Text('Folio', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700)),
+        ),
+        for (final s in _sections)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: ListTile(
+              selected: _section == s.$1,
+              selectedTileColor: Color(s.$4).withOpacity(0.12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              leading: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(color: Color(s.$4).withOpacity(0.15), borderRadius: BorderRadius.circular(10)),
+                child: Icon(s.$3, color: Color(s.$4), size: 21),
+              ),
+              title: Text(s.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
+              trailing: s.$1 == 'all' ? null : Text('${counts[s.$1] ?? 0}', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+              onTap: () {
+                setState(() {
+                  _section = s.$1;
+                  _folder = null;
+                });
+                if (inDrawer) Navigator.pop(context);
+              },
+            ),
+          ),
+        const Divider(height: 28),
+        ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: const Icon(Icons.file_open_outlined),
+          title: const Text('Apri un file'),
+          subtitle: const Text('PDF, Word, Excel, PowerPoint, CSV'),
+          onTap: () {
+            if (inDrawer) Navigator.pop(context);
+            _importPdf();
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _newForSection() async {
+    switch (_section) {
+      case 'sheet':
+        final v = await pickFrom(context, 'Excel', {'new': 'Nuovo foglio di calcolo', 'open': 'Apri un file Excel o CSV'});
+        if (v == 'open') return _importPdf();
+        if (v != 'new' || !mounted) return;
+        final n = await askText(context, 'Nuovo foglio di calcolo', 'Foglio di calcolo');
+        if (n == null) return;
+        final nb = await Storage.instance.createOffice('sheet', n.trim().isEmpty ? 'Foglio di calcolo' : n.trim(), Workbook.empty().toJson(), folder: _folderId);
+        await _open(nb.id);
+        break;
+      case 'slides':
+        final v = await pickFrom(context, 'PowerPoint', {'new': 'Nuova presentazione', 'open': 'Apri un file PowerPoint'});
+        if (v == 'open') return _importPdf();
+        if (v != 'new' || !mounted) return;
+        final theme = await pickFrom(context, 'Tema', {for (var i = 0; i < slideThemes.length; i++) '$i': slideThemes[i].name});
+        if (theme == null || !mounted) return;
+        final n = await askText(context, 'Nuova presentazione', 'Presentazione');
+        if (n == null) return;
+        final deck = Deck(theme: int.parse(theme));
+        deck.slides.add(deck.newSlide('title'));
+        final nb = await Storage.instance.createOffice('slides', n.trim().isEmpty ? 'Presentazione' : n.trim(), deck.toJson(), folder: _folderId);
+        await _open(nb.id);
+        break;
+      case 'doc':
+        final v = await pickFrom(context, 'Word', {'new': 'Nuovo documento', 'open': 'Apri un file Word'});
+        if (v == 'open') return _importPdf();
+        if (v != 'new' || !mounted) return;
+        final n = await askText(context, 'Nuovo documento', 'Documento');
+        if (n == null) return;
+        final nb = await Storage.instance.createDoc(n.trim().isEmpty ? 'Documento' : n.trim(), [
+          {'insert': '\n'}
+        ], folder: _folderId);
+        await _open(nb.id);
+        break;
+      default:
+        _newMenu();
+    }
   }
 }
 
@@ -1258,7 +1438,47 @@ class _NotebookCard extends StatelessWidget {
     final isAgenda = meta.firstDate != 0;
 
     Widget cover;
-    if (meta.isDoc) {
+    if (meta.isSheet || meta.isSlides) {
+      final sheet = meta.isSheet;
+      final col = Color(sheet ? 0xFF1D6F42 : 0xFFC43E1C);
+      cover = Container(
+        color: const Color(0xFFFDFDFC),
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(7)),
+              child: Text(sheet ? 'X' : 'P', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+            ),
+            const SizedBox(height: 12),
+            Text(meta.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: display(14, color: const Color(0xFF22262E), weight: 600)),
+            const SizedBox(height: 10),
+            Expanded(
+              child: sheet
+                  ? GridView.count(
+                      crossAxisCount: 4,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 2,
+                      crossAxisSpacing: 2,
+                      childAspectRatio: 2.2,
+                      children: [
+                        for (var i = 0; i < 16; i++)
+                          Container(color: i < 4 ? col.withOpacity(0.35) : const Color(0xFFECEAE5)),
+                      ],
+                    )
+                  : Container(
+                      decoration: BoxDecoration(color: col.withOpacity(0.10), borderRadius: BorderRadius.circular(6), border: Border.all(color: col.withOpacity(0.35))),
+                      child: Center(child: Icon(Icons.slideshow_rounded, color: col.withOpacity(0.7))),
+                    ),
+            ),
+          ],
+        ),
+      );
+    } else if (meta.isDoc) {
       cover = Container(
         color: const Color(0xFFFDFDFC),
         padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
@@ -1419,7 +1639,7 @@ class _NotebookCard extends StatelessWidget {
           Text(meta.title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
           const SizedBox(height: 2),
-          Text(meta.isDoc ? 'Word · ${_date(meta.updated)}' : '${meta.pageCount} pag. · ${_date(meta.updated)}',
+          Text(meta.isDoc ? 'Word · ${_date(meta.updated)}' : meta.isSheet ? 'Excel · ${_date(meta.updated)}' : meta.isSlides ? 'PowerPoint · ${_date(meta.updated)}' : '${meta.pageCount} pag. · ${_date(meta.updated)}',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ],
       ),

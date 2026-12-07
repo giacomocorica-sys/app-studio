@@ -36,6 +36,9 @@ class NotebookMeta {
   final bool locked;
   final String kind;
   bool get isDoc => kind == 'doc';
+  bool get isSheet => kind == 'sheet';
+  bool get isSlides => kind == 'slides';
+  bool get isOffice => kind == 'doc' || kind == 'sheet' || kind == 'slides';
   final String folder;
   final int cover;
   final int firstDate;
@@ -316,6 +319,45 @@ class Storage {
     await File('${dir.path}/doc.json').writeAsString(jsonEncode(ops));
     await save(nb);
     return nb;
+  }
+
+  /// Fogli di calcolo ('sheet') e presentazioni ('slides'): dati in doc.json.
+  Future<Notebook> createOffice(String kind, String title, Map<String, dynamic> data,
+      {String folder = '', String? id, String? source}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nb = Notebook(
+      id: id ?? newId(),
+      title: title,
+      created: now,
+      updated: now,
+      hasPdf: false,
+      pages: [],
+      folder: folder,
+      cover: kind == 'sheet' ? 0xFF1D6F42 : 0xFFC43E1C,
+      kind: kind,
+    );
+    final dir = await dirOf(nb.id);
+    await dir.create(recursive: true);
+    if (source != null) {
+      await File(source).copy('${dir.path}/originale.${kind == 'sheet' ? 'xlsx' : 'pptx'}');
+    }
+    await _writeAtomic(File('${dir.path}/doc.json'), jsonEncode([data]));
+    await save(nb);
+    return nb;
+  }
+
+  Future<Map<String, dynamic>> loadOffice(String id) async {
+    final f = File('${(await dirOf(id)).path}/doc.json');
+    if (!await f.exists()) return {};
+    final l = jsonDecode(await f.readAsString()) as List;
+    return l.isEmpty ? {} : Map<String, dynamic>.from(l.first as Map);
+  }
+
+  Future<void> saveOffice(Notebook nb, Map<String, dynamic> data) async {
+    final dir = await dirOf(nb.id);
+    await _writeAtomic(File('${dir.path}/doc.json'), jsonEncode([data]));
+    nb.updated = DateTime.now().millisecondsSinceEpoch;
+    await save(nb);
   }
 
   Future<List<dynamic>> loadDoc(String id) async {

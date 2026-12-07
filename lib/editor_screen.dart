@@ -1973,7 +1973,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _openSplit() async {
     final ctl = _ctl!;
-    final metas = (await Storage.instance.list()).where((m) => m.id != ctl.notebook.id && !m.isDoc).toList();
+    final metas = (await Storage.instance.list()).where((m) => m.id != ctl.notebook.id && !m.isOffice).toList();
     if (!mounted) return;
     final id = await showModalBottomSheet<String>(
       context: context,

@@ -36,6 +36,9 @@ Root: HKCU; Subkey: "Software\Classes\AppStudio.Documento\DefaultIcon"; ValueTyp
 Root: HKCU; Subkey: "Software\Classes\AppStudio.Documento\shell\open\command"; ValueType: string; ValueData: """{app}\app_studio.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "AppStudio.Documento"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.docx\OpenWithProgids"; ValueType: string; ValueName: "AppStudio.Documento"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.xlsx\OpenWithProgids"; ValueType: string; ValueName: "AppStudio.Documento"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "AppStudio.Documento"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.csv\OpenWithProgids"; ValueType: string; ValueName: "AppStudio.Documento"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\app_studio.exe"; Description: "Apri Folio"; Flags: nowait postinstall skipifsilent
