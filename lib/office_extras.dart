@@ -19,6 +19,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'folio_plus.dart' show VocabStore, SourcesLibrary;
+import 'more_features.dart' show Doubts;
+import 'study_hospital.dart' show ExplainSimple, searchPubMed;
 import 'extras.dart';
 import 'formulas.dart';
 import 'models.dart';
@@ -364,6 +366,8 @@ class TableFromPhoto {
     if (!context.mounted) return null;
     return withProgress(context, 'Leggo la tabella…', () => how == 'ai' ? _ai(x.path) : _device(x.path));
   }
+
+  static Future<List<List<String>>> deviceRows(String path) => _device(path);
 
   static Future<List<List<String>>> _device(String path) async {
     if (WinNative.available) {
@@ -1568,6 +1572,14 @@ class _WordSheetState extends State<_WordSheet> {
               icon: const Icon(Icons.open_in_new),
               label: const Text('dict.cc'),
             ),
+            OutlinedButton.icon(onPressed: () => searchPubMed(widget.word), icon: const Icon(Icons.biotech_outlined), label: const Text('PubMed')),
+            if (widget.sentence.isNotEmpty)
+              OutlinedButton.icon(
+                  onPressed: () => ExplainSimple.show(context, widget.sentence), icon: const Icon(Icons.lightbulb_outline), label: const Text('Spiegami la frase')),
+            OutlinedButton.icon(
+                onPressed: () => Doubts.add(context, text: widget.sentence.isEmpty ? widget.word : widget.sentence, nbId: widget.notebookId ?? '', page: widget.page),
+                icon: const Icon(Icons.help_outline),
+                label: const Text('Dubbio')),
           ]),
         ]),
       ),

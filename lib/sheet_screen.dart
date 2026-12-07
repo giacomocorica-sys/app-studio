@@ -19,6 +19,8 @@ import 'main.dart' show AppColors;
 import 'models.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
+import 'more_features2.dart' show SheetStats;
+import 'research.dart' show ForestPlot, ScreeningScreen;
 import 'search_index.dart';
 import 'sheet_model.dart';
 import 'smart_ink.dart';
@@ -134,6 +136,32 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
     _saveTimer = Timer(const Duration(milliseconds: 700), () {
       if (_nb != null) Storage.instance.saveOffice(_nb!, _wb!.toJson());
     });
+  }
+
+  Future<void> _stats() async {
+    final out = await SheetStats.run(context, _wb!, _s, _sel);
+    if (out == null || !mounted) return;
+    _mutate(() {
+      _wb!.sheets.add(out);
+      _wb!.active = _wb!.sheets.length - 1;
+    });
+  }
+
+  Future<void> _forest() async {
+    await ForestPlot.show(context, _wb!, _s, _sel, (sheet) {
+      _mutate(() {
+        _wb!.sheets.add(sheet);
+        _wb!.active = _wb!.sheets.length - 1;
+      });
+    });
+  }
+
+  Future<void> _screening() async {
+    if (_nb != null) await Storage.instance.saveOffice(_nb!, _wb!.toJson());
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreeningScreen(notebookId: widget.notebookId)));
+    final d = await Storage.instance.loadOffice(widget.notebookId);
+    if (mounted) setState(() => _wb = Workbook.fromJson(d));
   }
 
   Future<void> _tableFromPhoto() async {
@@ -648,11 +676,28 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
       final t = (await Clipboard.getData('text/plain'))?.text;
       if (t == null) return;
       _mutate(() {
-        final rows = t.split('\n');
+        final rows = t.replaceAll('\r', '').split('\n');
+        while (rows.isNotEmpty && rows.last.trim().isEmpty) {
+          rows.removeLast();
+        }
+        // incolla intelligente: riconosce tabulazioni, punto e virgola, virgole o spazi multipli
+        String sep = '\t';
+        if (!t.contains('\t')) {
+          final semi = rows.where((r) => r.contains(';')).length, multi = rows.where((r) => RegExp(r' {2,}').hasMatch(r)).length;
+          sep = semi >= rows.length * 0.6 && semi > 0 ? ';' : (multi >= rows.length * 0.6 && multi > 0 ? '  ' : '\t');
+        }
+        String clean(String v) {
+          var x = v.trim();
+          if (x.startsWith('"') && x.endsWith('"') && x.length > 1) x = x.substring(1, x.length - 1).replaceAll('""', '"');
+          final num = x.replaceAll(RegExp(r'[€$%\s]'), '');
+          if (RegExp(r'^-?\d{1,3}(\.\d{3})+(,\d+)?$').hasMatch(num)) return num.replaceAll('.', '').replaceAll(',', '.');
+          if (RegExp(r'^-?\d+,\d+$').hasMatch(num)) return num.replaceAll(',', '.');
+          return x;
+        }
         for (var i = 0; i < rows.length; i++) {
-          final cols = rows[i].split('\t');
+          final cols = sep == '  ' ? rows[i].trim().split(RegExp(r' {2,}')) : rows[i].split(sep);
           for (var j = 0; j < cols.length; j++) {
-            _s.cell(_ac + j, _ar + i).raw = cols[j];
+            _s.cell(_ac + j, _ar + i).raw = clean(cols[j]);
           }
         }
       });
@@ -1674,6 +1719,10 @@ class _RibbonState extends State<_Ribbon> {
           b(Icons.layers_clear_outlined, 'Rimuovi duplicati', s._removeDuplicates, label: 'Duplicati'),
           b(Icons.pivot_table_chart, 'Tabella di riepilogo', s._pivot, label: 'Riepilogo'),
           b(Icons.rule, 'Togli le regole colore', () => s._mutate(() => s._s.rules.clear()), label: 'Togli regole'),
+          div,
+          b(Icons.query_stats, 'Analisi statistica sulla selezione', s._stats, label: 'Statistica'),
+          b(Icons.forest_outlined, 'Forest plot e metanalisi della selezione', s._forest, label: 'Forest plot'),
+          if (s._wb!.sheets.any((x) => x.name == 'Screening')) b(Icons.fact_check_outlined, 'Apri lo screening', s._screening, label: 'Screening'),
         ],
       _ => [
           b(Icons.vertical_align_top, 'Blocca la prima riga', () => s._freeze('row'), label: 'Blocca riga 1'),

@@ -34,7 +34,11 @@ import 'doc_screen.dart';
 import 'extras.dart';
 import 'office_common.dart' show printPdf;
 import 'office_extras.dart' show PresenceBar;
-import 'folio_plus.dart' show FolioLink, ParallelTranslateScreen;
+import 'folio_plus.dart' show FolioLink, FolioOpen, ParallelTranslateScreen;
+import 'more_features.dart' show Doubts, QuickCalc, ReadOnlyLink, PenSettings;
+import 'more_features2.dart' show ConceptMap, NotebookToWord, OcrLayer;
+import 'research.dart' show GuidelineReader;
+import 'study_hospital.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -44,9 +48,12 @@ const String claudeProjectUrl =
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen(
-      {super.key, required this.notebookId, this.initialPage = 0, this.restricted = false, this.inSplit = false});
+      {super.key, required this.notebookId, this.initialPage = 0, this.restricted = false, this.inSplit = false, this.autoRecord = false});
   final String notebookId;
   final int initialPage;
+
+  /// Lezione: inizia subito a registrare l'audio.
+  final bool autoRecord;
 
   /// Metà di uno schermo diviso.
   final bool inSplit;
@@ -146,6 +153,8 @@ class _EditorScreenState extends State<EditorScreen> {
         }
       });
       if (Platform.isAndroid && !widget.restricted) _fillCalendar(quiet: true);
+      StudyStats.start(nb.id);
+      if (widget.autoRecord) WidgetsBinding.instance.addPostFrameCallback((_) => _startRecording());
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
         if (id != nb.id || !mounted) return;
         try {
@@ -187,6 +196,8 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    StudyStats.stop();
+    if (_focus) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _tc.removeListener(_onTransform);
     _tc.dispose();
     _recTimer?.cancel();
@@ -266,7 +277,16 @@ class _EditorScreenState extends State<EditorScreen> {
       backgroundColor: Theme.of(context).brightness == Brightness.dark
           ? AppColors.deskDark
           : AppColors.deskLight,
-      appBar: _present ? null : widget.restricted ? _restrictedBar(ctl) : AppBar(
+      floatingActionButtonLocation: FloatingActionButtonLocation.endTop,
+      floatingActionButton: !_focus
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Pomodoro(onClose: () => _setFocus(false)),
+              ]),
+            ),
+      appBar: _present || _focus ? null : widget.restricted ? _restrictedBar(ctl) : AppBar(
         backgroundColor: Theme.of(context).brightness == Brightness.dark
             ? AppColors.deskDark
             : AppColors.deskLight,
@@ -305,6 +325,18 @@ class _EditorScreenState extends State<EditorScreen> {
                 color: _recStart == null ? null : Colors.red),
             onPressed: _recStart == null ? _startRecording : _stopRecording,
           ),
+          if (_recStart != null)
+            IconButton(
+              tooltip: 'Segna questo momento come importante',
+              icon: const Icon(Icons.bookmark_add_outlined, color: Colors.red),
+              onPressed: _voiceBookmark,
+            ),
+          if (nb.isShared)
+            IconButton(
+              tooltip: 'Chat del quaderno',
+              icon: const Icon(Icons.chat_bubble_outline),
+              onPressed: () => ShareChat.show(context, nb, 'Pagina ${_current + 1}'),
+            ),
           IconButton(
             tooltip: 'Inserisci foto, video…',
             icon: const Icon(Icons.add_photo_alternate_outlined),
@@ -357,6 +389,7 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(value: 'translate', child: Text('Traduci la pagina…')),
               const PopupMenuItem(value: 'parallel', child: Text('Traduzione affiancata del documento')),
               const PopupMenuItem(value: 'pico', child: Text('Scheda dell\'articolo (PICO)')),
+              const PopupMenuItem(value: 'more', child: Text('Altri strumenti…')),
               PopupMenuItem(
                   value: 'read', child: Text(ReadAloud.speaking ? 'Ferma la lettura' : 'Leggi ad alta voce')),
               const PopupMenuItem(value: 'history', child: Text('Cronologia della pagina…')),
@@ -763,6 +796,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'pico':
         await _articleCard();
+        break;
+      case 'more':
+        await _moreTools();
         break;
       case 'translate':
         await _translatePage();
@@ -1264,6 +1300,10 @@ class _EditorScreenState extends State<EditorScreen> {
                   tooltip: 'Trascrivi',
                   icon: const Icon(Icons.subtitles_outlined),
                   onPressed: () => _transcribe(it)),
+              IconButton(
+                  tooltip: 'Riassumi la nota vocale',
+                  icon: const Icon(Icons.summarize_outlined),
+                  onPressed: () => _summarizeAudio(it)),
               IconButton(icon: const Icon(Icons.close), onPressed: _closePlayer),
             ],
           ),
@@ -1310,7 +1350,7 @@ class _EditorScreenState extends State<EditorScreen> {
     return null;
   }
 
-  Future<void> _transcribe(PageItem it) async {
+  Future<void> _transcribe(PageItem it, {bool quiet = false}) async {
     final ctl = _ctl!;
     var text = it.text;
     if (text.trim().isEmpty) {
@@ -1344,7 +1384,7 @@ class _EditorScreenState extends State<EditorScreen> {
         ctl.updateItem(page, upd);
       }
     }
-    if (!mounted) return;
+    if (!mounted || quiet) return;
     final res = await showTextResult(context,
         title: 'Trascrizione',
         text: text,
@@ -1841,17 +1881,14 @@ class _EditorScreenState extends State<EditorScreen> {
     if (HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed) {
       return KeyEventResult.ignored;
     }
-    final map = {
-      LogicalKeyboardKey.keyP: Tool.pen,
-      LogicalKeyboardKey.keyH: Tool.highlighter,
-      LogicalKeyboardKey.keyE: Tool.eraser,
-      LogicalKeyboardKey.keyL: Tool.lasso,
-      LogicalKeyboardKey.keyT: Tool.text,
-      LogicalKeyboardKey.space: Tool.hand,
-    };
-    final t = map[e.logicalKey];
+    const tools = {'pen': Tool.pen, 'highlighter': Tool.highlighter, 'eraser': Tool.eraser, 'lasso': Tool.lasso, 'text': Tool.text, 'dict': Tool.dict, 'laser': Tool.laser};
+    final label = e.logicalKey.keyLabel.toUpperCase();
+    Tool? t = e.logicalKey == LogicalKeyboardKey.space ? Tool.hand : null;
+    PenSettings.keys.forEach((k, v) {
+      if (v == label && tools[k] != null) t = tools[k];
+    });
     if (t != null) {
-      ctl.setTool(t);
+      ctl.setTool(t!);
       return KeyEventResult.handled;
     }
     if (e.logicalKey == LogicalKeyboardKey.keyM) {
@@ -2139,6 +2176,246 @@ class _EditorScreenState extends State<EditorScreen> {
       duration: const Duration(seconds: 8),
       action: SnackBarAction(label: 'Stop', onPressed: () => ReadAloud.stop()),
     ));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Folio 3.0: altri strumenti
+
+  bool _focus = false;
+
+  void _setFocus(bool on) {
+    setState(() => _focus = on);
+    SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  }
+
+  Future<String> _allText({int max = 40000}) async {
+    final ctl = _ctl!;
+    await SearchIndex.update(ctl.notebook, _media!);
+    final t = (await SearchIndex.texts(ctl.notebook.id));
+    final b = StringBuffer();
+    for (final p in ctl.notebook.pages) {
+      b.writeln(t[p.id] ?? '');
+      if (b.length > max) break;
+    }
+    return b.toString();
+  }
+
+  void _voiceBookmark() {
+    final ctl = _ctl!;
+    final page = _currentPage;
+    final s = DateTime.now().difference(_recStart!).inSeconds;
+    final n = page.items.where((i) => i.id.startsWith('mark_')).length;
+    ctl.addItem(
+        page,
+        PageItem(
+            id: 'mark_${newId()}', kind: 'text', x: page.w - 150, y: 20.0 + n * 26, w: 130, h: 22,
+            text: '★ ${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')} importante', fontSize: 11, color: 0xFFC62828));
+    _snack('Segnato al minuto ${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}');
+  }
+
+  Future<void> _moreTools() async {
+    final ctl = _ctl!;
+    final nb = ctl.notebook;
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.75,
+        builder: (_, sc) => ListView(controller: sc, children: [
+          const ListTile(title: Text('Altri strumenti', style: TextStyle(fontWeight: FontWeight.w700))),
+          for (final e in <(String, IconData, String)>[
+            ('concept', Icons.hub_outlined, 'Mappa concettuale dall\'AI'),
+            ('occlusion', Icons.image_search_outlined, 'Flashcard da immagini'),
+            ('listen', Icons.headphones_outlined, 'Ascolta il quaderno'),
+            ('focus', Icons.self_improvement_outlined, 'Modalità concentrazione (Pomodoro)'),
+            ('transcribeAll', Icons.subtitles_outlined, 'Trascrivi tutte le note vocali'),
+            ('guideline', Icons.rule_outlined, 'Linea guida → tabella delle raccomandazioni'),
+            ('congress', Icons.event_seat_outlined, 'Programma del congresso → Excel'),
+            ('deadlines', Icons.alarm_add_outlined, 'Trova le scadenze e crea promemoria'),
+            ('event', Icons.event_outlined, 'Collega a un evento di oggi'),
+            ('toword', Icons.description_outlined, 'Converti in documento Word'),
+            ('ocrpdf', Icons.document_scanner_outlined, 'Esporta PDF con testo cercabile'),
+            ('publink', Icons.link_rounded, 'Link di sola lettura'),
+            ('doubt', Icons.help_outline, 'Aggiungi un dubbio per il tutor'),
+            ('calc', Icons.calculate_outlined, 'Calcolatrice'),
+            if (Platform.isWindows) ('snip', Icons.screenshot_monitor_outlined, 'Ritaglio dello schermo nella pagina'),
+            if (nb.isShared) ('chat', Icons.chat_bubble_outline, 'Chat del quaderno'),
+          ])
+            ListTile(leading: Icon(e.$2), title: Text(e.$3), onTap: () => Navigator.pop(ctx, e.$1)),
+        ]),
+      ),
+    );
+    if (v == null || !mounted) return;
+    switch (v) {
+      case 'concept':
+        final text = await withProgress(context, 'Leggo il quaderno…', () => _allText(max: 20000));
+        if (text == null || text.trim().isEmpty || !mounted) {
+          _snack('Non trovo testo da cui partire');
+          return;
+        }
+        final map = await withProgress(context, 'Creo la mappa…', () => ConceptMap.fromText(text));
+        if (map == null || !mounted) return;
+        ctl.insertBlankPage(_current, template: PageTemplate.plain, paper: 0xFFFFFFFF);
+        final page = nb.pages[_current + 1];
+        final pos = ConceptMap.layout(map.$1.length, page.w, page.h);
+        for (final e in map.$2) {
+          if (e.$1 >= pos.length || e.$2 >= pos.length) continue;
+          final a = pos[e.$1], b = pos[e.$2];
+          ctl.addStroke(page, Stroke(id: newId(), type: PenType.ballpoint, color: 0xFF8A8F99, width: 1.4, opacity: 1, pts: [a.dx, a.dy, 0.5, 0, 0, b.dx, b.dy, 0.5, 0, 0]));
+          if (e.$3.isNotEmpty) {
+            final m = (a + b) / 2;
+            ctl.addItem(page, PageItem(id: newId(), kind: 'text', x: m.dx - 45, y: m.dy - 8, w: 90, h: 16, text: e.$3, fontSize: 8, color: 0xFF6B6F78));
+          }
+        }
+        for (var i = 0; i < map.$1.length && i < pos.length; i++) {
+          final w = i == 0 ? 170.0 : 130.0;
+          ctl.addItem(page, PageItem(id: newId(), kind: 'text', x: pos[i].dx - w / 2, y: pos[i].dy - 14, w: w, h: 30, text: map.$1[i], fontSize: i == 0 ? 15 : 11, color: i == 0 ? 0xFFC43E1C : 0xFF1B2A4A));
+        }
+        _goToPage(_current + 1);
+        _snack('Mappa creata nella pagina successiva: puoi spostare e modificare i concetti');
+        break;
+      case 'occlusion':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => OcclusionScreen(notebookId: nb.id)));
+        break;
+      case 'listen':
+        await SearchIndex.update(nb, _media!);
+        final texts = await SearchIndex.texts(nb.id);
+        if (!mounted) return;
+        await ListenSheet.show(context, nb, (i) async => texts[nb.pages[i].id] ?? '', start: _current);
+        break;
+      case 'focus':
+        _setFocus(true);
+        break;
+      case 'transcribeAll':
+        var n = 0;
+        for (final p in nb.pages) {
+          for (final it in p.items.where((i) => i.kind == 'audio' && i.text.trim().isEmpty).toList()) {
+            await _transcribe(it, quiet: true);
+            n++;
+          }
+        }
+        _snack(n == 0 ? 'Tutte le note vocali sono già trascritte' : '$n note vocali trascritte: ora le trovi con la ricerca');
+        break;
+      case 'guideline':
+        final id = await GuidelineReader.run(context, nb.title, () async {
+          await SearchIndex.update(nb, _media!);
+          final t = await SearchIndex.texts(nb.id);
+          return [for (var i = 0; i < nb.pages.length; i++) (i + 1, t[nb.pages[i].id] ?? '')];
+        });
+        if (id != null && mounted) await FolioOpen.open(context, id);
+        break;
+      case 'congress':
+        final id = await Congress.run(context, nb.title, () => _allText(max: 60000));
+        if (id != null && mounted) await FolioOpen.open(context, id);
+        break;
+      case 'deadlines':
+        final t = await withProgress(context, 'Leggo il quaderno…', () => _allText());
+        if (t != null && mounted) await Deadlines.scan(context, t);
+        break;
+      case 'event':
+        final evs = await StudyReminder.todayEvents();
+        if (!mounted) return;
+        if (evs.isEmpty) {
+          _snack('Nessun evento oggi nel calendario del telefono');
+          return;
+        }
+        final pick = await showModalBottomSheet<(String, DateTime)>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: ListView(shrinkWrap: true, children: [
+              for (final e in evs)
+                ListTile(
+                  leading: const Icon(Icons.event),
+                  title: Text(e.$1),
+                  subtitle: Text('${e.$2.hour}:${e.$2.minute.toString().padLeft(2, '0')}'),
+                  onTap: () => Navigator.pop(ctx, e),
+                ),
+            ]),
+          ),
+        );
+        if (pick == null) return;
+        final d = pick.$2;
+        final tag = 'Evento ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${pick.$1}';
+        if (!nb.tags.contains(tag)) nb.tags.add(tag);
+        await ctl.saveNow();
+        _snack('Collegato a "${pick.$1}": lo ritrovi oggi nel riquadro Oggi');
+        break;
+      case 'toword':
+        final id = await NotebookToWord.run(context, nb, _media!);
+        if (id != null && mounted) await FolioOpen.open(context, id);
+        break;
+      case 'ocrpdf':
+        final status = ValueNotifier<String>('Preparo il PDF…');
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => AlertDialog(content: ValueListenableBuilder<String>(valueListenable: status, builder: (_, v, __) => Row(children: [const CircularProgressIndicator(), const SizedBox(width: 16), Expanded(child: Text(v))]))),
+        );
+        try {
+          await ctl.saveNow();
+          final p = await PdfExporter.export(nb, media: _media);
+          final out = await OcrLayer.apply(p, nb, _media!, progress: (m) => status.value = 'Riconosco il testo · $m');
+          if (mounted) Navigator.of(context).pop();
+          await Share.shareXFiles([XFile(out, mimeType: 'application/pdf')], subject: nb.title);
+        } catch (e) {
+          if (mounted) {
+            Navigator.of(context).pop();
+            _snack('Esportazione non riuscita: $e');
+          }
+        }
+        break;
+      case 'publink':
+        await ctl.saveNow();
+        final p = await PdfExporter.export(nb, media: _media);
+        if (mounted) await ReadOnlyLink.share(context, p, nb.title);
+        break;
+      case 'doubt':
+        await Doubts.add(context, where: '${nb.title} · pagina ${_current + 1}', nbId: nb.id, page: _current);
+        break;
+      case 'calc':
+        await QuickCalc.show(context);
+        break;
+      case 'snip':
+        _snack('Seleziona la zona dello schermo da ritagliare');
+        final path = await WinSnip.capture();
+        if (path == null) {
+          _snack('Nessun ritaglio ricevuto');
+          return;
+        }
+        await _insertImageFromPath(path);
+        break;
+      case 'chat':
+        await ShareChat.show(context, nb, 'Pagina ${_current + 1}');
+        break;
+    }
+  }
+
+  Future<void> _insertImageFromPath(String path) async {
+    final ctl = _ctl!;
+    final name = await Storage.instance.addMedia(ctl.notebook.id, path, 'img');
+    final bytes = await File(path).readAsBytes();
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final iw = frame.image.width.toDouble(), ih = frame.image.height.toDouble();
+    frame.image.dispose();
+    final page = _currentPage;
+    final w = math.min(page.w * 0.8, iw * 0.75);
+    final h = w * ih / iw;
+    ctl.addItem(page, PageItem(id: newId(), kind: 'image', x: (page.w - w) / 2, y: math.max(20, (page.h - h) / 3), w: w, h: h, file: name));
+    ctl.setTool(Tool.lasso);
+  }
+
+  Future<void> _summarizeAudio(PageItem it) async {
+    if (it.text.trim().isEmpty) await _transcribe(it, quiet: true);
+    final page = _pageOfItem(it);
+    final text = page?.items.firstWhere((i) => i.id == it.id, orElse: () => it).text ?? it.text;
+    if (text.trim().isEmpty || !mounted) return;
+    final out = await withProgress(context, 'Riassumo…', () => AiQuick.ask('Riassumi trascrizioni di lezioni e riunioni in italiano.',
+        'Riassumi in punti elenco i contenuti principali, poi elenca eventuali cose da fare o da approfondire.\n\n$text'));
+    if (out == null || !mounted) return;
+    final res = await showTextResult(context, title: 'Riassunto della nota vocale', text: out, actions: {'page': 'Inserisci in una pagina'});
+    if (res != null) _insertTextPages(SmartInk.markdownToPlain(res.$2), heading: 'RIASSUNTO');
   }
 
   /// Riassunto strutturato di un articolo scientifico in una pagina.

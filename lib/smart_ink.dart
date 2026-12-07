@@ -20,6 +20,7 @@ import 'models.dart';
 import 'page_canvas.dart';
 import 'search_index.dart';
 import 'office_extras.dart' show WinNative;
+import 'more_features.dart' show Biometric;
 import 'storage.dart';
 
 /// Manca la chiave Gemini gratuita.
@@ -361,6 +362,8 @@ class NotebookLock {
   /// Chiede il PIN e verifica che sia giusto.
   static Future<bool> unlock(BuildContext context, Notebook nb) async {
     if (!nb.isLocked) return true;
+    if (await Biometric.unlock('Sblocca "${nb.title}"')) return true;
+    if (!context.mounted) return false;
     for (var i = 0; i < 3; i++) {
       final pin = await askPin(context,
           title: 'Quaderno protetto', hint: i == 0 ? '"${nb.title}"' : 'PIN errato, riprova.');

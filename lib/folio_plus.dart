@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
@@ -26,6 +27,7 @@ import 'sheet_screen.dart';
 import 'slides_model.dart';
 import 'slides_screen.dart';
 import 'smart_ink.dart';
+import 'study_hospital.dart' show Pinned;
 import 'storage.dart';
 import 'sync.dart';
 
@@ -865,6 +867,7 @@ class _TodayCardState extends State<TodayCard> {
   String _shift = '';
   int _cards = 0, _vocab = 0;
   String _cardsNb = '';
+  List<NotebookMeta> _pinned = [];
 
   @override
   void initState() {
@@ -910,12 +913,20 @@ class _TodayCardState extends State<TodayCard> {
       if (shift.isNotEmpty) break;
     }
     final vocab = await VocabStore.dueCount();
+    final pinIds = await Pinned.ids();
+    final pinned = widget.items.where((m) => pinIds.contains(m.id)).toList();
+    if (Platform.isAndroid) {
+      final due = cards + vocab;
+      final txt = [if (shift.isNotEmpty) 'Turno: $shift', if (due > 0) '$due da ripassare'].join('\n');
+      const MethodChannel('folio/widget').invokeMethod('update', {'text': txt}).catchError((_) => null);
+    }
     if (!mounted) return;
     setState(() {
       _cards = cards;
       _cardsNb = bestNb;
       _shift = shift;
       _vocab = vocab;
+      _pinned = pinned;
     });
   }
 
@@ -923,6 +934,9 @@ class _TodayCardState extends State<TodayCard> {
   Widget build(BuildContext context) {
     final th = Theme.of(context);
     final recent = widget.items.take(4).toList();
+    final d = DateTime.now();
+    final todayTag = 'Evento ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final todayNotes = widget.items.where((m) => m.tags.any((t) => t.startsWith(todayTag))).toList();
     Widget chip(IconData i, String t, VoidCallback? f, {Color? c}) => ActionChip(
           avatar: Icon(i, size: 18, color: c),
           label: Text(t),
@@ -944,6 +958,20 @@ class _TodayCardState extends State<TodayCard> {
                 () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VocabScreen())).then((_) => _load())),
             chip(Icons.manage_search, 'Chiedi ai tuoi file', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AskFolioScreen()))),
           ]),
+          if (_pinned.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('Protocolli', style: th.textTheme.labelLarge),
+            const SizedBox(height: 4),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final m in _pinned) ActionChip(avatar: const Icon(Icons.push_pin, size: 16, color: Color(0xFFB3261E)), label: Text(m.title), onPressed: () => widget.onOpen(m.id)),
+            ]),
+          ],
+          if (todayNotes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text('Note degli eventi di oggi', style: th.textTheme.labelLarge),
+            for (final m in todayNotes)
+              ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: const Icon(Icons.event_note_outlined), title: Text(m.title), onTap: () => widget.onOpen(m.id)),
+          ],
           if (recent.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text('Recenti', style: th.textTheme.labelLarge),

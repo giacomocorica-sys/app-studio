@@ -14,6 +14,8 @@ import 'package:quick_actions/quick_actions.dart';
 import 'doc_screen.dart';
 import 'sheet_screen.dart';
 import 'slides_screen.dart';
+import 'prefs.dart';
+import 'more_features.dart' show PenSettings;
 import 'editor_screen.dart';
 import 'extras.dart';
 import 'smart_ink.dart';
@@ -45,6 +47,9 @@ void main(List<String> args) {
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,
   ));
+  AppPrefs.load();
+  PenSettings.load();
+  Timer.periodic(const Duration(minutes: 5), (_) => AppPrefs.version.value++);
   runApp(const AppStudio());
   Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   SyncService.instance.init();
@@ -129,9 +134,9 @@ class AppColors {
 
 /// Stile di testo con il peso reso dal font variabile.
 TextStyle font(double size, double weight,
-        {String family = 'Jakarta', Color? color, double? height, double spacing = 0}) =>
+        {String? family, Color? color, double? height, double spacing = 0}) =>
     TextStyle(
-      fontFamily: family,
+      fontFamily: family ?? (AppPrefs.readableFont ? 'Atkinson' : 'Jakarta'),
       fontSize: size,
       fontWeight: FontWeight.values[((weight / 100).round() - 1).clamp(0, 8)],
       fontVariations: [FontVariation('wght', weight)],
@@ -165,7 +170,7 @@ ThemeData buildTheme(Brightness b) {
     surfaceContainerHighest: dark ? const Color(0xFF2A2F39) : const Color(0xFFE2DCD0),
     outlineVariant: dark ? const Color(0xFF2E333D) : const Color(0xFFDDD6C8),
   );
-  final t = ThemeData(useMaterial3: true, colorScheme: scheme, brightness: b, fontFamily: 'Jakarta');
+  final t = ThemeData(useMaterial3: true, colorScheme: scheme, brightness: b, fontFamily: AppPrefs.readableFont ? 'Atkinson' : 'Jakarta');
   final text = TextTheme(
     displayLarge: display(52, color: onSurface),
     displayMedium: display(42, color: onSurface),
@@ -299,8 +304,25 @@ class AppStudio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: AppPrefs.version,
+      builder: (context, _, __) => _app(context),
+    );
+  }
+
+  Widget _app(BuildContext context) {
     return MaterialApp(
       title: 'Folio',
+      themeMode: AppPrefs.mode,
+      builder: (context, child) {
+        Widget c = MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear((MediaQuery.of(context).textScaler.scale(1) * AppPrefs.textScale).clamp(0.8, 2.2))),
+          child: child ?? const SizedBox(),
+        );
+        if (AppPrefs.redActive) c = ColorFiltered(colorFilter: const ColorFilter.matrix(AppPrefs.redMatrix), child: c);
+        return c;
+      },
       navigatorKey: home == null ? appNavigator : null,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),

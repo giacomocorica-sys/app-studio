@@ -128,6 +128,7 @@ class Storage {
   static final Storage instance = Storage._();
 
   Directory? _root;
+  String? get rootPathSync => _root?.path;
 
   /// Dimensioni A4 in punti.
   static const double a4w = 595.0;

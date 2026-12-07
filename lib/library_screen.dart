@@ -1,5 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'media_cache.dart';
+import 'export.dart';
+import 'docx_import.dart' show DocxConverter;
+import 'package:path_provider/path_provider.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +16,11 @@ import 'extras.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
 import 'folio_plus.dart';
+import 'more_features.dart';
+import 'more_features2.dart';
+import 'research.dart';
+import 'study_hospital.dart';
+import 'prefs.dart';
 import 'sheet_model.dart';
 import 'sheet_screen.dart';
 import 'slides_model.dart';
@@ -52,6 +62,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _refresh();
+    SmartFolder.load().then((l) => mounted ? setState(() => _smart = l) : null);
+    Pinned.ids().then((l) => mounted ? setState(() => _pinned = l) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(seconds: 8));
+      if (!mounted) return;
+      final st = await Storage.instance.loadSettings();
+      final last = (st['updCheck'] as num?)?.toInt() ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - last > 86400000) {
+        await Storage.instance.saveSettings({'updCheck': now});
+        if (mounted) AppUpdater.check(context, quiet: true);
+      }
+      ReadOnlyLink.cleanup();
+      PcBackup.run();
+    });
     _remote = SyncService.instance.remoteChanges.stream.listen((_) => _refresh());
     SyncService.instance.addListener(_onSync);
     if (startupFiles.isNotEmpty) {
@@ -74,6 +99,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (files.isEmpty) return;
     ReceiveSharingIntent.instance.reset();
     for (final f in files) {
+      if (f.type == SharedMediaType.text || f.type == SharedMediaType.url) {
+        final url = RegExp(r'https?://\S+').firstMatch(f.path)?.group(0);
+        if (url == null) continue;
+        setState(() => _busy = true);
+        try {
+          final id = await WebClip.save(url);
+          if (id == null) {
+            _snack('Non riesco a leggere l\'articolo da questa pagina');
+          } else {
+            _refresh();
+            await _open(id);
+          }
+        } catch (_) {
+          _snack('Pagina non raggiungibile');
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
+        continue;
+      }
       await _importPath(f.path, f.path.split('/').last);
     }
   }
@@ -406,6 +450,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.school_outlined,
+                color: const Color(0xFF6B4FA0),
+                title: 'Lezione registrata',
+                subtitle: 'Apri le slide in PDF e registra l\'audio mentre scrivi',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+                  final f = res?.files.single;
+                  if (f?.path == null || !mounted) return;
+                  final nb = await Storage.instance.importPdf(f!.path!, 'Lezione · ${f.name.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '')}', folder: _folderId);
+                  if (!mounted) return;
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditorScreen(notebookId: nb.id, autoRecord: true)));
+                  _refresh();
+                },
+              ),
+              _BigOption(
+                icon: Icons.menu_book_outlined,
+                color: const Color(0xFF0F8B8D),
+                title: 'Diario della specializzazione',
+                subtitle: 'Una pagina per ogni giorno dell\'anno',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createAgenda(DateTime.now().year, folder: _folderId);
+                  final full = await Storage.instance.load(nb.id);
+                  full.title = 'Diario della specializzazione ${DateTime.now().year}';
+                  await Storage.instance.save(full);
+                  await _open(nb.id);
+                },
+              ),
+              _BigOption(
                 icon: Icons.grid_on_rounded,
                 color: const Color(0xFF1D6F42),
                 title: 'Foglio di calcolo Excel',
@@ -537,6 +611,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 title: Text(m.tags.isEmpty ? 'Etichette' : 'Etichette: ${m.tags.join(', ')}'),
                 onTap: () => Navigator.pop(ctx, 'tags')),
             ListTile(
+                leading: const Icon(Icons.checklist),
+                title: const Text('Seleziona più file'),
+                onTap: () => Navigator.pop(ctx, 'select')),
+            ListTile(
+                leading: Icon(_pinned.contains(m.id) ? Icons.push_pin : Icons.push_pin_outlined),
+                title: Text(_pinned.contains(m.id) ? 'Togli dai protocolli' : 'Fissa tra i protocolli'),
+                onTap: () => Navigator.pop(ctx, 'pin')),
+            if (!m.isOffice)
+              ListTile(
+                  leading: const Icon(Icons.add_photo_alternate_outlined),
+                  title: const Text('Copertina da una foto'),
+                  onTap: () => Navigator.pop(ctx, 'coverimg')),
+            ListTile(
+                leading: const Icon(Icons.link_rounded),
+                title: const Text('Link di sola lettura'),
+                subtitle: const Text('Per chi non ha Folio'),
+                onTap: () => Navigator.pop(ctx, 'publink')),
+            if (m.hasPdf)
+              ListTile(
+                  leading: const Icon(Icons.verified_outlined),
+                  title: const Text('Firma digitale con certificato'),
+                  onTap: () => Navigator.pop(ctx, 'certsign')),
+            ListTile(
                 leading: Icon(m.locked ? Icons.lock_rounded : Icons.lock_outline_rounded),
                 title: Text(m.locked ? 'Cambia o rimuovi il PIN' : 'Proteggi con PIN'),
                 onTap: () => Navigator.pop(ctx, 'lock')),
@@ -585,6 +682,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
         break;
       case 'tags':
         await _editTags(m);
+        break;
+      case 'select':
+        setState(() => _selected.add(m.id));
+        return;
+      case 'pin':
+        final on = await Pinned.toggle(m.id);
+        _pinned = await Pinned.ids();
+        _snack(on ? 'Fissato tra i protocolli: lo trovi nel menu laterale' : 'Tolto dai protocolli');
+        break;
+      case 'coverimg':
+        final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 900);
+        if (x == null) break;
+        final dir = await Storage.instance.dirOf(m.id);
+        await File(x.path).copy('${dir.path}/copertina.jpg');
+        PaintingBinding.instance.imageCache.clear();
+        final nb = await Storage.instance.load(m.id);
+        await Storage.instance.save(nb);
+        break;
+      case 'publink':
+      case 'certsign':
+        final path = await _exportForShare(m);
+        if (path == null || !mounted) break;
+        if (v == 'publink') {
+          await ReadOnlyLink.share(context, path, m.title);
+        } else {
+          final signed = await CertSign.sign(context, path, m.title);
+          if (signed != null) await Share.shareXFiles([XFile(signed)]);
+        }
         break;
       case 'lock':
         if (m.shared) {
@@ -893,14 +1018,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final searching = _query.trim().isNotEmpty;
     final allTags = <String>{for (final m in all ?? <NotebookMeta>[]) ...m.tags}.toList()..sort();
     if (_tag != null && !allTags.contains(_tag)) _tag = null;
-    final officeSection = _section == 'doc' || _section == 'sheet' || _section == 'slides' || _section == 'sources';
+    final officeSection = _section != 'all' && _section != 'notebook';
     final visible = all
-        ?.where((m) => _section == 'all' ||
-            (_section == 'notebook'
+        ?.where((m) => _section == 'all'
+            ? (searching || !_isArchived(m))
+            : _section == 'notebook'
                 ? !m.isOffice
                 : _section == 'sources'
                     ? m.source != null
-                    : m.kind == _section))
+                    : _section == 'pinned'
+                        ? _pinned.contains(m.id)
+                        : _section == 'archive'
+                            ? _isArchived(m)
+                            : _section.startsWith('smart:')
+                                ? (int.tryParse(_section.substring(6)) ?? -1) < _smart.length && _smart[int.parse(_section.substring(6))].matches(m)
+                                : m.kind == _section)
         .where((m) => searching || officeSection
             ? (!searching ||
                 m.title.toLowerCase().contains(_query.toLowerCase()) ||
@@ -919,6 +1051,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (!didPop) setState(() => _folder = null);
       },
       child: Scaffold(
+        bottomNavigationBar: _selected.isEmpty
+            ? null
+            : SafeArea(
+                child: Material(
+                  elevation: 8,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(children: [
+                      IconButton(tooltip: 'Annulla selezione', icon: const Icon(Icons.close), onPressed: () => setState(_selected.clear)),
+                      Text('${_selected.length} selezionati', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      IconButton(tooltip: 'Seleziona tutti', icon: const Icon(Icons.select_all), onPressed: () => setState(() => _selected.addAll((visible ?? []).map((m) => m.id)))),
+                      IconButton(tooltip: 'Sposta in una cartella', icon: const Icon(Icons.drive_file_move_outline), onPressed: () => _bulk('move')),
+                      IconButton(tooltip: 'Aggiungi un\'etichetta', icon: const Icon(Icons.sell_outlined), onPressed: () => _bulk('tag')),
+                      IconButton(tooltip: 'Fissa tra i protocolli', icon: const Icon(Icons.push_pin_outlined), onPressed: () => _bulk('pin')),
+                      IconButton(tooltip: 'Elimina', icon: const Icon(Icons.delete_outline), onPressed: () => _bulk('delete')),
+                    ]),
+                  ),
+                ),
+              ),
         drawer: width >= 1000 ? null : Drawer(child: SafeArea(child: _sectionMenu(theme, inDrawer: true))),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _busy ? null : _newForSection,
@@ -969,7 +1121,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         style: theme.textTheme.labelLarge
                                             ?.copyWith(color: theme.colorScheme.secondary)),
                                   ),
-                                Text(_folder?.name ?? (_section == 'all' ? 'Libreria' : _sections.firstWhere((x) => x.$1 == _section).$2),
+                                Text(_folder?.name ?? (_section == 'all' ? 'Libreria' : _section.startsWith('smart:') ? (_smart.elementAtOrNull(int.tryParse(_section.substring(6)) ?? 99)?.name ?? 'Cartella') : _sections.firstWhere((x) => x.$1 == _section).$2),
                                     style: theme.textTheme.displaySmall?.copyWith(fontSize: 40)),
                                 Text(
                                   all == null
@@ -1144,10 +1296,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               child: _NotebookCard(
                                 meta: visible[i],
                                 root: _root,
-                                onTap: () => _open(visible[i].id),
-                                onLongPress: () => _itemMenu(visible[i]),
+                                onTap: () => _selected.isNotEmpty ? _toggleSel(visible[i].id) : _open(visible[i].id),
+                                onLongPress: () => _selected.isNotEmpty ? _toggleSel(visible[i].id) : _itemMenu(visible[i]),
                               ),
                             ),
+                            if (_selected.contains(visible[i].id))
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x332B5FD9),
+                                      border: Border.all(color: const Color(0xFF2B5FD9), width: 3),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    alignment: Alignment.topRight,
+                                    padding: const EdgeInsets.all(6),
+                                    child: const CircleAvatar(radius: 13, backgroundColor: Color(0xFF2B5FD9), child: Icon(Icons.check, size: 16, color: Colors.white)),
+                                  ),
+                                ),
+                              ),
                             if (visible[i].shared)
                               const Positioned(
                                 top: 8,
@@ -1204,6 +1371,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ('sheet', 'Excel', Icons.grid_on_rounded, 0xFF1D6F42),
     ('slides', 'PowerPoint', Icons.slideshow_rounded, 0xFFC43E1C),
     ('sources', 'Fonti', Icons.article_rounded, 0xFF0F8B8D),
+    ('pinned', 'Protocolli', Icons.push_pin_outlined, 0xFFB3261E),
+    ('archive', 'Archivio', Icons.inventory_2_outlined, 0xFF6B6F78),
   ];
 
   Widget _sectionMenu(ThemeData theme, {required bool inDrawer}) {
@@ -1212,6 +1381,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final k = m.isOffice ? m.kind : 'notebook';
       counts[k] = (counts[k] ?? 0) + 1;
       if (m.source != null) counts['sources'] = (counts['sources'] ?? 0) + 1;
+      if (_pinned.contains(m.id)) counts['pinned'] = (counts['pinned'] ?? 0) + 1;
+      if (_isArchived(m)) counts['archive'] = (counts['archive'] ?? 0) + 1;
     }
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 18, 12, 12),
@@ -1244,60 +1415,195 @@ class _LibraryScreenState extends State<LibraryScreen> {
               },
             ),
           ),
-        const Divider(height: 28),
+        for (var i = 0; i < _smart.length; i++)
+          ListTile(
+            selected: _section == 'smart:$i',
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            leading: const Icon(Icons.auto_awesome_motion_outlined),
+            title: Text(_smart[i].name),
+            trailing: Text('${(_items ?? []).where(_smart[i].matches).length}', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
+            onTap: () {
+              setState(() {
+                _section = 'smart:$i';
+                _folder = null;
+              });
+              if (inDrawer) Navigator.pop(context);
+            },
+            onLongPress: () async {
+              final f = await SmartFolder.edit(context, _smart[i]);
+              if (f == null) return;
+              _smart[i] = f;
+              await SmartFolder.save(_smart);
+              setState(() {});
+            },
+          ),
         ListTile(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          leading: const Icon(Icons.manage_search),
-          title: const Text('Chiedi ai tuoi file'),
-          subtitle: const Text('L\'AI risponde da quaderni e documenti'),
-          onTap: () {
-            if (inDrawer) Navigator.pop(context);
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AskFolioScreen()));
-          },
-        ),
-        ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          leading: const Icon(Icons.translate),
-          title: const Text('Vocabolario tedesco'),
-          subtitle: const Text('Ripasso, pronuncia e quiz'),
-          onTap: () {
-            if (inDrawer) Navigator.pop(context);
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VocabScreen()));
-          },
-        ),
-        ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          leading: const Icon(Icons.settings_remote_outlined),
-          title: const Text('Telecomando'),
-          subtitle: const Text('Guida una presentazione dal telefono'),
-          onTap: () {
-            if (inDrawer) Navigator.pop(context);
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RemoteScreen()));
-          },
-        ),
-        ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          leading: const Icon(Icons.delete_outline),
-          title: const Text('Cestino'),
-          subtitle: const Text('Recupera i file eliminati (30 giorni)'),
+          leading: const Icon(Icons.create_new_folder_outlined),
+          title: const Text('Nuova cartella intelligente'),
           onTap: () async {
-            if (inDrawer) Navigator.pop(context);
-            if (await Trash.show(context)) _refresh();
+            final f = await SmartFolder.edit(context);
+            if (f == null) return;
+            _smart.add(f);
+            await SmartFolder.save(_smart);
+            setState(() {});
           },
         ),
-        ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          leading: const Icon(Icons.file_open_outlined),
-          title: const Text('Apri un file'),
-          subtitle: const Text('PDF, Word, Excel, PowerPoint, CSV'),
-          onTap: () {
-            if (inDrawer) Navigator.pop(context);
-            _importPdf();
-          },
+        const Divider(height: 28),
+        _tool(Icons.manage_search, 'Chiedi ai tuoi file', 'L\'AI risponde da quaderni e documenti', inDrawer, () => _push(const AskFolioScreen())),
+        _tool(Icons.translate, 'Vocabolario tedesco', 'Ripasso, pronuncia e quiz', inDrawer, () => _push(const VocabScreen())),
+        _tool(Icons.medical_information_outlined, 'Glossario medico', 'Italiano · tedesco · inglese', inDrawer, () => _push(const GlossaryScreen())),
+        _tool(Icons.checklist_rtl, 'Checklist operative', 'WHO, apparecchio, sequenza rapida, trasferimento', inDrawer, () => _push(const ChecklistScreen())),
+        _tool(Icons.record_voice_over_outlined, 'Interprete IT ⇄ DE', 'Frasi semplici con i pazienti', inDrawer, () => _push(const InterpreterScreen())),
+        _tool(Icons.monitor_heart_outlined, 'Tutor ECG ed EGA', 'Lettura guidata e calibro', inDrawer, () => _push(const TutorScreen())),
+        _tool(Icons.help_outline, 'Dubbi per il tutor', null, inDrawer, () => Doubts.screen(context)),
+        ExpansionTile(
+          leading: const Icon(Icons.handyman_outlined),
+          title: const Text('Altri strumenti'),
+          shape: const Border(),
+          children: [
+            _tool(Icons.calendar_month_outlined, 'Ripasso della settimana', 'Riepilogo dall\'AI', inDrawer, () => WeeklyReview.show(context)),
+            _tool(Icons.insights_outlined, 'Statistiche di studio', null, inDrawer, () => StudyStats.screen(context)),
+            _tool(Icons.event_note_outlined, 'Piano di studio per un esame', null, inDrawer, () async {
+              final id = await StudyPlan.create(context);
+              if (id != null) _open(id);
+            }),
+            _tool(Icons.calculate_outlined, 'Calcolatrice', null, inDrawer, () => QuickCalc.show(context)),
+            _tool(Icons.badge_outlined, 'Turni dal piano dell\'ospedale', 'Foto del piano turni', inDrawer, () async {
+              final id = await ShiftImport.run(context);
+              if (id != null) _open(id);
+            }),
+            _tool(Icons.receipt_long_outlined, 'Aggiungi uno scontrino', 'Ai rimborsi spese', inDrawer, () async {
+              final id = await MoreSheetTemplates.addReceipt(context);
+              if (id != null) _refresh();
+            }),
+            _tool(Icons.image_search_outlined, 'Trova un PDF da una foto', null, inDrawer, () => FindByPhoto.run(context)),
+            _tool(Icons.compare_outlined, 'Confronta due PDF', null, inDrawer, () => CompareScreen.pdfs(context)),
+            _tool(Icons.library_books_outlined, 'Zotero', 'Importa articoli tra le Fonti', inDrawer, () => Zotero.screen(context)),
+            _tool(Icons.ios_share, 'Esporta la bibliografia', 'RIS o BibTeX', inDrawer, () => Zotero.exportSources(context)),
+            _tool(Icons.style_outlined, 'Esporta flashcard per Anki', null, inDrawer, () => AnkiExport.run(context)),
+            _tool(Icons.content_paste_go, 'Appunti condivisi', 'Tra telefono e PC', inDrawer, () => SharedClipboard.show(context)),
+            _tool(Icons.archive_outlined, 'Esporta tutti i file', 'In un unico ZIP', inDrawer, () => ExportAll.run(context)),
+            _tool(Icons.content_copy_outlined, 'Trova i duplicati', null, inDrawer, () => Duplicates.show(context, _refresh)),
+            _tool(Icons.settings_remote_outlined, 'Telecomando', 'Guida una presentazione dal telefono', inDrawer, () => _push(const RemoteScreen())),
+          ],
         ),
+        ExpansionTile(
+          leading: const Icon(Icons.settings_outlined),
+          title: const Text('Impostazioni'),
+          shape: const Border(),
+          children: [
+            _tool(Icons.palette_outlined, 'Aspetto', 'Tema, testo, turno di notte', inDrawer, () => AppPrefs.showSheet(context)),
+            _tool(Icons.cloud_sync_outlined, 'Sincronizzazione', null, inDrawer, () => SyncStatusSheet.show(context)),
+            _tool(Icons.system_update_outlined, 'Cerca aggiornamenti', null, inDrawer, () => AppUpdater.check(context)),
+            if (Platform.isWindows) _tool(Icons.folder_copy_outlined, 'Backup anche sul PC', 'Ogni settimana in una cartella', inDrawer, () => PcBackup.choose(context)),
+            _tool(Icons.draw_outlined, 'Penna e scrittura', 'Lingua della grafia, pressione', inDrawer, () => PenSettings.show(context)),
+            _tool(Icons.keyboard_outlined, 'Scorciatoie da tastiera', null, inDrawer, () => PenSettings.shortcuts(context)),
+          ],
+        ),
+        _tool(Icons.delete_outline, 'Cestino', 'Recupera i file eliminati (30 giorni)', inDrawer, () async {
+          if (await Trash.show(context)) _refresh();
+        }),
+        _tool(Icons.file_open_outlined, 'Apri un file', 'PDF, Word, Excel, PowerPoint, CSV', inDrawer, _importPdf),
       ],
     );
   }
+
+  Future<String?> _exportForShare(NotebookMeta m) async {
+    setState(() => _busy = true);
+    try {
+      final nb = await Storage.instance.load(m.id);
+      final dir = (await Storage.instance.dirOf(m.id)).path;
+      final tmp = (await getTemporaryDirectory()).path;
+      if (m.isDoc) {
+        final docx = '$tmp/${safeName(m.title)}.docx';
+        await WordDoc.write(await Storage.instance.loadDoc(m.id), dir, docx, header: nb.docHeader, footer: nb.docFooter);
+        return await DocxConverter.toPdf(docx, m.title);
+      }
+      if (m.isSheet) {
+        final wb = Workbook.fromJson(await Storage.instance.loadOffice(m.id));
+        final f = File('$tmp/${safeName(m.title)}.pdf');
+        await f.writeAsBytes(await wb.toPdf(wb.sheet));
+        return f.path;
+      }
+      if (m.isSlides) {
+        final f = File('$tmp/${safeName(m.title)}.pdf');
+        await f.writeAsBytes(await deckToPdf(Deck.fromJson(await Storage.instance.loadOffice(m.id)), dir));
+        return f.path;
+      }
+      final media = MediaCache(dir);
+      final p = await PdfExporter.export(nb, media: media);
+      media.dispose();
+      return p;
+    } catch (e) {
+      _snack('Non riesco a preparare il PDF: $e');
+      return null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  final Set<String> _selected = {};
+
+  void _toggleSel(String id) => setState(() => _selected.contains(id) ? _selected.remove(id) : _selected.add(id));
+
+  Future<void> _bulk(String op) async {
+    final ids = Set<String>.from(_selected);
+    if (ids.isEmpty) return;
+    switch (op) {
+      case 'move':
+        final f = await pickFrom(context, 'Sposta in', {'': 'Nessuna cartella', for (final x in _folders) x.id: x.name});
+        if (f == null) return;
+        for (final id in ids) {
+          await Storage.instance.moveToFolder(id, f);
+        }
+        break;
+      case 'tag':
+        final t = await askText(context, 'Etichetta da aggiungere', '');
+        if (t == null || t.trim().isEmpty) return;
+        for (final id in ids) {
+          final nb = await Storage.instance.load(id);
+          if (!nb.tags.contains(t.trim())) nb.tags.add(t.trim());
+          await Storage.instance.save(nb);
+        }
+        break;
+      case 'pin':
+        final cur = await Pinned.ids();
+        for (final id in ids) {
+          if (!cur.contains(id)) await Pinned.toggle(id);
+        }
+        _pinned = await Pinned.ids();
+        break;
+      case 'delete':
+        final ok = await confirmDialog(context, 'Eliminare ${ids.length} file?', 'Finiranno nel Cestino: potrai recuperarli per 30 giorni.');
+        if (!ok) return;
+        for (final id in ids) {
+          await Storage.instance.delete(id);
+        }
+        break;
+    }
+    setState(_selected.clear);
+    _refresh();
+  }
+
+  bool _isArchived(NotebookMeta m) =>
+      !_pinned.contains(m.id) && DateTime.now().millisecondsSinceEpoch - m.updated > 180 * 86400000;
+
+  Widget _tool(IconData icon, String title, String? sub, bool inDrawer, VoidCallback f) => ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: sub == null ? null : Text(sub),
+        onTap: () {
+          if (inDrawer) Navigator.pop(context);
+          f();
+        },
+      );
+
+  Future<void> _push(Widget w) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
+
+  List<SmartFolder> _smart = [];
+  List<String> _pinned = [];
 
   Future<void> _newForSection() async {
     switch (_section) {
@@ -1305,14 +1611,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final v = await pickFrom(context, 'Excel', {
           'new': 'Nuovo foglio vuoto',
           for (final e in SheetTemplates.names.entries) 't_${e.key}': 'Modello: ${e.value}',
+          for (final e in MoreSheetTemplates.names.entries) 'm_${e.key}': 'Modello: ${e.value}',
+          for (final e in ResearchTemplates.names.entries) 'r_${e.key}': 'Ricerca: ${e.value}',
           'photo': 'Da una foto di una tabella',
           'open': 'Apri un file Excel o CSV',
         });
         if (v == 'open') return _importPdf();
         if (v == null || !mounted) return;
+        if (v == 'r_screening') {
+          final id = await Screening.create(context);
+          if (id == null || !mounted) return;
+          _refresh();
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreeningScreen(notebookId: id)));
+          return;
+        }
         Workbook wb;
         var title = 'Foglio di calcolo';
-        if (v == 'photo') {
+        if (v.startsWith('m_')) {
+          wb = MoreSheetTemplates.build(v.substring(2));
+          title = MoreSheetTemplates.names[v.substring(2)]!;
+        } else if (v.startsWith('r_')) {
+          wb = ResearchTemplates.build(v.substring(2));
+          title = ResearchTemplates.names[v.substring(2)]!;
+        } else if (v == 'photo') {
           final rows = await TableFromPhoto.run(context);
           if (rows == null || rows.isEmpty || !mounted) return;
           wb = Workbook([rowsToSheet(rows, 'Tabella')]);
@@ -1329,8 +1650,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _open(nb.id);
         break;
       case 'slides':
-        final v = await pickFrom(context, 'PowerPoint', {'new': 'Nuova presentazione', 'open': 'Apri un file PowerPoint'});
+        final v = await pickFrom(context, 'PowerPoint', {'new': 'Nuova presentazione', 'pdf': 'Da un PDF (una pagina per diapositiva)', 'open': 'Apri un file PowerPoint'});
         if (v == 'open') return _importPdf();
+        if (v == 'pdf') {
+          final id = await PdfToSlides.run(context);
+          if (id != null) await _open(id);
+          return;
+        }
         if (v != 'new' || !mounted) return;
         final theme = await pickFrom(context, 'Tema', {for (var i = 0; i < slideThemes.length; i++) '$i': slideThemes[i].name});
         if (theme == null || !mounted) return;
@@ -1347,8 +1673,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _refresh();
         break;
       case 'doc':
-        final v = await pickFrom(context, 'Word', {'new': 'Nuovo documento', 'open': 'Apri un file Word'});
+        final v = await pickFrom(context, 'Word', {
+          'new': 'Nuovo documento',
+          for (final e in WordTemplates.names.entries) 'w_${e.key}': 'Modello: ${e.value}',
+          'open': 'Apri un file Word',
+        });
         if (v == 'open') return _importPdf();
+        if (v != null && v.startsWith('w_')) {
+          final id = await WordTemplates.create(context, v.substring(2));
+          if (id != null) await _open(id);
+          return;
+        }
         if (v != 'new' || !mounted) return;
         final n = await askText(context, 'Nuovo documento', 'Documento');
         if (n == null) return;
@@ -1553,7 +1888,22 @@ class _NotebookCard extends StatelessWidget {
     final isAgenda = meta.firstDate != 0;
 
     Widget cover;
-    if (meta.isSheet || meta.isSlides) {
+    final rp = Storage.instance.rootPathSync;
+    final coverFile = rp == null || meta.isOffice ? null : File('$rp/${meta.id}/copertina.jpg');
+    if (coverFile != null && coverFile.existsSync()) {
+      cover = Stack(fit: StackFit.expand, children: [
+        Image.file(coverFile, fit: BoxFit.cover, key: ValueKey(meta.updated)),
+        Align(
+          alignment: Alignment.bottomLeft,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(10, 18, 10, 10),
+            decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xCC000000)])),
+            child: Text(meta.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ]);
+    } else if (meta.isSheet || meta.isSlides) {
       final sheet = meta.isSheet;
       final col = Color(sheet ? 0xFF1D6F42 : 0xFFC43E1C);
       cover = Container(

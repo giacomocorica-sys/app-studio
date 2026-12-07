@@ -19,6 +19,8 @@ import 'package:share_plus/share_plus.dart';
 import 'models.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
+import 'more_features2.dart' show QrImage2;
+import 'search_index.dart';
 import 'slides_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
@@ -671,6 +673,67 @@ class _SlidesScreenState extends State<SlidesScreen> {
     await Share.shareXFiles([XFile(out)]);
   }
 
+  Future<void> _insertQr() async {
+    final t = await askText(context, 'Codice QR', '', hint: 'Link o testo, es. il link di sola lettura della presentazione');
+    if (t == null || t.trim().isEmpty) return;
+    final png = await QrImage2.png(t.trim());
+    if (png == null) return;
+    final name = 'qr_${newId()}.png';
+    await File('$_dir/$name').writeAsBytes(png);
+    final img = await decodeImageFromList(png);
+    _images[name] = img;
+    final sz = _deck!.h * 0.5;
+    final it = SlideItem(id: newId(), kind: 'image', x: (_deck!.w - sz) / 2, y: (_deck!.h - sz) / 2, w: sz, h: sz, file: name);
+    _mutate(() {
+      _slide.items.add(it);
+      _deck!.media.add(name);
+    });
+    setState(() => _sel = it.id);
+  }
+
+  Future<void> _slidesFromFile() async {
+    final all = (await Storage.instance.list()).where((m) => !m.isSlides && !m.isSheet && !m.locked).toList();
+    if (!mounted) return;
+    final m = await showModalBottomSheet<NotebookMeta>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        builder: (_, sc) => ListView(controller: sc, children: [
+          const ListTile(title: Text('Da quale file?', style: TextStyle(fontWeight: FontWeight.w700))),
+          for (final x in all) ListTile(leading: Icon(x.isDoc ? Icons.description_outlined : Icons.menu_book_outlined), title: Text(x.title), onTap: () => Navigator.pop(ctx, x)),
+        ]),
+      ),
+    );
+    if (m == null || !mounted) return;
+    final out = await withProgress(context, 'Preparo le diapositive…', () async {
+      var text = m.isDoc
+          ? (await Storage.instance.loadDoc(m.id)).map((op) => (op as Map)['insert']).whereType<String>().join()
+          : (await SearchIndex.texts(m.id)).values.join('\n');
+      if (text.length > 40000) text = text.substring(0, 40000);
+      return AiQuick.ask('Crei presentazioni chiare e accurate in italiano a partire da un testo. Rispondi SOLO in JSON.',
+          'Trasforma il testo in una presentazione (8-15 diapositive). Formato: [{"titolo": "...", "punti": ["..."], "note": "cosa dire"}]. '
+              'Massimo 5 punti brevi per diapositiva, niente invenzioni.\n\n$text');
+    });
+    if (out == null || !mounted) return;
+    try {
+      final json = jsonDecode(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1)) as List;
+      _mutate(() {
+        for (final s in json) {
+          final mm = s as Map;
+          final slide = _deck!.newSlide('content');
+          slide.items[0].text = '${mm['titolo'] ?? ''}';
+          slide.items[1].text = ((mm['punti'] as List?) ?? []).join('\n');
+          slide.notes = '${mm['note'] ?? ''}';
+          _deck!.slides.add(slide);
+        }
+      });
+      _snack('${json.length} diapositive aggiunte in fondo, con le note del relatore');
+    } catch (_) {
+      _snack('Non sono riuscito a creare le diapositive, riprova');
+    }
+  }
+
   Future<void> _aiSlides() async {
     final q = await askText(context, 'Crea diapositive con l\'AI', '', hint: 'Argomento, es. "Gestione della via aerea difficile, 6 slide"');
     if (q == null || q.trim().isEmpty || !mounted) return;
@@ -916,6 +979,8 @@ class _SlidesScreenState extends State<SlidesScreen> {
           b(Icons.category_outlined, 'Forma', _addShape, label: 'Forma'),
           b(Icons.image_outlined, 'Immagine', _insertImage, label: 'Immagine'),
           b(Icons.auto_awesome, 'Diapositive con l\'AI', _aiSlides, label: 'AI'),
+          b(Icons.article_outlined, 'Diapositive da un documento o quaderno', _slidesFromFile, label: 'Da un file'),
+          b(Icons.qr_code_2, 'Codice QR', _insertQr, label: 'QR'),
         ],
       2 => [
           b(Icons.auto_awesome_motion, 'Animazione: compare al clic', () => _itemStyle((x) {

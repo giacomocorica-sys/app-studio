@@ -16,6 +16,9 @@ import 'office_common.dart';
 import 'office_extras.dart';
 import 'equations.dart';
 import 'folio_plus.dart' show FolioLink;
+import 'more_features.dart' show Doubts;
+import 'more_features2.dart' show CompareScreen;
+import 'study_hospital.dart' show ExplainSimple, WritingAssist, Deadlines;
 import 'forms_screen.dart' show SignaturePad;
 import 'extras.dart' show Dictation;
 import 'package:url_launcher/url_launcher.dart';
@@ -477,6 +480,34 @@ class _DocScreenState extends State<DocScreen> {
                 case 'cite':
                   await Bibliography.cite(context, c);
                   break;
+                case 'assist':
+                case 'explain':
+                case 'doubt':
+                  final sel = c.selection;
+                  final plain = c.document.toPlainText();
+                  final a = sel.start.clamp(0, plain.length), b = sel.end.clamp(0, plain.length);
+                  final t = sel.isCollapsed ? '' : plain.substring(a, b);
+                  if (v == 'doubt') {
+                    await Doubts.add(context, text: t, where: nb.title, nbId: nb.id);
+                    break;
+                  }
+                  if (t.trim().isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seleziona prima il testo')));
+                    break;
+                  }
+                  if (v == 'explain') {
+                    await ExplainSimple.show(context, t);
+                    break;
+                  }
+                  final out = await WritingAssist.run(context, t);
+                  if (out != null) c.replaceText(a, b - a, out, TextSelection.collapsed(offset: a + out.length));
+                  break;
+                case 'compare':
+                  await CompareScreen.docs(context, nb.id, c.document.toPlainText());
+                  break;
+                case 'deadlines':
+                  await Deadlines.scan(context, c.document.toPlainText());
+                  break;
                 case 'comment':
                   await DocComments.add(context, nb, c, _saveNow);
                   setState(() {});
@@ -504,11 +535,16 @@ class _DocScreenState extends State<DocScreen> {
               }
             },
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'assist', child: ListTile(leading: Icon(Icons.auto_fix_high), title: Text('Assistente di scrittura (sul testo selezionato)'))),
+              const PopupMenuItem(value: 'explain', child: ListTile(leading: Icon(Icons.lightbulb_outline), title: Text('Spiegamelo semplice'))),
               const PopupMenuItem(value: 'cite', child: ListTile(leading: Icon(Icons.format_quote_outlined), title: Text('Inserisci citazione (DOI/PMID)'))),
               const PopupMenuItem(value: 'comment', child: ListTile(leading: Icon(Icons.add_comment_outlined), title: Text('Commenta il testo selezionato'))),
               PopupMenuItem(value: 'comments', child: ListTile(leading: const Icon(Icons.forum_outlined), title: Text('Commenti (${_nb?.comments.length ?? 0})'))),
               const PopupMenuItem(value: 'rev', child: ListTile(leading: Icon(Icons.track_changes), title: Text('Revisione: modifiche tracciate'))),
               const PopupMenuItem(value: 'word', child: ListTile(leading: Icon(Icons.translate), title: Text('Traduci la parola selezionata'))),
+              const PopupMenuItem(value: 'compare', child: ListTile(leading: Icon(Icons.compare_outlined), title: Text('Confronta con un altro documento'))),
+              const PopupMenuItem(value: 'deadlines', child: ListTile(leading: Icon(Icons.alarm_add_outlined), title: Text('Trova scadenze e crea promemoria'))),
+              const PopupMenuItem(value: 'doubt', child: ListTile(leading: Icon(Icons.help_outline), title: Text('Aggiungi un dubbio per il tutor'))),
             ],
           ),
           PopupMenuButton<String>(

@@ -12,14 +12,19 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
     private var pending: String? = null
     private var encoder: VideoEncoder? = null
@@ -36,6 +41,37 @@ class MainActivity : FlutterActivity() {
                 pending = null
             } else {
                 result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/install").setMethodCallHandler { call, result ->
+            try {
+                val f = File(call.argument<String>("path")!!)
+                val uri: Uri = FileProvider.getUriForFile(this, "it.corica.app_studio.folio.files", f)
+                val i = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(i)
+                result.success(true)
+            } catch (e: Exception) {
+                result.error("install", e.toString(), null)
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/widget").setMethodCallHandler { call, result ->
+            try {
+                getSharedPreferences("folio_widget", Context.MODE_PRIVATE).edit().putString("info", call.argument<String>("text") ?: "").apply()
+                val mgr = AppWidgetManager.getInstance(this)
+                val ids = mgr.getAppWidgetIds(ComponentName(this, QuickWidget::class.java))
+                if (ids.isNotEmpty()) {
+                    val upd = Intent(this, QuickWidget::class.java).apply {
+                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                    }
+                    sendBroadcast(upd)
+                }
+                result.success(true)
+            } catch (e: Exception) {
+                result.error("widget", e.toString(), null)
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/print").setMethodCallHandler { call, result ->

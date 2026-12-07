@@ -13,6 +13,7 @@ import 'ai.dart';
 import 'media_cache.dart';
 import 'models.dart';
 import 'office_extras.dart' show WinNative;
+import 'more_features.dart' show PenSettings;
 import 'storage.dart';
 
 /// Indice di ricerca: testo dei PDF, caselle di testo, scrittura a mano
@@ -147,11 +148,12 @@ class SearchIndex {
   static Future<ink.DigitalInkRecognizer?> recognizer() async {
     try {
       final mm = ink.DigitalInkRecognizerModelManager();
-      if (!await mm.isModelDownloaded('it')) {
-        final ok = await mm.downloadModel('it', isWifiRequired: false);
+      final lang = PenSettings.mlkitLang;
+      if (!await mm.isModelDownloaded(lang)) {
+        final ok = await mm.downloadModel(lang, isWifiRequired: false);
         if (!ok) return null;
       }
-      return ink.DigitalInkRecognizer(languageCode: 'it');
+      return ink.DigitalInkRecognizer(languageCode: lang);
     } catch (_) {
       return null;
     }

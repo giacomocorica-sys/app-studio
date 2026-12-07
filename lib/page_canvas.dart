@@ -10,8 +10,13 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
 import 'extras.dart';
-import 'office_extras.dart' show WordHelp, ocrWordAt;
-import 'folio_plus.dart' show FolioLink;
+import 'office_extras.dart' show WordHelp, ocrWordAt, rowsToSheet;
+import 'folio_plus.dart' show FolioLink, FolioOpen;
+import 'more_features.dart' show PenSettings;
+import 'more_features2.dart' show HandTable;
+import 'study_hospital.dart' show Deadlines;
+import 'sheet_model.dart' show Workbook;
+import 'storage.dart';
 import 'shapes.dart';
 import 'smart_ink.dart';
 import 'templates.dart';
@@ -180,7 +185,8 @@ class _PageCanvasState extends State<PageCanvas> {
     if (!isStylus) return 0.5;
     final range = e.pressureMax - e.pressureMin;
     final v = range > 0 ? (e.pressure - e.pressureMin) / range : e.pressure;
-    return v.clamp(0.0, 1.0);
+    final g = PenSettings.gamma;
+    return g == 1.0 ? v.clamp(0.0, 1.0) : math.pow(v.clamp(0.0, 1.0), g).toDouble();
   }
 
   Offset _pagePos(Offset local) => local * _toPage;
@@ -1153,6 +1159,51 @@ class _PageCanvasState extends State<PageCanvas> {
     _clearSelection();
   }
 
+  Future<void> _tableSelection() async {
+    final strokes = page.strokes.where((s) => _selStrokes.contains(s.id)).toList();
+    final rows = await withProgress(context, 'Leggo la tabella…', () => HandTable.read(strokes, page, widget.media));
+    if (!mounted) return;
+    if (rows == null || rows.isEmpty) {
+      _snack('Non trovo una griglia: disegna linee orizzontali e verticali ben dritte attorno alle celle');
+      return;
+    }
+    final nb = await Storage.instance.createOffice('sheet', 'Tabella da ${ctl.notebook.title}', Workbook([rowsToSheet(rows, 'Tabella')]).toJson(),
+        folder: ctl.notebook.folder);
+    _clearSelection();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Creato il foglio Excel con ${rows.length} righe'),
+      action: SnackBarAction(label: 'Apri', onPressed: () => FolioOpen.open(context, nb.id)),
+    ));
+  }
+
+  Future<void> _eventSelection() async {
+    final strokes = page.strokes.where((s) => _selStrokes.contains(s.id)).toList();
+    final text = await withProgress(context, 'Leggo la data…', () => SmartInk.readHandwriting(strokes, page, widget.media));
+    if (text == null || !mounted) return;
+    final found = Deadlines.find(text.replaceAll('\n', ' '));
+    var when = found.isEmpty ? null : found.first.$2;
+    final tm = RegExp(r'(\d{1,2})[:.](\d{2})').firstMatch(text);
+    if (when != null && tm != null) when = DateTime(when.year, when.month, when.day, int.parse(tm.group(1)!), int.parse(tm.group(2)!));
+    when ??= await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime.now().subtract(const Duration(days: 1)), lastDate: DateTime.now().add(const Duration(days: 730)));
+    if (when == null || !mounted) return;
+    final title = await showDialog<String>(context: context, builder: (ctx) {
+      final c = TextEditingController(text: text.replaceAll('\n', ' ').trim());
+      return AlertDialog(
+        title: Text('Evento del ${when!.day}/${when.month}/${when.year}${when.hour > 0 ? ' alle ${when.hour}:${when.minute.toString().padLeft(2, '0')}' : ''}'),
+        content: TextField(controller: c, decoration: const InputDecoration(labelText: 'Titolo')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Crea')),
+        ],
+      );
+    });
+    if (title == null) return;
+    final ok = await StudyReminder.addEvent(title, when, when.add(const Duration(hours: 1)), allDay: when.hour == 0, notes: 'Da ${ctl.notebook.title}');
+    _snack(ok ? 'Evento aggiunto al calendario' : 'Calendario disponibile solo su Android (con il permesso)');
+    _clearSelection();
+  }
+
   Future<void> _mathSelection() async {
     final b = _selBounds;
     if (b == null) return;
@@ -1914,6 +1965,16 @@ class _PageCanvasState extends State<PageCanvas> {
                               tooltip: 'Collega a una pagina',
                               icon: const Icon(Icons.link_rounded),
                               onPressed: _linkSelection),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Tabella disegnata a mano → Excel',
+                                icon: const Icon(Icons.table_chart_outlined),
+                                onPressed: _tableSelection),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Data scritta a mano → evento nel calendario',
+                                icon: const Icon(Icons.event_available_outlined),
+                                onPressed: _eventSelection),
                           if (_selStrokes.isNotEmpty)
                             IconButton(
                                 tooltip: 'Matematica: riconosci e risolvi',

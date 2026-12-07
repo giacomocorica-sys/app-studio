@@ -70,11 +70,15 @@ class SyncService extends ChangeNotifier {
 
   bool get signedIn => _uid != null;
   String get device => _device;
+  int get pendingCount => _pending.length;
+  drive.DriveApi? get driveApi => _drive;
   String get displayName => FirebaseAuth.instance.currentUser?.displayName ?? 'Io';
 
   /// Documento usato dal telecomando delle presentazioni.
   DocumentReference<Map<String, dynamic>> remoteDoc() => _user.collection('meta').doc('remote');
   DocumentReference<Map<String, dynamic>> userMeta(String name) => _user.collection('meta').doc(name);
+  CollectionReference<Map<String, dynamic>> sharedChat(String code) => _shared(code).collection('chat');
+  String get uid => _uid ?? '';
 
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   DocumentReference<Map<String, dynamic>> get _user => _db.collection('users').doc(_uid);

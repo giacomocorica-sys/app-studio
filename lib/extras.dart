@@ -726,6 +726,73 @@ class StudyReminder {
     return true;
   }
 
+  /// Promemoria singolo (scadenze trovate nelle note).
+  static Future<bool> once(int id, String title, String body, DateTime at) async {
+    if (!Platform.isAndroid) return false;
+    await _ensure();
+    final ok = await _n.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
+    if (ok == false) return false;
+    if (!at.isAfter(DateTime.now())) return false;
+    await _n.zonedSchedule(
+      id,
+      title,
+      body,
+      tz.TZDateTime.from(at, tz.UTC),
+      const NotificationDetails(
+        android: AndroidNotificationDetails('scadenze', 'Scadenze dalle note', channelDescription: 'Promemoria trovati nelle note'),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+    );
+    return true;
+  }
+
+  /// Aggiunge un evento al calendario del telefono.
+  static Future<bool> addEvent(String title, DateTime start, DateTime end, {bool allDay = false, String notes = ''}) async {
+    if (!Platform.isAndroid) return false;
+    final plugin = DeviceCalendarPlugin();
+    var perm = await plugin.hasPermissions();
+    if (!(perm.data ?? false)) {
+      perm = await plugin.requestPermissions();
+      if (!(perm.data ?? false)) return false;
+    }
+    final cals = ((await plugin.retrieveCalendars()).data ?? []).where((c) => c.isReadOnly != true && c.id != null).toList();
+    if (cals.isEmpty) return false;
+    final cal = cals.firstWhere((c) => c.isDefault == true, orElse: () => cals.first);
+    final loc = tz.UTC;
+    final ev = Event(cal.id,
+        title: title,
+        description: notes,
+        start: tz.TZDateTime.from(start, loc),
+        end: tz.TZDateTime.from(end, loc),
+        allDay: allDay);
+    final r = await plugin.createOrUpdateEvent(ev);
+    return r?.isSuccess ?? false;
+  }
+
+  /// Eventi di oggi dal calendario del telefono.
+  static Future<List<(String, DateTime)>> todayEvents() async {
+    if (!Platform.isAndroid) return [];
+    final plugin = DeviceCalendarPlugin();
+    var perm = await plugin.hasPermissions();
+    if (!(perm.data ?? false)) {
+      perm = await plugin.requestPermissions();
+      if (!(perm.data ?? false)) return [];
+    }
+    final now = DateTime.now();
+    final s = DateTime(now.year, now.month, now.day), e = s.add(const Duration(days: 1));
+    final out = <(String, DateTime)>[];
+    for (final c in (await plugin.retrieveCalendars()).data ?? <Calendar>[]) {
+      if (c.id == null) continue;
+      final res = await plugin.retrieveEvents(c.id, RetrieveEventsParams(startDate: s, endDate: e));
+      for (final ev in res.data ?? <Event>[]) {
+        if (ev.start != null) out.add((ev.title ?? 'Evento', ev.start!.toLocal()));
+      }
+    }
+    out.sort((a, b) => a.$2.compareTo(b.$2));
+    return out;
+  }
+
   static Future<void> disable() async {
     if (Platform.isAndroid) {
       await _ensure();

@@ -27,6 +27,8 @@ class QuickWidget : AppWidgetProvider() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             v.setOnClickPendingIntent(R.id.w_lib, PendingIntent.getActivity(context, 3, lib, flags))
+            val info = context.getSharedPreferences("folio_widget", Context.MODE_PRIVATE).getString("info", "") ?: ""
+            if (info.isNotEmpty()) v.setTextViewText(R.id.w_lib, info)
             manager.updateAppWidget(id, v)
         }
     }

@@ -1,7 +1,7 @@
 name: app_studio
 description: Folio - quaderni, PDF e annotazioni a mano per Android.
 publish_to: 'none'
-version: 2.9.0+32
+version: 3.0.0+33
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -26,6 +26,9 @@ dependencies:
   http: ^1.2.2
   record: 5.1.2
   flutter_math_fork: 0.7.2
+  local_auth: 2.3.0
+  qr: 3.0.2
+  package_info_plus: 8.0.2
   audioplayers: ^6.1.0
   firebase_core: ^3.6.0
   firebase_auth: ^5.3.1
@@ -61,6 +64,11 @@ flutter:
     - family: Fraunces
       fonts:
         - asset: assets/fonts/Fraunces.ttf
+    - family: Atkinson
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegible-Regular.ttf
+        - asset: assets/fonts/AtkinsonHyperlegible-Bold.ttf
+          weight: 700
 
 dependency_overrides:
   flutter_keyboard_visibility_temp_fork: 0.1.1
