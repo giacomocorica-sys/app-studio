@@ -424,7 +424,7 @@ class ExplainSimple {
             'Spiegami in modo semplice questo passaggio, con un esempio clinico concreto e, se utile, un\'analogia. '
                 'Poi elenca 2-3 punti chiave da ricordare.\n\n"$text"'));
     if (out == null || !context.mounted) return;
-    await showTextResult(context, title: 'Spiegazione', text: out);
+    await showTextResult(context, title: 'Spiegazione', text: out, actions: const {});
   }
 }
 
@@ -507,7 +507,7 @@ class _TutorScreenState extends State<TutorScreen> {
                 'Per ogni passo spiega come lo hai valutato. Alla fine fai 2 domande di verifica. '
                 'Se l\'immagine non è leggibile, dillo.',
             png: png));
-    if (out != null && mounted) await showTextResult(context, title: 'Lettura guidata dell\'ECG', text: out);
+    if (out != null && mounted) await showTextResult(context, title: 'Lettura guidata dell\'ECG', text: out, actions: const {});
   }
 
   @override
@@ -1655,7 +1655,7 @@ class WeeklyReview {
           'Ecco il materiale su cui ho lavorato questa settimana. Fai: 1) cosa ho studiato (per argomento), 2) concetti chiave da ripassare, '
               '3) lacune o punti aperti, 4) un piano breve per la prossima settimana.\n\n$b');
     });
-    if (out != null && context.mounted) await showTextResult(context, title: 'La tua settimana', text: out);
+    if (out != null && context.mounted) await showTextResult(context, title: 'La tua settimana', text: out, actions: const {});
   }
 }
 
@@ -1862,7 +1862,7 @@ class _ChatState extends State<_Chat> {
                   itemCount: docs.length,
                   itemBuilder: (_, i) {
                     final m = docs[i].data();
-                    final mine = m['uid'] == SyncService.instance.uid;
+                    final mine = m['uid'] == (SyncService.instance.uid ?? '');
                     return Align(
                       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
@@ -1895,7 +1895,7 @@ class _ChatState extends State<_Chat> {
                     final t = _c.text.trim();
                     if (t.isEmpty) return;
                     _c.clear();
-                    await col.add({'t': t, 'name': SyncService.instance.displayName, 'uid': SyncService.instance.uid, 'where': widget.where, 'ts': DateTime.now().millisecondsSinceEpoch});
+                    await col.add({'t': t, 'name': SyncService.instance.displayName, 'uid': (SyncService.instance.uid ?? ''), 'where': widget.where, 'ts': DateTime.now().millisecondsSinceEpoch});
                   },
                 ),
               ]),

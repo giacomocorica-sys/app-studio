@@ -78,7 +78,6 @@ class SyncService extends ChangeNotifier {
   DocumentReference<Map<String, dynamic>> remoteDoc() => _user.collection('meta').doc('remote');
   DocumentReference<Map<String, dynamic>> userMeta(String name) => _user.collection('meta').doc(name);
   CollectionReference<Map<String, dynamic>> sharedChat(String code) => _shared(code).collection('chat');
-  String get uid => _uid ?? '';
 
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   DocumentReference<Map<String, dynamic>> get _user => _db.collection('users').doc(_uid);

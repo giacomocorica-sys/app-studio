@@ -2203,7 +2203,7 @@ class _EditorScreenState extends State<EditorScreen> {
   void _voiceBookmark() {
     final ctl = _ctl!;
     final page = _currentPage;
-    final s = DateTime.now().difference(_recStart!).inSeconds;
+    final s = (DateTime.now().millisecondsSinceEpoch - _recStart!) ~/ 1000;
     final n = page.items.where((i) => i.id.startsWith('mark_')).length;
     ctl.addItem(
         page,
