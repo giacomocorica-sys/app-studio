@@ -32,6 +32,8 @@ import 'search_index.dart';
 import 'smart_ink.dart';
 import 'doc_screen.dart';
 import 'extras.dart';
+import 'office_common.dart' show printPdf;
+import 'office_extras.dart' show PresenceBar;
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -278,6 +280,7 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ),
         actions: [
+          if (nb.isShared) PresenceBar(nb: nb, where: () => 'Pagina ${_current + 1}'),
           IconButton(
             tooltip: 'Annulla',
             icon: const Icon(Icons.undo),
@@ -317,6 +320,7 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(value: 'pages', child: Text('Pagine…')),
               const PopupMenuItem(
                   value: 'export', child: Text('Esporta / condividi PDF')),
+              const PopupMenuItem(value: 'print', child: Text('Stampa')),
               const PopupMenuItem(
                   value: 'claude', child: Text('Invia a Claude')),
               if (nb.pages.any((p) => p.isPdf))
@@ -678,6 +682,16 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'export':
         await _export(forClaude: false);
+        break;
+      case 'print':
+        setState(() => _busy = true);
+        try {
+          await ctl.saveNow();
+          final path = await PdfExporter.export(ctl.notebook, media: _media, flatten: false);
+          if (mounted) await printPdf(context, path, ctl.notebook.title);
+        } finally {
+          if (mounted) setState(() => _busy = false);
+        }
         break;
       case 'claude':
         await _export(forClaude: true);

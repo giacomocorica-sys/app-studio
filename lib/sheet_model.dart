@@ -10,6 +10,7 @@ import 'package:flutter/painting.dart' show Color, Rect;
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import 'formulas.dart';
+import 'xlsx_extras.dart';
 
 class CellStyleData {
   CellStyleData({
@@ -631,7 +632,7 @@ class Workbook {
         final idx = xl.CellIndex.indexByColumnRow(columnIndex: p.$1, rowIndex: p.$2);
         xl.CellValue? v;
         if (cell.raw.startsWith('=')) {
-          v = xl.FormulaCellValue(cell.raw.substring(1));
+          v = xl.FormulaCellValue(normalizeFormula(cell.raw).substring(1));
         } else {
           final lit = literal(cell.raw);
           if (lit is double) {
@@ -682,7 +683,7 @@ class Workbook {
       s.colW.forEach((c, w) => t.setColumnWidth(c, w / 7));
     }
     ex.setDefaultSheet(sheets[active.clamp(0, sheets.length - 1)].name);
-    return ex.save() ?? [];
+    return addXlsxExtras(ex.save() ?? [], this);
   }
 
   String toCsv(SheetData s) {

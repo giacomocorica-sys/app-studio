@@ -788,13 +788,19 @@ class _FlashcardTabState extends State<_FlashcardTab> with AutomaticKeepAliveCli
 // Quiz
 
 class _QuizQ {
-  _QuizQ(this.q, this.options, this.correct, this.explanation, this.page);
+  _QuizQ(this.q, this.options, this.correct, this.explanation, this.page, {this.topic = ''});
   final String q;
   final List<String> options;
   final int correct;
   final String explanation;
   final int page;
+  final String topic;
   int? chosen;
+
+  Map<String, dynamic> toJson() => {'q': q, 'o': options, 'c': correct, 'e': explanation, 'p': page, 't': topic};
+  factory _QuizQ.fromJson(Map j) => _QuizQ('${j['q']}', ((j['o'] as List?) ?? []).map((x) => '$x').toList(), (j['c'] as num?)?.toInt() ?? 0,
+      '${j['e'] ?? ''}', (j['p'] as num?)?.toInt() ?? 0,
+      topic: '${j['t'] ?? ''}');
 }
 
 class _QuizTab extends StatefulWidget {
@@ -809,9 +815,71 @@ class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
   List<_QuizQ> _qs = [];
   bool _busy = false;
   String? _err;
+  int _count = 10;
+  String _level = 'intermedio';
+  bool _exam = false; // esame: risposte e correzione solo alla consegna
+  bool _submitted = false;
+  bool _saved = false;
+  DateTime? _start;
+  Timer? _timer;
+  List<Map<String, dynamic>> _history = [];
+  List<Map<String, dynamic>> _wrong = [];
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<File> _statsFile() async =>
+      File('${(await Storage.instance.dirOf(widget.state.widget.ctl.notebook.id)).path}/quiz_stats.json');
+
+  Future<void> _loadStats() async {
+    try {
+      final f = await _statsFile();
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString()) as Map;
+      if (!mounted) return;
+      setState(() {
+        _history = ((j['h'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        _wrong = ((j['w'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveStats() async {
+    final f = await _statsFile();
+    await f.writeAsString(jsonEncode({'h': _history, 'w': _wrong}));
+  }
+
+  void _begin(List<_QuizQ> qs) {
+    _timer?.cancel();
+    setState(() {
+      _qs = qs;
+      _submitted = false;
+      _saved = false;
+      _start = DateTime.now();
+    });
+    if (_exam) _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_remaining <= Duration.zero && !_submitted) {
+        _submit();
+      } else {
+        setState(() {});
+      }
+    });
+  }
+
+  Duration get _remaining => _start == null ? Duration.zero : Duration(minutes: _qs.length) - DateTime.now().difference(_start!);
 
   Future<void> _generate() async {
     setState(() {
@@ -829,26 +897,16 @@ class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
             'parts': [
               ...mat,
               {
-                'text':
-                    'Crea un quiz di 8 domande a scelta multipla sul materiale. Rispondi SOLO con un array JSON di oggetti {"q": domanda, "o": [4 opzioni], "c": indice della corretta da 0 a 3, "e": spiegazione breve, "p": pagina}.'
+                'text': 'Crea un quiz di $_count domande a scelta multipla, livello $_level, sul materiale, coprendo argomenti diversi. '
+                    'Rispondi SOLO con un array JSON di oggetti {"q": domanda, "o": [4 opzioni], "c": indice della corretta da 0 a 3, '
+                    '"e": spiegazione breve, "p": pagina, "t": argomento in 1-3 parole}.'
               }
             ]
           }
         ],
       );
       final l = jsonDecode(_cleanJson(a)) as List;
-      setState(() {
-        _qs = [
-          for (final e in l)
-            _QuizQ(
-              '${(e as Map)['q']}',
-              ((e['o'] as List?) ?? []).map((x) => '$x').toList(),
-              (e['c'] as num?)?.toInt() ?? 0,
-              '${e['e'] ?? ''}',
-              (e['p'] as num?)?.toInt() ?? 0,
-            )
-        ].where((q) => q.options.length >= 2).toList();
-      });
+      _begin([for (final e in l) _QuizQ.fromJson(e as Map)].where((q) => q.options.length >= 2).toList());
     } catch (e) {
       setState(() => _err = '$e');
     } finally {
@@ -856,34 +914,211 @@ class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
     }
   }
 
+  void _retryWrong() {
+    final qs = (_wrong.toList()..shuffle()).take(_count).map((e) => _QuizQ.fromJson(e)).toList();
+    if (qs.isEmpty) return;
+    _begin(qs);
+  }
+
+  void _answer(_QuizQ q, int k) {
+    setState(() => q.chosen = k);
+    if (!_exam && _qs.every((x) => x.chosen != null)) _submit();
+  }
+
+  Future<void> _submit() async {
+    _timer?.cancel();
+    if (_saved) return;
+    setState(() => _submitted = true);
+    _saved = true;
+    final topics = <String, List<int>>{};
+    for (final q in _qs) {
+      final t = q.topic.isEmpty ? 'Generale' : q.topic;
+      final v = topics[t] ??= [0, 0];
+      if (q.chosen == q.correct) v[0]++;
+      v[1]++;
+      final key = q.q;
+      if (q.chosen == q.correct) {
+        _wrong.removeWhere((w) => w['q'] == key);
+      } else if (!_wrong.any((w) => w['q'] == key)) {
+        _wrong.add(q.toJson());
+      }
+    }
+    if (_wrong.length > 300) _wrong = _wrong.sublist(_wrong.length - 300);
+    _history.add({
+      'ts': DateTime.now().millisecondsSinceEpoch,
+      'n': _qs.length,
+      'r': _qs.where((q) => q.chosen == q.correct).length,
+      'ex': _exam,
+      'tp': topics,
+    });
+    await _saveStats();
+    if (mounted) setState(() {});
+  }
+
+  Map<String, List<int>> get _topicTotals {
+    final out = <String, List<int>>{};
+    for (final h in _history) {
+      ((h['tp'] as Map?) ?? {}).forEach((k, v) {
+        final l = v as List;
+        final t = out['$k'] ??= [0, 0];
+        t[0] += (l[0] as num).toInt();
+        t[1] += (l[1] as num).toInt();
+      });
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final th = Theme.of(context);
     final answered = _qs.where((q) => q.chosen != null).length;
     final right = _qs.where((q) => q.chosen == q.correct).length;
+    final showResults = _submitted || !_exam;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        FilledButton.icon(
-          onPressed: _busy ? null : _generate,
-          icon: const Icon(Icons.auto_awesome),
-          label: Text(_busy ? 'Preparo il quiz…' : (_qs.isEmpty ? 'Crea quiz' : 'Nuovo quiz')),
-        ),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Ripasso'), icon: Icon(Icons.school_outlined)),
+              ButtonSegment(value: true, label: Text('Esame'), icon: Icon(Icons.timer_outlined)),
+            ],
+            selected: {_exam},
+            onSelectionChanged: (v) => setState(() => _exam = v.first),
+          ),
+          DropdownButton<int>(
+            value: _count,
+            items: [for (final n in [5, 10, 20, 30]) DropdownMenuItem(value: n, child: Text('$n domande'))],
+            onChanged: (v) => setState(() => _count = v ?? 10),
+          ),
+          DropdownButton<String>(
+            value: _level,
+            items: [for (final l in ['base', 'intermedio', 'avanzato']) DropdownMenuItem(value: l, child: Text(l[0].toUpperCase() + l.substring(1)))],
+            onChanged: (v) => setState(() => _level = v ?? 'intermedio'),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _generate,
+              icon: const Icon(Icons.auto_awesome),
+              label: Text(_busy ? 'Preparo il quiz…' : (_qs.isEmpty ? 'Crea quiz' : 'Nuovo quiz')),
+            ),
+          ),
+          if (_wrong.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            OutlinedButton.icon(onPressed: _busy ? null : _retryWrong, icon: const Icon(Icons.replay), label: Text('Errori (${_wrong.length})')),
+          ],
+        ]),
         if (_busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
         if (_err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text('⚠️ $_err')),
+        if (_qs.isEmpty && _history.isNotEmpty) _stats(th),
         if (_qs.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text('Risposte giuste: $right su $answered (${_qs.length} domande)',
-                style: Theme.of(context).textTheme.titleMedium),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                    showResults
+                        ? 'Risposte giuste: $right su $answered (${_qs.length} domande)'
+                        : 'Risposte date: $answered su ${_qs.length}',
+                    style: th.textTheme.titleMedium),
+              ),
+              if (_exam && !_submitted)
+                Text(
+                    '${_remaining.inMinutes.clamp(0, 999)}:${(_remaining.inSeconds % 60).clamp(0, 59).toString().padLeft(2, '0')}',
+                    style: th.textTheme.titleMedium?.copyWith(color: _remaining.inSeconds < 60 ? th.colorScheme.error : null)),
+            ]),
           ),
-        for (var i = 0; i < _qs.length; i++) _question(i, _qs[i]),
+        if (_submitted)
+          Card(
+            color: th.colorScheme.primaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                '${(right * 100 / math.max(1, _qs.length)).round()}% · ${right >= _qs.length * 0.6 ? 'Superato' : 'Da ripassare'}. '
+                'Le domande sbagliate finiscono in "Errori" per ripeterle.',
+                style: th.textTheme.titleSmall,
+              ),
+            ),
+          ),
+        for (var i = 0; i < _qs.length; i++) _question(i, _qs[i], showResults),
+        if (_exam && !_submitted && _qs.isNotEmpty)
+          FilledButton.icon(onPressed: _submit, icon: const Icon(Icons.task_alt), label: const Text('Consegna')),
+        if (_submitted && _history.isNotEmpty) _stats(th),
       ],
     );
   }
 
-  Widget _question(int i, _QuizQ q) {
+  Widget _stats(ThemeData th) {
+    final recent = _history.length > 12 ? _history.sublist(_history.length - 12) : _history;
+    final topics = _topicTotals.entries.toList()
+      ..sort((a, b) => (a.value[0] / a.value[1]).compareTo(b.value[0] / b.value[1]));
+    return Card(
+      margin: const EdgeInsets.only(top: 16),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('I tuoi progressi', style: th.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text('${_history.length} quiz · ultimi risultati', style: th.textTheme.bodySmall),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 90,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              for (final h in recent)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      Text('${((h['r'] as num) * 100 / math.max(1, (h['n'] as num))).round()}', style: const TextStyle(fontSize: 10)),
+                      const SizedBox(height: 2),
+                      Container(
+                        height: 70 * ((h['r'] as num) / math.max(1, (h['n'] as num))).clamp(0.04, 1.0),
+                        decoration: BoxDecoration(
+                          color: h['ex'] == true ? th.colorScheme.tertiary : th.colorScheme.primary,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+          if (topics.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('Argomenti più deboli', style: th.textTheme.titleSmall),
+            const SizedBox(height: 6),
+            for (final t in topics.take(6))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(children: [
+                  Expanded(flex: 3, child: Text(t.key, overflow: TextOverflow.ellipsis)),
+                  Expanded(
+                    flex: 4,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: t.value[0] / t.value[1],
+                        minHeight: 8,
+                        color: t.value[0] / t.value[1] < 0.6 ? th.colorScheme.error : th.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 52, child: Text(' ${(t.value[0] * 100 / t.value[1]).round()}%', textAlign: TextAlign.right)),
+                ]),
+              ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _question(int i, _QuizQ q, bool showResults) {
     final cs = Theme.of(context).colorScheme;
+    final locked = showResults ? q.chosen != null : _submitted;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -891,6 +1126,7 @@ class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (q.topic.isNotEmpty) Text(q.topic.toUpperCase(), style: TextStyle(fontSize: 11, color: cs.secondary, letterSpacing: 0.6)),
             Text('${i + 1}. ${q.q}', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
             for (var k = 0; k < q.options.length; k++)
@@ -899,22 +1135,23 @@ class _QuizTabState extends State<_QuizTab> with AutomaticKeepAliveClientMixin {
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     alignment: Alignment.centerLeft,
-                    backgroundColor: q.chosen == null
-                        ? null
+                    backgroundColor: !showResults || q.chosen == null
+                        ? (q.chosen == k ? cs.primaryContainer : null)
                         : k == q.correct
                             ? Colors.green.withOpacity(0.18)
                             : k == q.chosen
                                 ? cs.error.withOpacity(0.15)
                                 : null,
                   ),
-                  onPressed: q.chosen != null ? null : () => setState(() => q.chosen = k),
+                  onPressed: locked ? null : () => _answer(q, k),
                   child: Text(q.options[k]),
                 ),
               ),
-            if (q.chosen != null)
+            if (showResults && q.chosen != null)
               Text(
                 '${q.chosen == q.correct ? '✅ Giusto. ' : '❌ Sbagliato. '}${q.explanation}${q.page > 0 ? ' (p. ${q.page})' : ''}',
               ),
+            if (_exam && _submitted && q.chosen == null) Text('Non risposta. ${q.explanation}'),
           ],
         ),
       ),

@@ -17,6 +17,7 @@ import 'package:path_provider/path_provider.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'extras.dart' show BackupService;
 import 'models.dart';
 import 'storage.dart';
 
@@ -414,6 +415,56 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Backup automatico settimanale su Google Drive (ne tiene 4)
+
+  int get lastBackup => (_state['lastBackup'] as num?)?.toInt() ?? 0;
+  bool _backingUp = false;
+
+  Future<String?> weeklyBackup({bool force = false}) async {
+    final api = _drive;
+    if (!signedIn || api == null || _backingUp) return null;
+    final st = await Storage.instance.loadSettings();
+    if (!force && st['autoBackup'] == false) return null;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!force && now - lastBackup < 7 * 86400000) return null;
+    _backingUp = true;
+    try {
+      final path = await BackupService.create();
+      final f = File(path);
+      final q = await api.files.list(
+          q: "name = 'Folio Backup' and mimeType = 'application/vnd.google-apps.folder' and trashed = false", spaces: 'drive');
+      final folder = (q.files != null && q.files!.isNotEmpty)
+          ? q.files!.first.id!
+          : (await api.files.create(drive.File()
+                ..name = 'Folio Backup'
+                ..mimeType = 'application/vnd.google-apps.folder'))
+              .id!;
+      await api.files.create(
+          drive.File()
+            ..name = path.split(Platform.pathSeparator).last.split('/').last
+            ..parents = [folder],
+          uploadMedia: drive.Media(f.openRead(), await f.length()));
+      final old = await api.files.list(
+          q: "'$folder' in parents and trashed = false", orderBy: 'createdTime desc', spaces: 'drive', $fields: 'files(id,name)');
+      for (final x in (old.files ?? <drive.File>[]).skip(4)) {
+        try {
+          await api.files.delete(x.id!);
+        } catch (_) {}
+      }
+      _state['lastBackup'] = now;
+      await _saveState();
+      await f.delete();
+      notifyListeners();
+      return 'ok';
+    } catch (e) {
+      debugPrint('Backup automatico rimandato: $e');
+      return null;
+    } finally {
+      _backingUp = false;
+    }
+  }
+
   Future<String> _folderId() async {
     if (_driveFolder != null) return _driveFolder!;
     final saved = _state['driveFolder'] as String?;
@@ -625,6 +676,40 @@ class SyncService extends ChangeNotifier {
   final Set<String> _firstSeen = {};
 
   DocumentReference<Map<String, dynamic>> _shared(String code) => _db.collection('shared').doc(code);
+
+  // ---------------------------------------------------------------------------
+  // Presenza in tempo reale nei file condivisi
+
+  Future<void> setPresence(String share, String nbId, String where) async {
+    if (!signedIn || share.isEmpty) return;
+    try {
+      await _shared(share).collection('presence').doc(_uid).set({
+        'name': displayName,
+        'nb': nbId,
+        'where': where,
+        'ts': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> clearPresence(String share) async {
+    if (!signedIn || share.isEmpty) return;
+    try {
+      await _shared(share).collection('presence').doc(_uid).delete();
+    } catch (_) {}
+  }
+
+  /// Altre persone attive nell'ultimo minuto.
+  Stream<List<Map<String, dynamic>>> presence(String share) {
+    if (!signedIn || share.isEmpty) return const Stream.empty();
+    return _shared(share).collection('presence').snapshots().map((q) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      return [
+        for (final d in q.docs)
+          if (d.id != _uid && now - ((d.data()['ts'] as num?)?.toInt() ?? 0) < 60000) d.data()
+      ];
+    });
+  }
 
   Map<String, dynamic> get _bases =>
       (_state['bases'] as Map<String, dynamic>?) ?? (_state['bases'] = <String, dynamic>{});

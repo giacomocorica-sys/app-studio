@@ -784,6 +784,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
               subtitle: const Text('Poi salvalo su Drive, in una chiavetta o inviatelo'),
               onTap: () => Navigator.pop(ctx, 'make'),
             ),
+            FutureBuilder<Map<String, dynamic>>(
+              future: Storage.instance.loadSettings(),
+              builder: (c, snap) {
+                var on = snap.data?['autoBackup'] != false;
+                final last = SyncService.instance.lastBackup;
+                final d = DateTime.fromMillisecondsSinceEpoch(last);
+                return StatefulBuilder(
+                  builder: (c, setS) => SwitchListTile(
+                    secondary: const Icon(Icons.cloud_sync_outlined),
+                    title: const Text('Backup automatico settimanale su Drive'),
+                    subtitle: Text(!SyncService.instance.signedIn
+                        ? 'Serve l\'accesso con Google'
+                        : last == 0
+                            ? 'Cartella "Folio Backup", tiene gli ultimi 4'
+                            : 'Ultimo: ${d.day}/${d.month}/${d.year} · tiene gli ultimi 4'),
+                    value: on,
+                    onChanged: (v) async {
+                      await Storage.instance.saveSettings({'autoBackup': v});
+                      setS(() => on = v);
+                    },
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('Backup su Drive adesso'),
+              onTap: () => Navigator.pop(ctx, 'drive'),
+            ),
             ListTile(
               leading: const Icon(Icons.unarchive_outlined),
               title: const Text('Ripristina da un backup'),
@@ -795,6 +824,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     if (v == null || !mounted) return;
+    if (v == 'drive') {
+      setState(() => _busy = true);
+      final r = await SyncService.instance.weeklyBackup(force: true);
+      if (mounted) setState(() => _busy = false);
+      _snack(r == null ? 'Backup non riuscito: controlla l\'accesso con Google e la connessione' : 'Backup caricato su Drive, cartella "Folio Backup"');
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (v == 'make') {

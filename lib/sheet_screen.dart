@@ -696,6 +696,7 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
         actions: [
           IconButton(tooltip: 'Annulla', icon: const Icon(Icons.undo), onPressed: _undo.isEmpty ? null : _undoAct),
           IconButton(tooltip: 'Ripeti', icon: const Icon(Icons.redo), onPressed: _redo.isEmpty ? null : _redoAct),
+          PresenceBar(nb: _nb!, where: () => '${_s.name}!${cellName(_ac, _ar)}'),
           ClaudeButton(fileFor: _exportXlsxPath),
           PopupMenuButton<String>(
             onSelected: _menu,
@@ -703,6 +704,8 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
               PopupMenuItem(value: 'xlsx', child: Text('Esporta Excel (.xlsx)')),
               PopupMenuItem(value: 'csv', child: Text('Esporta CSV')),
               PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
+              PopupMenuItem(value: 'print', child: Text('Stampa il foglio')),
+              PopupMenuItem(value: 'history', child: Text('Versioni precedenti')),
               PopupMenuItem(value: 'rename', child: Text('Rinomina')),
             ],
           ),
@@ -947,6 +950,21 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
         final f = File('${dir.path}/${safeName(_nb!.title)}.pdf');
         await f.writeAsBytes(await _wb!.toPdf(_s));
         await Share.shareXFiles([XFile(f.path)]);
+        break;
+      case 'print':
+        final dir = await getTemporaryDirectory();
+        final f = File('${dir.path}/${safeName(_nb!.title)}.pdf');
+        await f.writeAsBytes(await _wb!.toPdf(_s));
+        if (mounted) await printPdf(context, f.path, _nb!.title);
+        break;
+      case 'history':
+        final content = await OfficeHistory.show(context, _nb!);
+        if (content == null || !mounted) return;
+        _mutate(() {
+          final act = _wb!.active;
+          _wb = Workbook.fromJson(Map<String, dynamic>.from((jsonDecode(content) as List).first as Map));
+          _wb!.active = act.clamp(0, _wb!.sheets.length - 1);
+        });
         break;
       case 'rename':
         final n = await askText(context, 'Rinomina', _nb!.title);

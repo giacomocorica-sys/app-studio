@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
@@ -27,6 +28,31 @@ import 'storage.dart';
 import 'sync.dart';
 
 bool get _mlkit => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+bool get _offlineOcr => _mlkit || (!kIsWeb && Platform.isWindows);
+
+/// Funzioni offline di Windows: testo da immagini e scrittura a mano.
+class WinNative {
+  static const _ch = MethodChannel('folio/ocr');
+  static bool get available => !kIsWeb && Platform.isWindows;
+
+  /// Righe riconosciute: (testo, riquadro, parole).
+  static Future<List<(String, Rect, List<(String, Rect)>)>> ocr(Uint8List image) async {
+    final res = await _ch.invokeMethod<List>('ocr', {'png': image}) ?? const [];
+    Rect box(Map m) => Rect.fromLTWH((m['x'] as num).toDouble(), (m['y'] as num).toDouble(), (m['w'] as num).toDouble(), (m['h'] as num).toDouble());
+    return [
+      for (final l in res)
+        ('${(l as Map)['text']}', box(l), [for (final w in (l['words'] as List? ?? const [])) ('${(w as Map)['text']}', box(w))])
+    ];
+  }
+
+  static Future<String> ink(List<Stroke> strokes) async {
+    final list = [
+      for (final s in strokes)
+        Float64List.fromList([for (var i = 0; i < s.length; i++) ...[s.x(i), s.y(i)]])
+    ];
+    return await _ch.invokeMethod<String>('ink', {'strokes': list}) ?? '';
+  }
+}
 
 // =============================================================================
 // Modelli Excel pronti
@@ -188,14 +214,14 @@ class TableFromPhoto {
     if (src == null) return null;
     final x = await ImagePicker().pickImage(source: src == 'camera' ? ImageSource.camera : ImageSource.gallery, maxWidth: 2600);
     if (x == null || !context.mounted) return null;
-    var how = _mlkit ? 'device' : 'ai';
-    if (_mlkit) {
+    var how = _offlineOcr ? 'device' : 'ai';
+    if (_offlineOcr) {
       final v = await showDialog<String>(
         context: context,
         builder: (ctx) => SimpleDialog(title: const Text('Come leggo la tabella?'), children: [
           SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, 'device'),
-              child: const ListTile(title: Text('Sul telefono'), subtitle: Text('Offline, la foto non esce dal dispositivo'))),
+              child: ListTile(title: Text(_mlkit ? 'Sul telefono' : 'Sul computer'), subtitle: const Text('Offline, la foto non esce dal dispositivo'))),
           SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, 'ai'),
               child: const ListTile(title: Text('Con l\'AI (più precisa)'), subtitle: Text('Non usarla con dati dei pazienti'))),
@@ -209,25 +235,36 @@ class TableFromPhoto {
   }
 
   static Future<List<List<String>>> _device(String path) async {
+    if (WinNative.available) {
+      final res = await WinNative.ocr(await File(path).readAsBytes());
+      return _cluster([for (final l in res) (l.$1, l.$2)]);
+    }
     final ocr = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final res = await ocr.processImage(InputImage.fromFilePath(path));
-      final lines = <TextLine>[for (final b in res.blocks) ...b.lines];
+      return _cluster([for (final b in res.blocks) for (final l in b.lines) (l.text, l.boundingBox)]);
+    } finally {
+      ocr.close();
+    }
+  }
+
+  static List<List<String>> _cluster(List<(String, Rect)> lines) {
+    {
       if (lines.isEmpty) return [];
-      final hs = lines.map((l) => l.boundingBox.height).toList()..sort();
+      final hs = lines.map((l) => l.$2.height).toList()..sort();
       final mh = hs[hs.length ~/ 2];
       // righe: raggruppa per centro verticale
-      lines.sort((a, b) => a.boundingBox.center.dy.compareTo(b.boundingBox.center.dy));
-      final rows = <List<TextLine>>[];
+      lines.sort((a, b) => a.$2.center.dy.compareTo(b.$2.center.dy));
+      final rows = <List<(String, Rect)>>[];
       for (final l in lines) {
-        if (rows.isNotEmpty && (rows.last.first.boundingBox.center.dy - l.boundingBox.center.dy).abs() < mh * 0.6) {
+        if (rows.isNotEmpty && (rows.last.first.$2.center.dy - l.$2.center.dy).abs() < mh * 0.6) {
           rows.last.add(l);
         } else {
           rows.add([l]);
         }
       }
       // colonne: raggruppa i bordi sinistri
-      final lefts = lines.map((l) => l.boundingBox.left).toList()..sort();
+      final lefts = lines.map((l) => l.$2.left).toList()..sort();
       final cols = <double>[];
       for (final x in lefts) {
         if (cols.isEmpty || x - cols.last > mh * 1.8) cols.add(x);
@@ -244,15 +281,13 @@ class TableFromPhoto {
         for (final r in rows)
           () {
             final out = List<String>.filled(cols.length, '');
-            for (final l in r..sort((a, b) => a.boundingBox.left.compareTo(b.boundingBox.left))) {
-              final c = colOf(l.boundingBox.left);
-              out[c] = out[c].isEmpty ? l.text : '${out[c]} ${l.text}';
+            for (final l in r..sort((a, b) => a.$2.left.compareTo(b.$2.left))) {
+              final c = colOf(l.$2.left);
+              out[c] = out[c].isEmpty ? l.$1 : '${out[c]} ${l.$1}';
             }
             return out;
           }(),
       ];
-    } finally {
-      ocr.close();
     }
   }
 
@@ -703,6 +738,141 @@ class DocComments {
 }
 
 // =============================================================================
+// Versioni precedenti di Word, Excel e PowerPoint
+
+class OfficeHistory {
+  static const _every = Duration(minutes: 15);
+  static const _keep = 60;
+  static final Map<String, int> _last = {};
+
+  static Directory _dir(String nbDir) => Directory('$nbDir/versioni');
+
+  /// Salva una copia al massimo ogni 15 minuti di lavoro.
+  static Future<void> maybeSnapshot(String nbDir, String content) async {
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final d = _dir(nbDir);
+      var last = _last[nbDir];
+      if (last == null) {
+        last = 0;
+        if (await d.exists()) {
+          await for (final f in d.list()) {
+            final t = int.tryParse(f.path.split(Platform.pathSeparator).last.split('/').last.split('.').first) ?? 0;
+            if (t > last!) last = t;
+          }
+        }
+      }
+      if (now - last! < _every.inMilliseconds) return;
+      await d.create(recursive: true);
+      await File('${d.path}/$now.json').writeAsString(content);
+      _last[nbDir] = now;
+      final all = await list(nbDir);
+      for (final t in all.skip(_keep)) {
+        await File('${d.path}/$t.json').delete();
+      }
+    } catch (_) {}
+  }
+
+  static Future<List<int>> list(String nbDir) async {
+    final d = _dir(nbDir);
+    if (!await d.exists()) return [];
+    final out = <int>[];
+    await for (final f in d.list()) {
+      final t = int.tryParse(f.path.split(Platform.pathSeparator).last.split('/').last.split('.').first);
+      if (t != null) out.add(t);
+    }
+    out.sort((a, b) => b.compareTo(a));
+    return out;
+  }
+
+  static String _preview(String kind, String content) {
+    try {
+      final j = jsonDecode(content) as List;
+      if (kind == 'doc') {
+        final t = j.map((op) => (op as Map)['insert']).whereType<String>().join().trim().replaceAll('\n', ' ');
+        return t.length > 90 ? '${t.substring(0, 90)}…' : t;
+      }
+      final m = j.first as Map;
+      if (kind == 'sheet') {
+        final sh = (m['sheets'] as List?) ?? [];
+        final cells = sh.fold<int>(0, (n, x) => n + (((x as Map)['cells'] as Map?)?.length ?? 0));
+        return '${sh.length} fogli · $cells celle';
+      }
+      return '${((m['slides'] as List?) ?? []).length} diapositive';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Mostra le versioni; restituisce il contenuto scelto (già ripristinato su disco).
+  static Future<String?> show(BuildContext context, Notebook nb) async {
+    final dir = (await Storage.instance.dirOf(nb.id)).path;
+    final vs = await list(dir);
+    if (!context.mounted) return null;
+    if (vs.isEmpty) {
+      _snack(context, 'Nessuna versione precedente ancora: se ne salva una ogni 15 minuti di lavoro');
+      return null;
+    }
+    String when(int t) {
+      final d = DateTime.fromMillisecondsSinceEpoch(t);
+      final hm = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      final now = DateTime.now();
+      if (d.year == now.year && d.month == now.month && d.day == now.day) return 'Oggi alle $hm';
+      final y = now.subtract(const Duration(days: 1));
+      if (d.year == y.year && d.month == y.month && d.day == y.day) return 'Ieri alle $hm';
+      return '${d.day}/${d.month}/${d.year} alle $hm';
+    }
+
+    final pick = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        builder: (_, sc) => Column(children: [
+          const ListTile(title: Text('Versioni precedenti', style: TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('Tocca una versione per ripristinarla')),
+          const Divider(height: 1),
+          Expanded(
+            child: ListView.builder(
+              controller: sc,
+              itemCount: vs.length,
+              itemBuilder: (_, i) => FutureBuilder<String>(
+                future: File('$dir/versioni/${vs[i]}.json').readAsString(),
+                builder: (_, snap) => ListTile(
+                  leading: const Icon(Icons.history),
+                  title: Text(when(vs[i])),
+                  subtitle: Text(snap.hasData ? _preview(nb.kind, snap.data!) : '', maxLines: 2, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(ctx, vs[i]),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+    if (pick == null || !context.mounted) return null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Ripristinare questa versione?'),
+        content: Text('Il file tornerà com\'era ${when(pick).toLowerCase()}. La versione attuale resta tra le versioni precedenti.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Ripristina')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    final cur = File('$dir/doc.json');
+    if (await cur.exists()) {
+      await Directory('$dir/versioni').create(recursive: true);
+      await cur.copy('$dir/versioni/${DateTime.now().millisecondsSinceEpoch}.json');
+    }
+    return File('$dir/versioni/$pick.json').readAsString();
+  }
+}
+
+// =============================================================================
 // Cestino: i file eliminati restano 30 giorni
 
 class TrashItem {
@@ -1045,6 +1215,109 @@ class _RemoteScreenState extends State<RemoteScreen> {
 }
 
 // =============================================================================
+// Presenza: chi sta lavorando sul file condiviso e dove
+
+class PresenceBar extends StatefulWidget {
+  const PresenceBar({super.key, required this.nb, required this.where});
+  final Notebook nb;
+  final String Function() where;
+  @override
+  State<PresenceBar> createState() => _PresenceBarState();
+}
+
+class _PresenceBarState extends State<PresenceBar> {
+  StreamSubscription? _sub;
+  Timer? _beat;
+  List<Map<String, dynamic>> _others = [];
+  String _lastWhere = '';
+  int _lastSent = 0;
+
+  static const _colors = [0xFF2B579A, 0xFFC43E1C, 0xFF1D6F42, 0xFF6B4FA0, 0xFF0F8B8D, 0xFFB08D57];
+
+  @override
+  void initState() {
+    super.initState();
+    final code = widget.nb.share;
+    if (code.isEmpty) return;
+    _sub = SyncService.instance.presence(code).listen((l) {
+      if (mounted) setState(() => _others = l.where((m) => m['nb'] == widget.nb.id).toList());
+    });
+    _tick();
+    _beat = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
+  }
+
+  void _tick() {
+    final w = widget.where();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (w != _lastWhere || now - _lastSent > 20000) {
+      _lastWhere = w;
+      _lastSent = now;
+      SyncService.instance.setPresence(widget.nb.share, widget.nb.id, w);
+    }
+    // toglie chi non si vede da più di un minuto
+    if (_others.any((m) => now - ((m['ts'] as num?)?.toInt() ?? 0) > 60000)) {
+      setState(() => _others = _others.where((m) => now - ((m['ts'] as num?)?.toInt() ?? 0) <= 60000).toList());
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _beat?.cancel();
+    SyncService.instance.clearPresence(widget.nb.share);
+    super.dispose();
+  }
+
+  String _initials(String n) {
+    final p = n.trim().split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
+    if (p.isEmpty) return '?';
+    return (p.first[0] + (p.length > 1 ? p.last[0] : '')).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.nb.share.isEmpty || _others.isEmpty) return const SizedBox.shrink();
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => showModalBottomSheet(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Adesso nel file', style: TextStyle(fontWeight: FontWeight.w700))),
+            for (var i = 0; i < _others.length; i++)
+              ListTile(
+                leading: CircleAvatar(
+                    backgroundColor: Color(_colors[i % _colors.length]),
+                    child: Text(_initials('${_others[i]['name']}'), style: const TextStyle(color: Colors.white))),
+                title: Text('${_others[i]['name']}'),
+                subtitle: Text('Sta lavorando su: ${_others[i]['where']}'),
+              ),
+          ]),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < _others.length && i < 3; i++)
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: Tooltip(
+                message: '${_others[i]['name']} · ${_others[i]['where']}',
+                child: CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Color(_colors[i % _colors.length]),
+                  child: Text(_initials('${_others[i]['name']}'), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          if (_others.length > 3) Text(' +${_others.length - 3}'),
+        ]),
+      ),
+    );
+  }
+}
+
+// =============================================================================
 // Aiuto per il tedesco (e altre lingue): traduzione di una parola
 
 class WordHelp {
@@ -1200,6 +1473,24 @@ String? wordAt(List<({String text, Rect bounds})> words, Offset p) {
 
 /// Riconosce la parola toccata in un'immagine (scrittura o PDF scansionato).
 Future<String?> ocrWordAt(Uint8List png, Offset rel) async {
+  if (WinNative.available) {
+    final codec = await ui.instantiateImageCodec(png);
+    final img = (await codec.getNextFrame()).image;
+    final p = Offset(rel.dx * img.width, rel.dy * img.height);
+    String? best;
+    var bd = double.infinity;
+    for (final l in await WinNative.ocr(png)) {
+      for (final w in l.$3) {
+        if (w.$2.inflate(4).contains(p)) return w.$1;
+        final d = (w.$2.center - p).distance;
+        if (d < bd) {
+          bd = d;
+          best = w.$1;
+        }
+      }
+    }
+    return best;
+  }
   if (!_mlkit) return null;
   final tmp = File('${(await getTemporaryDirectory()).path}/parola_${DateTime.now().millisecondsSinceEpoch}.png');
   await tmp.writeAsBytes(png);

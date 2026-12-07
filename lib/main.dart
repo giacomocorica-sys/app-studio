@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show FontVariation;
 
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ void main(List<String> args) {
     systemNavigationBarColor: Colors.transparent,
   ));
   runApp(const AppStudio());
+  Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   SyncService.instance.init();
   _setupShortcuts();
   StudyReminder.refresh();

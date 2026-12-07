@@ -143,11 +143,12 @@ jobs:
           sed -i 's/L"app_studio"/L"Folio"/' windows/runner/main.cpp
           sed -i 's/VALUE "FileDescription", "app_studio"/VALUE "FileDescription", "Folio"/; s/VALUE "ProductName", "app_studio"/VALUE "ProductName", "Folio"/' windows/runner/Runner.rc
           grep -n "Folio" windows/runner/main.cpp
-          cp ci/video_encoder.cpp ci/video_encoder.h windows/runner/
-          sed -i 's/"flutter_window.cpp"/"flutter_window.cpp"\n  "video_encoder.cpp"/' windows/runner/CMakeLists.txt
-          echo 'target_link_libraries(${BINARY_NAME} PRIVATE mfplat mfreadwrite mfuuid)' >> windows/runner/CMakeLists.txt
-          sed -i 's|#include "flutter/generated_plugin_registrant.h"|#include "flutter/generated_plugin_registrant.h"\n#include "video_encoder.h"|' windows/runner/flutter_window.cpp
-          sed -i 's|RegisterPlugins(flutter_controller_->engine());|RegisterPlugins(flutter_controller_->engine());\n  RegisterVideoEncoder(flutter_controller_->engine()->messenger());|' windows/runner/flutter_window.cpp
+          cp ci/video_encoder.cpp ci/video_encoder.h ci/windows_ocr.cpp ci/windows_ocr.h windows/runner/
+          sed -i 's/"flutter_window.cpp"/"flutter_window.cpp"\n  "video_encoder.cpp"\n  "windows_ocr.cpp"/' windows/runner/CMakeLists.txt
+          echo 'target_link_libraries(${BINARY_NAME} PRIVATE mfplat mfreadwrite mfuuid windowsapp)' >> windows/runner/CMakeLists.txt
+          echo 'set_source_files_properties(windows_ocr.cpp PROPERTIES COMPILE_FLAGS "/bigobj /permissive- /wd4100 /wd4458 /wd4189")' >> windows/runner/CMakeLists.txt
+          sed -i 's|#include "flutter/generated_plugin_registrant.h"|#include "flutter/generated_plugin_registrant.h"\n#include "video_encoder.h"\n#include "windows_ocr.h"|' windows/runner/flutter_window.cpp
+          sed -i 's|RegisterPlugins(flutter_controller_->engine());|RegisterPlugins(flutter_controller_->engine());\n  RegisterVideoEncoder(flutter_controller_->engine()->messenger());\n  RegisterWindowsOcr(flutter_controller_->engine()->messenger());|' windows/runner/flutter_window.cpp
           grep -n "video_encoder\|VideoEncoder" windows/runner/CMakeLists.txt windows/runner/flutter_window.cpp
 
       - name: Compila per Windows

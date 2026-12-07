@@ -470,6 +470,26 @@ class _SlidesScreenState extends State<SlidesScreen> {
         });
         if (p != null) await Share.shareXFiles([XFile(p)]);
         break;
+      case 'print':
+        final p = await withProgress(context, 'Preparo la stampa…', () async {
+          final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)}.pdf');
+          await f.writeAsBytes(await deckToPdf(_deck!, _dir));
+          return f.path;
+        });
+        if (p != null && mounted) await printPdf(context, p, _nb!.title);
+        break;
+      case 'history':
+        final content = await OfficeHistory.show(context, _nb!);
+        if (content == null || !mounted) return;
+        final deck = Deck.fromJson(Map<String, dynamic>.from((jsonDecode(content) as List).first as Map));
+        final imgs = await loadDeckImages(deck, _dir, _images);
+        _mutate(() {
+          _deck = deck;
+          _images = imgs;
+          _cur = _cur.clamp(0, deck.slides.length - 1);
+          _sel = null;
+        });
+        break;
       case 'png':
         final png = await renderSlidePng(_deck!, _slide, _images, scale: 2);
         if (png == null) return;
@@ -701,12 +721,15 @@ class _SlidesScreenState extends State<SlidesScreen> {
             icon: const Icon(Icons.slideshow_rounded),
             onPressed: () => _present(),
           ),
+          PresenceBar(nb: _nb!, where: () => 'Diapositiva ${_cur + 1}'),
           ClaudeButton(fileFor: _pptxPath),
           PopupMenuButton<String>(
             onSelected: _menu,
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'pptx', child: Text('Esporta PowerPoint (.pptx)')),
               PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
+              PopupMenuItem(value: 'print', child: Text('Stampa')),
+              PopupMenuItem(value: 'history', child: Text('Versioni precedenti')),
               PopupMenuItem(value: 'png', child: Text('Diapositiva come immagine')),
               PopupMenuItem(value: 'ai', child: Text('Crea diapositive con l\'AI')),
               PopupMenuItem(value: 'present0', child: Text('Presenta dall\'inizio')),
@@ -1073,6 +1096,9 @@ class _PresentScreenState extends State<PresentScreen> {
   AudioRecorder? _rec;
   String _recFile = '';
   final List<List<dynamic>> _marks = [];
+  final List<List<dynamic>> _inkEv = []; // [ms, slideId, 'add'|'clear', [x,y,...]]
+  final List<List<dynamic>> _laserEv = []; // [ms, x, y]
+  int _lastLaserRec = 0;
   // riproduzione
   AudioPlayer? _player;
   StreamSubscription? _posSub;
@@ -1196,6 +1222,8 @@ class _PresentScreenState extends State<PresentScreen> {
       'dur': dur,
       'ts': DateTime.now().millisecondsSinceEpoch,
       'marks': _marks,
+      if (_inkEv.isNotEmpty) 'ink': _inkEv,
+      if (_laserEv.isNotEmpty) 'laser': _laserEv,
     });
   }
 
@@ -1204,8 +1232,32 @@ class _PresentScreenState extends State<PresentScreen> {
     _player = p;
     _dur = Duration(milliseconds: (widget.playback!['dur'] as num?)?.toInt() ?? 0);
     final marks = ((widget.playback!['marks'] as List?) ?? []).map((e) => e as List).toList();
+    final inkEv = ((widget.playback!['ink'] as List?) ?? []).map((e) => e as List).toList();
+    final laserEv = ((widget.playback!['laser'] as List?) ?? []).map((e) => e as List).toList();
     _posSub = p.onPositionChanged.listen((d) {
       _pos = d;
+      final ms = d.inMilliseconds;
+      _ink.clear();
+      for (final e in inkEv) {
+        if ((e[0] as num) > ms) break;
+        final id = '${e[1]}';
+        if (e[2] == 'clear') {
+          _ink.remove(id);
+        } else {
+          final xy = (e[3] as List).map((v) => (v as num).toDouble()).toList();
+          (_ink[id] ??= []).add(Stroke(id: newId(), type: PenType.marker, color: 0xFFE53935, width: 4, opacity: 1, pts: [
+            for (var j = 0; j + 1 < xy.length; j += 2) ...[xy[j], xy[j + 1], 0.5, 0, 0]
+          ]));
+        }
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _laser
+        ..clear()
+        ..addAll([
+          for (final e in laserEv)
+            if ((e[0] as num) <= ms && ms - (e[0] as num) < 800)
+              (Offset((e[1] as num).toDouble(), (e[2] as num).toDouble()), now - (ms - (e[0] as num).toInt()))
+        ]);
       List? cur;
       for (final m in marks) {
         if ((m[0] as num) <= d.inMilliseconds) cur = m;
@@ -1226,8 +1278,14 @@ class _PresentScreenState extends State<PresentScreen> {
     if (mounted) setState(() => _playing = true);
   }
 
+  int get _recMs => DateTime.now().difference(_startTime).inMilliseconds;
+
   void _addLaser(Offset p) {
     final now = DateTime.now().millisecondsSinceEpoch;
+    if (_rec != null && now - _lastLaserRec >= 30) {
+      _lastLaserRec = now;
+      _laserEv.add([_recMs, (p.dx * 10).round() / 10, (p.dy * 10).round() / 10]);
+    }
     _laser.add((p, now));
     _laserTimer ??= Timer.periodic(const Duration(milliseconds: 33), (_) {
       final n = DateTime.now().millisecondsSinceEpoch;
@@ -1318,6 +1376,14 @@ class _PresentScreenState extends State<PresentScreen> {
                         },
                         onPointerUp: (_) {
                           if (!_pen || _pts.isEmpty) return;
+                          if (_rec != null) {
+                            _inkEv.add([
+                              _recMs,
+                              s.id,
+                              'add',
+                              [for (var j = 0; j + 1 < _pts.length; j += 5) ...[(_pts[j] * 10).round() / 10, (_pts[j + 1] * 10).round() / 10]]
+                            ]);
+                          }
                           setState(() {
                             (_ink[s.id] ??= []).add(Stroke(id: newId(), type: PenType.marker, color: 0xFFE53935, width: 4, opacity: 1, pts: _pts));
                             _pts = [];
@@ -1368,7 +1434,10 @@ class _PresentScreenState extends State<PresentScreen> {
                   if (!_playback) ...[
                     _btn(Icons.speaker_notes_outlined, 'Note', () => setState(() => _notes = !_notes), on: _notes),
                     _btn(Icons.edit, 'Penna', () => setState(() => _pen = !_pen), on: _pen),
-                    _btn(Icons.layers_clear_outlined, 'Pulisci', () => setState(() => _ink.remove(s.id))),
+                    _btn(Icons.layers_clear_outlined, 'Pulisci', () {
+                      if (_rec != null) _inkEv.add([_recMs, s.id, 'clear', const []]);
+                      setState(() => _ink.remove(s.id));
+                    }),
                     _btn(Icons.dark_mode_outlined, 'Schermo nero (B)', () => setState(() => _black = !_black), on: _black),
                     _btn(Icons.replay, 'Azzera il tempo', () => setState(() => _startTime = DateTime.now())),
                   ],
@@ -1476,14 +1545,84 @@ class VideoExport {
     final h = (height ~/ 16) * 16;
     final w = ((h * deck.w / deck.h) / 16).round() * 16;
     final dur = (rec['dur'] as num?)?.toInt() ?? 0;
-    final marks = ((rec['marks'] as List?) ?? []).map((e) => e as List).toList()
+    List<List> listOf(String k) => ((rec[k] as List?) ?? []).map((e) => e as List).toList()
       ..sort((a, b) => (a[0] as num).compareTo(b[0] as num));
+    final marks = listOf('marks');
+    final inkEv = listOf('ink');
+    final laserEv = listOf('laser');
     if (marks.isEmpty) marks.add([0, deck.slides.first.id, 0]);
     final out = '${(await getTemporaryDirectory()).path}/${safeName(title)}.mp4';
     if (await File(out).exists()) await File(out).delete();
     await _ch.invokeMethod('start', {'path': out, 'w': w, 'h': h, 'bitrate': bitrate, 'audio': '$dir/${rec['file']}'});
 
     Slide? slideOf(String id) => deck.slides.where((s) => s.id == id).firstOrNull;
+    final k = w / deck.w;
+    final inkPaint = Paint()
+      ..color = const Color(0xFFE53935)
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    // stato all'istante t
+    Slide cur = slideOf('${marks.first[1]}') ?? deck.slides.first;
+    var step = (marks.first[2] as num).toInt();
+    final ink = <String, List<List<double>>>{};
+    var mi = 0, ii = 0;
+    void advance(int t) {
+      while (mi < marks.length && (marks[mi][0] as num) <= t) {
+        final s = slideOf('${marks[mi][1]}');
+        if (s != null) {
+          cur = s;
+          step = (marks[mi][2] as num).toInt();
+        }
+        mi++;
+      }
+      while (ii < inkEv.length && (inkEv[ii][0] as num) <= t) {
+        final e = inkEv[ii];
+        if (e[2] == 'clear') {
+          ink.remove('${e[1]}');
+        } else {
+          (ink['${e[1]}'] ??= []).add((e[3] as List).map((v) => (v as num).toDouble()).toList());
+        }
+        ii++;
+      }
+    }
+
+    void drawSlide(Canvas c, Slide s, int st, {double opacity = 1, Offset shift = Offset.zero, double scale = 1, int? t}) {
+      c.save();
+      if (opacity < 1) c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
+      c.translate(shift.dx + w * (1 - scale) / 2, shift.dy + h * (1 - scale) / 2);
+      c.scale(k * scale);
+      paintSlide(c, deck, s, images, step: st);
+      for (final xy in ink[s.id] ?? const <List<double>>[]) {
+        final path = Path();
+        for (var j = 0; j + 1 < xy.length; j += 2) {
+          j == 0 ? path.moveTo(xy[j], xy[j + 1]) : path.lineTo(xy[j], xy[j + 1]);
+        }
+        c.drawPath(path, inkPaint);
+      }
+      if (t != null) {
+        final trail = [for (final e in laserEv) if ((e[0] as num) <= t && t - (e[0] as num) < 800) e];
+        for (var j = 1; j < trail.length; j++) {
+          final a = (1 - (t - (trail[j][0] as num)) / 800).clamp(0.0, 1.0);
+          final p0 = Offset((trail[j - 1][1] as num).toDouble(), (trail[j - 1][2] as num).toDouble());
+          final p1 = Offset((trail[j][1] as num).toDouble(), (trail[j][2] as num).toDouble());
+          if ((p1 - p0).distance > 120) continue;
+          c.drawLine(p0, p1, Paint()
+            ..color = const Color(0xFFFF3B3B).withOpacity(a * 0.5)
+            ..strokeWidth = 14
+            ..strokeCap = StrokeCap.round
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+          c.drawLine(p0, p1, Paint()
+            ..color = const Color(0xFFFF5A5A).withOpacity(a)
+            ..strokeWidth = 5
+            ..strokeCap = StrokeCap.round);
+        }
+      }
+      if (opacity < 1) c.restore();
+      c.restore();
+    }
 
     Future<Uint8List> render(void Function(Canvas c) paint) async {
       final r = ui.PictureRecorder();
@@ -1496,64 +1635,66 @@ class VideoExport {
       return b!.buffer.asUint8List();
     }
 
-    final k = w / deck.w;
-    void drawSlide(Canvas c, Slide s, int step, {double opacity = 1, Offset shift = Offset.zero, double scale = 1}) {
-      c.save();
-      if (opacity < 1) c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
-      c.translate(shift.dx + w * (1 - scale) / 2, shift.dy + h * (1 - scale) / 2);
-      c.scale(k * scale);
-      paintSlide(c, deck, s, images, step: step);
-      if (opacity < 1) c.restore();
-      c.restore();
+    // istanti in cui l'immagine cambia
+    final times = <int>{0};
+    for (final m in marks) {
+      times.add((m[0] as num).toInt());
     }
+    for (final e in inkEv) {
+      times.add((e[0] as num).toInt());
+    }
+    for (final e in laserEv) {
+      final t0 = ((e[0] as num).toInt() ~/ 67) * 67;
+      for (var x = t0; x <= t0 + 870; x += 67) {
+        times.add(x);
+      }
+    }
+    final sorted = times.where((t) => t >= 0 && t <= dur).toList()..sort();
+    final markTimes = {for (final m in marks) (m[0] as num).toInt()};
 
-    Slide? prev;
-    var prevStep = 0;
-    var t = 0;
+    var t = -1;
+    Slide? shown;
+    var blockedUntil = -1;
     try {
-      for (var i = 0; i < marks.length; i++) {
+      for (final at in sorted) {
         if (isCancelled()) throw 'annullato';
-        final m = marks[i];
-        final s = slideOf('${m[1]}');
-        if (s == null) continue;
-        final step = (m[2] as num).toInt();
-        final at = (m[0] as num).toInt().clamp(t, dur);
-        final next = i + 1 < marks.length ? (marks[i + 1][0] as num).toInt().clamp(at, dur) : dur;
-        // fotogrammi ripetuti ogni secondo nel tempo fermo precedente
-        for (var x = t + 1000; x < at; x += 1000) {
+        if (at <= t || at < blockedUntil) continue;
+        // fotogrammi ripetuti ogni secondo nel tempo fermo
+        for (var x = t + 1000; t >= 0 && x < at; x += 1000) {
           await _ch.invokeMethod('frame', {'rgba': null, 'pts': x});
         }
-        final changed = prev == null || prev.id != s.id;
-        if (changed && prev != null && s.transition.isNotEmpty && next - at > 200) {
-          final p0 = prev, ps = prevStep;
+        final before = shown;
+        advance(at);
+        final s = cur, st = step;
+        if (markTimes.contains(at) && before != null && before.id != s.id && s.transition.isNotEmpty) {
           const n = 12; // 450 ms a ~25 fps
           for (var f = 0; f <= n; f++) {
             final a = Curves.easeOutCubic.transform(f / n);
             final rgba = await render((c) {
               switch (s.transition) {
                 case 'slide':
-                  drawSlide(c, p0, ps, shift: Offset(-w * a, 0));
-                  drawSlide(c, s, step, shift: Offset(w * (1 - a), 0));
+                  drawSlide(c, before, 1 << 20, shift: Offset(-w * a, 0));
+                  drawSlide(c, s, st, shift: Offset(w * (1 - a), 0));
                   break;
                 case 'zoom':
-                  drawSlide(c, p0, ps);
-                  drawSlide(c, s, step, opacity: a, scale: 0.85 + 0.15 * a);
+                  drawSlide(c, before, 1 << 20);
+                  drawSlide(c, s, st, opacity: a, scale: 0.85 + 0.15 * a);
                   break;
                 default:
-                  drawSlide(c, p0, ps);
-                  drawSlide(c, s, step, opacity: a);
+                  drawSlide(c, before, 1 << 20);
+                  drawSlide(c, s, st, opacity: a);
               }
             });
             await _ch.invokeMethod('frame', {'rgba': rgba, 'pts': at + f * 37});
           }
-          t = at + n * 37;
+          t = at + 12 * 37;
+          blockedUntil = t;
         } else {
-          final rgba = await render((c) => drawSlide(c, s, step));
+          final rgba = await render((c) => drawSlide(c, s, st, t: at));
           await _ch.invokeMethod('frame', {'rgba': rgba, 'pts': at});
           t = at;
         }
-        prev = s;
-        prevStep = step;
+        shown = s;
         onProgress(dur == 0 ? 1 : (at / dur).clamp(0.0, 0.98));
       }
       for (var x = t + 1000; x < dur; x += 1000) {

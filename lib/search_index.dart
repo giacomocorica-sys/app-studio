@@ -12,6 +12,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'ai.dart';
 import 'media_cache.dart';
 import 'models.dart';
+import 'office_extras.dart' show WinNative;
 import 'storage.dart';
 
 /// Indice di ricerca: testo dei PDF, caselle di testo, scrittura a mano
@@ -83,6 +84,13 @@ class SearchIndex {
                 .extractText(startPageIndex: p.pdfIndex, endPageIndex: p.pdfIndex)
                 .trim();
           } catch (_) {}
+          if (t.isEmpty && WinNative.available) {
+            // PDF scansionato su Windows: OCR offline del sistema.
+            try {
+              final png = await NotebookMaterial.renderPagePng(p, media, 1600);
+              if (png != null) t = (await WinNative.ocr(png)).map((l) => l.$1).join('\n');
+            } catch (_) {}
+          }
           if (t.isEmpty && Platform.isAndroid) {
             // PDF scansionato: leggo il testo dall'immagine della pagina.
             ocr ??= TextRecognizer(script: TextRecognitionScript.latin);
@@ -97,8 +105,18 @@ class SearchIndex {
           recognizer ??= await SearchIndex.recognizer();
           if (recognizer != null) parts.add(await handwriting(p.strokes, recognizer));
         }
+        var winInk = false;
+        if (p.strokes.isNotEmpty && WinNative.available) {
+          try {
+            final t = await WinNative.ink(p.strokes);
+            if (t.trim().isNotEmpty) {
+              parts.add(t);
+              winInk = true;
+            }
+          } catch (_) {}
+        }
         final needsVision = !Platform.isAndroid &&
-            (p.strokes.isNotEmpty || (p.isPdf && parts.isEmpty));
+            ((p.strokes.isNotEmpty && !winInk) || (p.isPdf && parts.isEmpty));
         if (needsVision) {
           if (gemini == null) continue; // riproverò quando c'è la chiave
           if (geminiCalls > 0) await Future<void>.delayed(const Duration(seconds: 5));

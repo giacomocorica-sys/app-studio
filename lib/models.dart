@@ -483,8 +483,13 @@ class Notebook {
     List<Map<String, dynamic>>? comments,
     this.revBase,
     this.revBy = '',
+    Map<String, String>? equations,
   })  : tags = tags ?? [],
-        comments = comments ?? [];
+        comments = comments ?? [],
+        equations = equations ?? {};
+
+  /// Equazioni dei documenti Word: immagine → LaTeX.
+  Map<String, String> equations;
 
   /// Revisione dei documenti Word: testo di partenza (null = revisione spenta) e chi l'ha avviata.
   String? revBase;
@@ -541,6 +546,7 @@ class Notebook {
         if (comments.isNotEmpty) 'cm': comments,
         if (revBase != null) 'rb': revBase,
         if (revBase != null) 'rbBy': revBy,
+        if (equations.isNotEmpty) 'eq': equations,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -561,6 +567,7 @@ class Notebook {
         share: j['sh'] as String? ?? '',
         revBase: j['rb'] as String?,
         revBy: j['rbBy'] as String? ?? '',
+        equations: ((j['eq'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v')),
         comments: ((j['cm'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))

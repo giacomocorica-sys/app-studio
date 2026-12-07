@@ -19,6 +19,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'page_canvas.dart';
 import 'search_index.dart';
+import 'office_extras.dart' show WinNative;
 import 'storage.dart';
 
 /// Manca la chiave Gemini gratuita.
@@ -100,6 +101,12 @@ class SmartInk {
           r.close();
         }
       }
+    }
+    if (WinNative.available) {
+      try {
+        final t = await WinNative.ink(strokes);
+        if (t.trim().isNotEmpty) return t.trim();
+      } catch (_) {}
     }
     final b = boundsOf(strokes);
     final png = await renderRegion(p, media, b, onlyStrokes: strokes.map((s) => s.id).toSet());

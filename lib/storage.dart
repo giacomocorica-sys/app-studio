@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'models.dart';
-import 'office_extras.dart' show Trash;
+import 'office_extras.dart' show Trash, OfficeHistory;
 import 'sync.dart';
 
 /// Riassunto di un quaderno per la libreria (senza i tratti).
@@ -356,7 +356,9 @@ class Storage {
 
   Future<void> saveOffice(Notebook nb, Map<String, dynamic> data) async {
     final dir = await dirOf(nb.id);
-    await _writeAtomic(File('${dir.path}/doc.json'), jsonEncode([data]));
+    final content = jsonEncode([data]);
+    await _writeAtomic(File('${dir.path}/doc.json'), content);
+    OfficeHistory.maybeSnapshot(dir.path, content);
     nb.updated = DateTime.now().millisecondsSinceEpoch;
     await save(nb);
   }
@@ -369,7 +371,9 @@ class Storage {
 
   Future<void> saveDoc(Notebook nb, List<dynamic> ops, {bool fromSync = false}) async {
     final dir = await dirOf(nb.id);
-    await _writeAtomic(File('${dir.path}/doc.json'), jsonEncode(ops));
+    final content = jsonEncode(ops);
+    await _writeAtomic(File('${dir.path}/doc.json'), content);
+    if (!fromSync) OfficeHistory.maybeSnapshot(dir.path, content);
     if (!fromSync) nb.updated = DateTime.now().millisecondsSinceEpoch;
     await save(nb, fromSync: fromSync);
   }

@@ -304,7 +304,8 @@ class WordDoc {
         media['word/$target'] = bytes;
         rels.write('<Relationship Id="$rid" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="$target"/>');
         final (w, h) = _imageSize(bytes);
-        var cx = (w > 0 ? w : 600) * 9525, cy = (h > 0 ? h : 400) * 9525;
+        final eqScale = name.startsWith('eq_') ? 3 : 1; // equazioni salvate a 3x
+        var cx = (w > 0 ? w : 600) * 9525 ~/ eqScale, cy = (h > 0 ? h : 400) * 9525 ~/ eqScale;
         const maxCx = 5900000; // circa 16 cm
         if (cx > maxCx) {
           cy = cy * maxCx ~/ cx;

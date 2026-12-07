@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'dart:io';
 // Elementi comuni a Word, Excel e PowerPoint.
 
 import 'package:flutter/material.dart';
@@ -143,4 +145,27 @@ Future<String?> pickFrom(BuildContext context, String title, Map<String, String>
       ),
     ),
   );
+}
+
+
+/// Stampa un PDF: su Android con la stampa di sistema, su Windows con l'app predefinita dei PDF.
+Future<void> printPdf(BuildContext context, String path, String title) async {
+  try {
+    if (Platform.isAndroid) {
+      await const MethodChannel('folio/print').invokeMethod('print', {'path': path, 'name': title});
+      return;
+    }
+    if (Platform.isWindows) {
+      final r = await Process.run('powershell', ['-NoProfile', '-Command', "Start-Process -FilePath '${path.replaceAll("'", "''")}' -Verb Print"]);
+      if (r.exitCode == 0) return;
+      await launchUrl(Uri.file(path));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ho aperto il PDF: premi Ctrl+P per stampare')));
+      }
+      return;
+    }
+    await launchUrl(Uri.file(path));
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Stampa non riuscita: $e')));
+  }
 }

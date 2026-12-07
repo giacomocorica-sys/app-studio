@@ -14,6 +14,7 @@ import 'main.dart' show display;
 import 'models.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
+import 'equations.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -136,6 +137,20 @@ class _DocScreenState extends State<DocScreen> {
           await Share.shareXFiles([XFile(pdf, mimeType: 'application/pdf')], subject: _nb!.title);
         });
         break;
+      case 'print':
+        await _run(() async {
+          final p = await _writeDocx();
+          final pdf = await DocxConverter.toPdf(p, _nb!.title);
+          if (mounted) await printPdf(context, pdf, _nb!.title);
+        });
+        break;
+      case 'history':
+        final content = await OfficeHistory.show(context, _nb!);
+        if (content == null || !mounted) return;
+        _attach(jsonDecode(content) as List);
+        setState(() {});
+        await _saveNow();
+        break;
       case 'hand':
         await _run(() async {
           final p = await _writeDocx();
@@ -204,6 +219,42 @@ class _DocScreenState extends State<DocScreen> {
     c.replaceText(i, 0, BlockEmbed.custom(CustomBlockEmbed('table', data)), TextSelection.collapsed(offset: i + 1));
   }
 
+  /// Equazione selezionata (immagine eq_…) vicino al cursore.
+  (int, String)? _selectedEquation() {
+    final c = _c!;
+    final off = c.selection.baseOffset;
+    var pos = 0;
+    for (final op in c.document.toDelta().toList()) {
+      final len = op.length ?? 0;
+      final d = op.data;
+      if (d is Map && d['image'] is String && '${d['image']}'.startsWith('eq_') && (off == pos || off == pos + 1)) {
+        return (pos, '${d['image']}');
+      }
+      pos += len;
+      if (pos > off + 1) break;
+    }
+    return null;
+  }
+
+  Future<void> _equation() async {
+    final nb = _nb!, c = _c!;
+    final sel = _selectedEquation();
+    final r = await EquationEditor.edit(context, initial: sel == null ? '' : nb.equations[sel.$2] ?? '');
+    if (r == null) return;
+    final tmp = File('${(await getTemporaryDirectory()).path}/equazione.png');
+    await tmp.writeAsBytes(r.png);
+    final name = await Storage.instance.addMedia(nb.id, tmp.path, 'eq');
+    nb.equations[name] = r.latex;
+    if (sel != null) {
+      nb.equations.remove(sel.$2);
+      c.replaceText(sel.$1, 1, BlockEmbed.image(name), TextSelection.collapsed(offset: sel.$1 + 1));
+    } else {
+      final i = c.selection.baseOffset < 0 ? c.document.length - 1 : c.selection.baseOffset;
+      c.replaceText(i, 0, BlockEmbed.image(name), TextSelection.collapsed(offset: i + 1));
+    }
+    await _saveNow();
+  }
+
   Future<void> _insertImage(ImageSource src) async {
     final x = await ImagePicker().pickImage(source: src, maxWidth: 2000, imageQuality: 88);
     if (x == null) return;
@@ -245,7 +296,20 @@ class _DocScreenState extends State<DocScreen> {
           ],
         ),
         actions: [
+          PresenceBar(nb: nb, where: () {
+            final c = _c;
+            if (c == null) return 'Documento';
+            final t = c.document.toPlainText();
+            final off = c.selection.baseOffset.clamp(0, t.length);
+            final para = '\n'.allMatches(t.substring(0, off)).length + 1;
+            return 'Paragrafo $para';
+          }),
           ClaudeButton(fileFor: _writeDocx),
+          IconButton(
+            tooltip: 'Equazione',
+            icon: const Icon(Icons.functions),
+            onPressed: _equation,
+          ),
           IconButton(
             tooltip: 'Inserisci tabella',
             icon: const Icon(Icons.table_chart_outlined),
@@ -271,6 +335,13 @@ class _DocScreenState extends State<DocScreen> {
                       onTap: () {
                         Navigator.pop(ctx);
                         _insertImage(ImageSource.camera);
+                      }),
+                  ListTile(
+                      leading: const Icon(Icons.functions),
+                      title: Text(_selectedEquation() == null ? 'Equazione' : 'Modifica l\'equazione selezionata'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _equation();
                       }),
                 ]),
               ),
@@ -325,6 +396,8 @@ class _DocScreenState extends State<DocScreen> {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'docx', child: Text('Esporta / condividi Word (.docx)')),
               PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
+              PopupMenuItem(value: 'print', child: Text('Stampa')),
+              PopupMenuItem(value: 'history', child: Text('Versioni precedenti')),
               PopupMenuItem(value: 'hand', child: Text('Crea una copia da annotare a mano')),
               PopupMenuItem(value: 'rename', child: Text('Rinomina')),
             ],
@@ -499,7 +572,7 @@ class _ImageEmbed extends EmbedBuilder {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(4),
         child: f.existsSync()
-            ? Image.file(f, fit: BoxFit.contain)
+            ? (name.startsWith('eq_') ? Center(child: Image.file(f, scale: 3)) : Image.file(f, fit: BoxFit.contain))
             : Container(
                 height: 120,
                 color: const Color(0x11000000),
