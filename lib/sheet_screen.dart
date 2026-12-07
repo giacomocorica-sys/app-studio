@@ -26,8 +26,11 @@ import 'storage.dart';
 import 'sync.dart';
 
 class SheetScreen extends StatefulWidget {
-  const SheetScreen({super.key, required this.notebookId});
+  const SheetScreen({super.key, required this.notebookId, this.initialCell = ''});
   final String notebookId;
+
+  /// Cella da mostrare all'apertura, es. "Foglio1!B4".
+  final String initialCell;
 
   @override
   State<SheetScreen> createState() => _SheetScreenState();
@@ -92,6 +95,14 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
       _nb = nb;
       _wb = d.isEmpty ? Workbook.empty() : Workbook.fromJson(d);
     });
+    if (widget.initialCell.isNotEmpty) {
+      final parts = widget.initialCell.split('!');
+      final sheet = parts.length > 1 ? parts.first : _s.name;
+      final i = _wb!.sheets.indexWhere((x) => x.name == sheet);
+      if (i >= 0) _wb!.active = i;
+      final p = parseCell(parts.last);
+      if (p != null) WidgetsBinding.instance.addPostFrameCallback((_) => _select(p.$1, p.$2));
+    }
     _syncEdit();
   }
 

@@ -34,6 +34,7 @@ import 'doc_screen.dart';
 import 'extras.dart';
 import 'office_common.dart' show printPdf;
 import 'office_extras.dart' show PresenceBar;
+import 'folio_plus.dart' show FolioLink, ParallelTranslateScreen;
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -354,6 +355,8 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'tidy', child: Text('Riordina la pagina con l\'AI')),
               const PopupMenuItem(value: 'translate', child: Text('Traduci la pagina…')),
+              const PopupMenuItem(value: 'parallel', child: Text('Traduzione affiancata del documento')),
+              const PopupMenuItem(value: 'pico', child: Text('Scheda dell\'articolo (PICO)')),
               PopupMenuItem(
                   value: 'read', child: Text(ReadAloud.speaking ? 'Ferma la lettura' : 'Leggi ad alta voce')),
               const PopupMenuItem(value: 'history', child: Text('Cronologia della pagina…')),
@@ -753,6 +756,13 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'split':
         await _openSplit();
+        break;
+      case 'parallel':
+        await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => ParallelTranslateScreen(nb: ctl.notebook, media: _media!, start: _current)));
+        break;
+      case 'pico':
+        await _articleCard();
         break;
       case 'translate':
         await _translatePage();
@@ -1263,6 +1273,10 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _openItem(PageModel page, PageItem it) async {
+    if (it.kind == 'link' && FolioLink.isLink(it.text)) {
+      await FolioLink.open(context, it.text);
+      return;
+    }
     if (it.kind == 'link') {
       final i = _ctl!.notebook.pages.indexWhere((p) => p.id == it.text);
       if (i < 0) {
@@ -2126,6 +2140,31 @@ class _EditorScreenState extends State<EditorScreen> {
       action: SnackBarAction(label: 'Stop', onPressed: () => ReadAloud.stop()),
     ));
   }
+
+  /// Riassunto strutturato di un articolo scientifico in una pagina.
+  Future<void> _articleCard() async {
+    final ctl = _ctl!;
+    final out = await withProgress(context, 'Leggo l\'articolo…', () async {
+      await SearchIndex.update(ctl.notebook, _media!);
+      final texts = await SearchIndex.texts(ctl.notebook.id);
+      final pages = ctl.notebook.pages.where((p) => p.isPdf).take(20).toList();
+      var text = pages.map((p) => texts[p.id] ?? '').join('\n\n');
+      if (text.length > 60000) text = text.substring(0, 60000);
+      if (text.trim().length < 200) {
+        final png = await NotebookMaterial.renderPagePng(_currentPage, _media!, 1400);
+        return AiQuick.ask(_picoSystem, 'Scheda dell\'articolo in questa pagina:', png: png);
+      }
+      return AiQuick.ask(_picoSystem, 'Testo dell\'articolo:\n\n$text');
+    });
+    if (out == null || out.isEmpty || !mounted) return;
+    final res = await showTextResult(context, title: 'Scheda dell\'articolo', text: out, actions: {'page': 'Inserisci come pagina'});
+    if (res != null) _insertTextPages(SmartInk.markdownToPlain(res.$2), heading: 'SCHEDA DELL\'ARTICOLO');
+  }
+
+  static const _picoSystem = 'Sei un medico esperto di medicina basata sulle evidenze. Prepara in italiano una scheda di una pagina per un journal club con: '
+      'citazione (autori, titolo, rivista, anno); domanda di ricerca in formato PICO (Popolazione, Intervento, Confronto, Outcome); '
+      'disegno dello studio; metodi essenziali; risultati principali con i numeri (effetti, IC 95%, p); limiti e rischio di bias; '
+      'conclusioni degli autori; valutazione critica e applicabilità clinica; livello di evidenza. Usa titoletti brevi ed elenchi.';
 
   Future<void> _translatePage() async {
     const langs = ['Inglese', 'Tedesco', 'Italiano', 'Francese', 'Spagnolo', 'Portoghese'];

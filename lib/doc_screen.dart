@@ -15,6 +15,10 @@ import 'models.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
 import 'equations.dart';
+import 'folio_plus.dart' show FolioLink;
+import 'forms_screen.dart' show SignaturePad;
+import 'extras.dart' show Dictation;
+import 'package:url_launcher/url_launcher.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -94,6 +98,7 @@ class _DocScreenState extends State<DocScreen> {
 
   @override
   void dispose() {
+    if (_dictating) Dictation.stop();
     _saveNow();
     _docSub?.cancel();
     _remote?.cancel();
@@ -255,6 +260,102 @@ class _DocScreenState extends State<DocScreen> {
     await _saveNow();
   }
 
+  // --- Dettatura continua con la punteggiatura a voce
+  bool _dictating = false;
+  int _dictStart = -1, _dictLen = 0;
+
+  static String _spoken(String t) {
+    var s = ' $t ';
+    const map = {
+      ' punto interrogativo': '?',
+      ' punto esclamativo': '!',
+      ' punto e virgola': ';',
+      ' due punti': ':',
+      ' nuovo paragrafo': '\n\n',
+      ' a capo': '\n',
+      ' virgola': ',',
+      ' punto': '.',
+      ' apri parentesi': ' (',
+      ' chiudi parentesi': ')',
+      ' apri virgolette': ' «',
+      ' chiudi virgolette': '»',
+      ' trattino': ' –',
+    };
+    map.forEach((k, v) => s = s.replaceAll(RegExp('${RegExp.escape(k)}(?=\\s)', caseSensitive: false), v));
+    s = s.trim();
+    // maiuscola dopo punto e a inizio paragrafo
+    s = s.replaceAllMapped(RegExp(r'([.?!]\s+|\n)([a-zàèéìòù])'), (m) => '${m[1]}${m[2]!.toUpperCase()}');
+    return s;
+  }
+
+  Future<void> _toggleDictation() async {
+    if (_dictating) {
+      _dictating = false;
+      await Dictation.stop();
+      setState(() {});
+      return;
+    }
+    _dictating = true;
+    setState(() {});
+    await _listenOnce();
+  }
+
+  Future<void> _listenOnce() async {
+    final c = _c;
+    if (c == null || !_dictating) return;
+    _dictStart = c.selection.baseOffset < 0 ? c.document.length - 1 : c.selection.baseOffset;
+    _dictLen = 0;
+    final ok = await Dictation.start((words, done) {
+      final cc = _c;
+      if (cc == null || !_dictating) return;
+      var t = _spoken(words);
+      if (t.isEmpty) return;
+      final prev = _dictStart > 0 ? cc.document.toPlainText()[_dictStart - 1] : '\n';
+      if (prev != ' ' && prev != '\n' && !t.startsWith(RegExp(r'[.,;:?!)»]'))) t = ' $t';
+      if (prev == '\n' || prev == '.' || prev == '?' || prev == '!') t = t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
+      cc.replaceText(_dictStart, _dictLen, t, TextSelection.collapsed(offset: _dictStart + t.length));
+      _dictLen = t.length;
+      if (done) {
+        _dictStart += _dictLen;
+        _dictLen = 0;
+        Future.delayed(const Duration(milliseconds: 300), _listenOnce);
+      }
+    });
+    if (!ok && mounted) {
+      _dictating = false;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dettatura non disponibile su questo dispositivo')));
+    }
+  }
+
+  Future<void> _insertSignature() async {
+    final saved = await SignaturePad.savedFile();
+    String? path;
+    if (await saved.exists()) {
+      path = saved.path;
+    } else {
+      if (!mounted) return;
+      path = await showDialog<String>(context: context, builder: (_) => const SignaturePad());
+    }
+    if (path == null) return;
+    final name = await Storage.instance.addMedia(_nb!.id, path, 'firma');
+    final c = _c!;
+    final i = c.selection.baseOffset < 0 ? c.document.length - 1 : c.selection.baseOffset;
+    c.replaceText(i, 0, BlockEmbed.image(name), TextSelection.collapsed(offset: i + 1));
+  }
+
+  Future<void> _linkToFile() async {
+    final c = _c!;
+    final l = await FolioLink.pick(context, exclude: _nb!.id);
+    if (l == null) return;
+    final sel = c.selection;
+    if (sel.isCollapsed) {
+      final i = sel.baseOffset < 0 ? c.document.length - 1 : sel.baseOffset;
+      c.replaceText(i, 0, l.$2, TextSelection(baseOffset: i, extentOffset: i + l.$2.length));
+    }
+    c.formatSelection(LinkAttribute(l.$1));
+  }
+
   Future<void> _insertImage(ImageSource src) async {
     final x = await ImagePicker().pickImage(source: src, maxWidth: 2000, imageQuality: 88);
     if (x == null) return;
@@ -306,6 +407,11 @@ class _DocScreenState extends State<DocScreen> {
           }),
           ClaudeButton(fileFor: _writeDocx),
           IconButton(
+            tooltip: _dictating ? 'Ferma la dettatura' : 'Dettatura (di\' "virgola", "punto", "a capo")',
+            icon: Icon(_dictating ? Icons.mic : Icons.mic_none, color: _dictating ? Colors.red : null),
+            onPressed: _toggleDictation,
+          ),
+          IconButton(
             tooltip: 'Equazione',
             icon: const Icon(Icons.functions),
             onPressed: _equation,
@@ -335,6 +441,20 @@ class _DocScreenState extends State<DocScreen> {
                       onTap: () {
                         Navigator.pop(ctx);
                         _insertImage(ImageSource.camera);
+                      }),
+                  ListTile(
+                      leading: const Icon(Icons.draw_outlined),
+                      title: const Text('Firma'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _insertSignature();
+                      }),
+                  ListTile(
+                      leading: const Icon(Icons.link_rounded),
+                      title: const Text('Collegamento a un altro file'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _linkToFile();
                       }),
                   ListTile(
                       leading: const Icon(Icons.functions),
@@ -498,6 +618,13 @@ class _DocScreenState extends State<DocScreen> {
                                 scrollable: false,
                                 expands: false,
                                 embedBuilders: [_ImageEmbed(_dir), _TableEmbed()],
+                                onLaunchUrl: (url) {
+                                  if (FolioLink.isLink(url)) {
+                                    FolioLink.open(context, url);
+                                  } else {
+                                    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                                  }
+                                },
                               ),
                             ),
                             const SizedBox(height: 24),

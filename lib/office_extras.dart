@@ -18,7 +18,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'ai_screen.dart' show Flashcard;
+import 'folio_plus.dart' show VocabStore, SourcesLibrary;
 import 'extras.dart';
 import 'formulas.dart';
 import 'models.dart';
@@ -63,7 +63,13 @@ class SheetTemplates {
     'logbook': 'Logbook delle procedure',
     'budget': 'Budget mensile',
     'studio': 'Piano di studio',
+    'infusioni': 'Calcolo infusioni (ml/h)',
+    'pediatria': 'Dosi pediatriche a peso',
+    'oppioidi': 'Conversione oppioidi (MME)',
+    'score': 'Score preoperatori (ASA, Apfel, STOP-BANG, RCRI)',
   };
+
+  static const _verify = 'Strumento di calcolo: ricontrolla sempre dosi e risultati con il protocollo del tuo ospedale.';
 
   static CellStyleData _head(int fill) => CellStyleData(bold: true, color: 0xFFFFFFFF, fill: fill, align: 'c');
 
@@ -173,6 +179,131 @@ class SheetTemplates {
         s.rules.add(CondRule('D2:D${t + 1}', 'neg', '', '', 0xFFF8D7D3));
         s.colW.addAll({0: 190, 1: 110, 2: 110, 3: 120});
         s.freezeR = 1;
+        return Workbook([s]);
+      case 'infusioni':
+        final s = SheetData('Infusioni');
+        const red = 0xFFB3261E;
+        _row(s, 0, [_verify], style: CellStyleData(italic: true, color: red));
+        _row(s, 1, ['Farmaco', 'Concentrazione (mg/ml)', 'Peso (kg)', 'Dose', 'Unità', 'Velocità (ml/h)'], style: _head(0xFF2B579A));
+        _row(s, 2, ['Esempio', '0.1', '70', '0.05', 'µg/kg/min']);
+        for (var r = 2; r < 32; r++) {
+          final x = r + 1;
+          s.cells[cellName(5, r)] = Cell(
+              raw: '=SE(O(B$x="";D$x="";E$x="");"";ARROTONDA(SE(E$x="µg/kg/min";D$x*C$x*60/1000/B$x;SE(E$x="µg/kg/h";D$x*C$x/1000/B$x;'
+                  'SE(E$x="mg/kg/h";D$x*C$x/B$x;SE(E$x="mg/h";D$x/B$x;SE(E$x="µg/min";D$x*60/1000/B$x;SE(E$x="UI/h";D$x/B$x;0))))));2))',
+              style: CellStyleData(bold: true, fill: 0xFFE8F0FB));
+        }
+        _list(s, 4, 2, 31, ['µg/kg/min', 'µg/kg/h', 'mg/kg/h', 'mg/h', 'µg/min', 'UI/h']);
+        _row(s, 33, ['Per le unità/h (UI/h) la concentrazione va in UI/ml.'], style: CellStyleData(italic: true));
+        s.colW.addAll({0: 180, 1: 150, 2: 90, 3: 80, 4: 110, 5: 130});
+        s.freezeR = 2;
+        return Workbook([s]);
+      case 'pediatria':
+        final s = SheetData('Pediatria');
+        const red = 0xFFB3261E;
+        _row(s, 0, ['Peso (kg)', ''], style: CellStyleData(bold: true, size: 14));
+        s.cells['B1']!.style.fill = 0xFFFFF1C9;
+        _row(s, 1, [_verify], style: CellStyleData(italic: true, color: red));
+        _row(s, 2, ['Farmaco', 'Dose (mg/kg)', 'Dose massima (mg)', 'Concentrazione (mg/ml)', 'Dose (mg)', 'Volume (ml)'], style: _head(0xFF6B4FA0));
+        for (var r = 3; r < 33; r++) {
+          final x = r + 1;
+          s.cells[cellName(4, r)] = Cell(raw: '=SE(O(B$x="";\$B\$1="");"";ARROTONDA(SE(C$x="";B$x*\$B\$1;MIN(B$x*\$B\$1;C$x));2))', style: CellStyleData(bold: true));
+          s.cells[cellName(5, r)] = Cell(raw: '=SE(O(E$x="";D$x="");"";ARROTONDA(E$x/D$x;2))', style: CellStyleData(bold: true, fill: 0xFFF1EBFA));
+        }
+        s.colW.addAll({0: 180, 1: 110, 2: 140, 3: 160, 4: 100, 5: 110});
+        s.freezeR = 3;
+        return Workbook([s]);
+      case 'oppioidi':
+        final f = SheetData('Fattori');
+        _row(f, 0, ['Oppioide', 'Fattore MME', 'Unità della dose'], style: _head(0xFF0F8B8D));
+        const factors = [
+          ['Morfina orale', '1', 'mg/die'],
+          ['Morfina ev / sc', '3', 'mg/die'],
+          ['Ossicodone orale', '1.5', 'mg/die'],
+          ['Idromorfone orale', '5', 'mg/die'],
+          ['Tapentadolo orale', '0.4', 'mg/die'],
+          ['Tramadolo orale', '0.2', 'mg/die'],
+          ['Codeina orale', '0.15', 'mg/die'],
+          ['Fentanyl transdermico', '2.4', 'µg/h'],
+        ];
+        for (var i = 0; i < factors.length; i++) {
+          _row(f, i + 1, factors[i]);
+        }
+        _row(f, factors.length + 2, ['Fattori indicativi (CDC 2022, morfina ev 1:3). Il metadone non è incluso: la conversione non è lineare.'],
+            style: CellStyleData(italic: true));
+        f.colW.addAll({0: 200, 1: 110, 2: 130});
+        final s = SheetData('Conversione');
+        _row(s, 0, [_verify], style: CellStyleData(italic: true, color: 0xFFB3261E));
+        _row(s, 1, ['Oppioide attuale', 'Dose', 'Unità', 'Fattore', 'MME/die'], style: _head(0xFF0F8B8D));
+        final names = [for (final x in factors) x[0]];
+        for (var r = 2; r < 8; r++) {
+          final x = r + 1;
+          s.cells[cellName(2, r)] = Cell(raw: '=SE(A$x="";"";CERCA.VERT(A$x;Fattori!A:C;3;FALSO))');
+          s.cells[cellName(3, r)] = Cell(raw: '=SE(A$x="";"";CERCA.VERT(A$x;Fattori!A:B;2;FALSO))');
+          s.cells[cellName(4, r)] = Cell(raw: '=SE(O(A$x="";B$x="");"";B$x*D$x)', style: CellStyleData(bold: true));
+        }
+        _list(s, 0, 2, 7, names);
+        _row(s, 9, ['Totale MME/die', '', '', '', '=SOMMA(E3:E8)'], style: CellStyleData(bold: true, fill: 0xFFE0F2F1));
+        _row(s, 11, ['Oppioide di arrivo', 'Riduzione per tolleranza crociata (%)', 'Fattore', 'Dose equivalente', 'Dose dopo riduzione'], style: _head(0xFF0F8B8D));
+        _row(s, 12, ['Ossicodone orale', '25', '=SE(A13="";"";CERCA.VERT(A13;Fattori!A:B;2;FALSO))', '=SE(O(A13="";E10=0);"";ARROTONDA(E10/C13;1))',
+            '=SE(D13="";"";ARROTONDA(D13*(1-B13/100);1))']);
+        _list(s, 0, 12, 12, names);
+        _row(s, 13, ['', '', '', '=SE(A13="";"";CERCA.VERT(A13;Fattori!A:C;3;FALSO))']);
+        s.colW.addAll({0: 200, 1: 210, 2: 90, 3: 140, 4: 150});
+        return Workbook([s, f]);
+      case 'score':
+        final s = SheetData('Score');
+        const blue = 0xFF2B579A;
+        _row(s, 0, ['Classificazione e score preoperatori: supporto alla decisione, non sostituiscono la valutazione clinica.'],
+            style: CellStyleData(italic: true, color: 0xFFB3261E));
+        _row(s, 2, ['ASA', ''], style: _head(blue));
+        s.cells['B4'] = Cell(raw: 'ASA II', list: ['ASA I', 'ASA II', 'ASA III', 'ASA IV', 'ASA V', 'ASA VI']);
+        s.cells['A4'] = Cell(raw: 'Classe');
+        s.cells['C4'] = Cell(
+            raw: '=SE(B4="ASA I";"Paziente sano";SE(B4="ASA II";"Malattia sistemica lieve";SE(B4="ASA III";"Malattia sistemica grave";'
+                'SE(B4="ASA IV";"Malattia sistemica grave, minaccia costante per la vita";SE(B4="ASA V";"Moribondo, non sopravvive senza intervento";'
+                'SE(B4="ASA VI";"Morte cerebrale, donatore di organi";""))))))');
+        void yesNo(int from, int to) => _list(s, 1, from, to, ['Sì', 'No']);
+        _row(s, 6, ['Apfel (PONV)', 'Sì/No'], style: _head(blue));
+        const apfel = ['Sesso femminile', 'Non fumatore', 'Storia di PONV o cinetosi', 'Oppioidi postoperatori'];
+        for (var i = 0; i < apfel.length; i++) {
+          _row(s, 7 + i, [apfel[i], 'No']);
+        }
+        yesNo(7, 10);
+        _row(s, 11, ['Punteggio', '=CONTA.SE(B8:B11;"Sì")', '=SCEGLI(B12+1;"Rischio PONV ~10%";"~21%";"~39%";"~61%";"~79%")'], style: CellStyleData(bold: true));
+        _row(s, 13, ['STOP-BANG (OSAS)', 'Sì/No'], style: _head(blue));
+        const sb = [
+          'Russa forte',
+          'Stanchezza diurna',
+          'Apnee osservate',
+          'Ipertensione',
+          'BMI > 35',
+          'Età > 50 anni',
+          'Circonferenza collo > 40 cm',
+          'Sesso maschile',
+        ];
+        for (var i = 0; i < sb.length; i++) {
+          _row(s, 14 + i, [sb[i], 'No']);
+        }
+        yesNo(14, 21);
+        _row(s, 22, ['Punteggio', '=CONTA.SE(B15:B22;"Sì")', '=SE(B23<=2;"Rischio basso";SE(B23<=4;"Rischio intermedio";"Rischio alto"))'], style: CellStyleData(bold: true));
+        _row(s, 24, ['RCRI (Lee)', 'Sì/No'], style: _head(blue));
+        const rcri = [
+          'Chirurgia ad alto rischio (intraperitoneale, intratoracica, vascolare sovrainguinale)',
+          'Cardiopatia ischemica',
+          'Scompenso cardiaco',
+          'Malattia cerebrovascolare',
+          'Diabete in terapia insulinica',
+          'Creatinina > 2 mg/dl',
+        ];
+        for (var i = 0; i < rcri.length; i++) {
+          _row(s, 25 + i, [rcri[i], 'No']);
+        }
+        yesNo(25, 30);
+        _row(s, 31, ['Punteggio', '=CONTA.SE(B26:B31;"Sì")', '=SCEGLI(MIN(B32;3)+1;"MACE ~3,9%";"~6,0%";"~10,1%";"≥15%")'], style: CellStyleData(bold: true));
+        _row(s, 32, ['Rischi indicativi da letteratura (Apfel 1999; Chung 2008; Duceppe 2017).'], style: CellStyleData(italic: true));
+        s.rules.add(CondRule('B8:B31', '=', 'Sì', '', 0xFFFDE2E1));
+        s.colW.addAll({0: 330, 1: 110, 2: 300});
         return Workbook([s]);
       default:
         final s = SheetData('Studio');
@@ -330,19 +461,30 @@ class Bibliography {
           decoration: const InputDecoration(labelText: 'DOI, PMID o link dell\'articolo', border: OutlineInputBorder()),
         ),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, '@fonti'), child: const Text('Dalle mie fonti')),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
           FilledButton(onPressed: () => Navigator.pop(ctx, t.text), child: const Text('Cita')),
         ],
       );
     });
     if (q == null || q.trim().isEmpty || !context.mounted) return;
-    final info = await withProgress(context, 'Cerco l\'articolo…', () => ArticleImport.resolve(q.trim()));
-    if (info == null || info.title.isEmpty) {
-      if (context.mounted) _snack(context, 'Articolo non trovato: controlla DOI o PMID');
-      return;
+    String citation, doi;
+    if (q == '@fonti') {
+      final src = await SourcesLibrary.pickSource(context);
+      if (src == null || !context.mounted) return;
+      doi = '${src['doi'] ?? ''}';
+      citation = '${src['citation'] ?? ''}'.isNotEmpty ? '${src['citation']}' : '${src['title'] ?? ''}${doi.isEmpty ? '' : '. doi:$doi'}';
+    } else {
+      final info = await withProgress(context, 'Cerco l\'articolo…', () => ArticleImport.resolve(q.trim()));
+      if (info == null || info.title.isEmpty) {
+        if (context.mounted) _snack(context, 'Articolo non trovato: controlla DOI o PMID');
+        return;
+      }
+      citation = info.citation;
+      doi = info.doi;
     }
     final cursor = c.selection.baseOffset.clamp(0, c.document.length - 1);
-    final n = _addRef(c, info.citation, info.doi);
+    final n = _addRef(c, citation, doi);
     final pos = math.min(cursor, _headingOffset(c) ?? cursor);
     c.replaceText(pos, 0, ' [$n]', TextSelection.collapsed(offset: pos + 3 + '$n'.length));
     if (context.mounted) _snack(context, 'Citazione [$n] inserita, bibliografia aggiornata in fondo');
@@ -1368,24 +1510,14 @@ class _WordSheetState extends State<_WordSheet> {
   }
 
   Future<void> _saveCard() async {
-    final id = widget.notebookId;
     final r = _r;
-    if (id == null || r == null) return;
-    final f = File('${(await Storage.instance.dirOf(id)).path}/flashcards.json');
-    final list = <Flashcard>[];
-    if (await f.exists()) {
-      try {
-        list.addAll((jsonDecode(await f.readAsString()) as List).map((e) => Flashcard.fromJson(Map<String, dynamic>.from(e as Map))));
-      } catch (_) {}
-    }
-    final q = '${r['lemma'] ?? widget.word}';
-    if (!list.any((c) => c.q == q)) {
-      list.add(Flashcard(q, '${r['traduzione'] ?? ''}${'${r['grammatica'] ?? ''}'.isNotEmpty ? '\n${r['grammatica']}' : ''}', widget.page));
-      await f.writeAsString(jsonEncode(list.map((c) => c.toJson()).toList()));
-    }
+    if (r == null) return;
+    final word = '${r['lemma'] ?? widget.word}';
+    final ex = '${r['esempio'] ?? ''}${'${r['esempio_it'] ?? ''}'.isNotEmpty ? ' — ${r['esempio_it']}' : ''}';
+    final added = await VocabStore.add(word, '${r['traduzione'] ?? ''}', grammar: '${r['grammatica'] ?? ''}', example: ex);
     if (mounted) {
       Navigator.pop(context);
-      _snack(context, 'Salvata tra le flashcard del quaderno');
+      _snack(context, added ? 'Salvata nel vocabolario (menu laterale → Vocabolario tedesco)' : 'È già nel vocabolario');
     }
   }
 
@@ -1430,8 +1562,7 @@ class _WordSheetState extends State<_WordSheet> {
           ],
           const SizedBox(height: 16),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            if (widget.notebookId != null)
-              FilledButton.icon(onPressed: r == null ? null : _saveCard, icon: const Icon(Icons.style_outlined), label: const Text('Salva come flashcard')),
+            FilledButton.icon(onPressed: r == null ? null : _saveCard, icon: const Icon(Icons.style_outlined), label: const Text('Salva nel vocabolario')),
             OutlinedButton.icon(
               onPressed: () => launchUrl(Uri.parse('https://www.dict.cc/?s=${Uri.encodeComponent(widget.word)}'), mode: LaunchMode.externalApplication),
               icon: const Icon(Icons.open_in_new),

@@ -484,9 +484,13 @@ class Notebook {
     this.revBase,
     this.revBy = '',
     Map<String, String>? equations,
+    this.source,
   })  : tags = tags ?? [],
         comments = comments ?? [],
         equations = equations ?? {};
+
+  /// Dati bibliografici (doi, title, authors, journal, year, citation) se è una fonte.
+  Map<String, dynamic>? source;
 
   /// Equazioni dei documenti Word: immagine → LaTeX.
   Map<String, String> equations;
@@ -547,6 +551,7 @@ class Notebook {
         if (revBase != null) 'rb': revBase,
         if (revBase != null) 'rbBy': revBy,
         if (equations.isNotEmpty) 'eq': equations,
+        if (source != null) 'src': source,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -567,6 +572,7 @@ class Notebook {
         share: j['sh'] as String? ?? '',
         revBase: j['rb'] as String?,
         revBy: j['rbBy'] as String? ?? '',
+        source: j['src'] == null ? null : Map<String, dynamic>.from(j['src'] as Map),
         equations: ((j['eq'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v')),
         comments: ((j['cm'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
         pages: ((j['pages'] as List?) ?? [])

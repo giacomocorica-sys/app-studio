@@ -74,6 +74,7 @@ class SyncService extends ChangeNotifier {
 
   /// Documento usato dal telecomando delle presentazioni.
   DocumentReference<Map<String, dynamic>> remoteDoc() => _user.collection('meta').doc('remote');
+  DocumentReference<Map<String, dynamic>> userMeta(String name) => _user.collection('meta').doc(name);
 
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   DocumentReference<Map<String, dynamic>> get _user => _db.collection('users').doc(_uid);

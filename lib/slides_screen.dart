@@ -25,8 +25,9 @@ import 'storage.dart';
 import 'sync.dart';
 
 class SlidesScreen extends StatefulWidget {
-  const SlidesScreen({super.key, required this.notebookId});
+  const SlidesScreen({super.key, required this.notebookId, this.initialSlide = 0});
   final String notebookId;
+  final int initialSlide;
 
   @override
   State<SlidesScreen> createState() => _SlidesScreenState();
@@ -92,6 +93,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
       _deck = deck;
       _dir = dir;
       _images = imgs;
+      _cur = widget.initialSlide.clamp(0, deck.slides.length - 1);
     });
     _notes.text = _slide.notes;
   }
@@ -508,6 +510,11 @@ class _SlidesScreenState extends State<SlidesScreen> {
       case 'ai':
         await _aiSlides();
         break;
+      case 'second':
+        _slide.notes = _notes.text;
+        await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PresenterScreen(deck: _deck!, images: _images, deckId: widget.notebookId, title: _nb!.title, start: _cur)));
+        break;
       case 'present0':
         await _present(start: 0);
         break;
@@ -725,14 +732,15 @@ class _SlidesScreenState extends State<SlidesScreen> {
           ClaudeButton(fileFor: _pptxPath),
           PopupMenuButton<String>(
             onSelected: _menu,
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'pptx', child: Text('Esporta PowerPoint (.pptx)')),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'pptx', child: Text('Esporta PowerPoint (.pptx)')),
               PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
               PopupMenuItem(value: 'print', child: Text('Stampa')),
               PopupMenuItem(value: 'history', child: Text('Versioni precedenti')),
               PopupMenuItem(value: 'png', child: Text('Diapositiva come immagine')),
               PopupMenuItem(value: 'ai', child: Text('Crea diapositive con l\'AI')),
               PopupMenuItem(value: 'present0', child: Text('Presenta dall\'inizio')),
+              if (Platform.isWindows) PopupMenuItem(value: 'second', child: Text('Presenta su un secondo schermo (vista relatore)')),
               PopupMenuItem(value: 'record', child: Text('Registra la presentazione con la voce')),
               PopupMenuItem(value: 'recs', child: Text('Registrazioni salvate')),
               PopupMenuItem(value: 'remote', child: Text('Telecomando (su questo telefono)')),
@@ -1709,5 +1717,294 @@ class VideoExport {
       if (isCancelled()) return null;
       rethrow;
     }
+  }
+}
+
+
+// -----------------------------------------------------------------------------
+// Secondo schermo: vista relatore qui, diapositive a schermo intero sul proiettore
+
+class PresenterScreen extends StatefulWidget {
+  const PresenterScreen({super.key, required this.deck, required this.images, required this.deckId, required this.title, this.start = 0});
+  final Deck deck;
+  final Map<String, ui.Image> images;
+  final String deckId, title;
+  final int start;
+  @override
+  State<PresenterScreen> createState() => _PresenterScreenState();
+}
+
+class _PresenterScreenState extends State<PresenterScreen> {
+  ServerSocket? _server;
+  Socket? _client;
+  Process? _child;
+  late List<Slide> _slides;
+  int _i = 0, _step = 0;
+  bool _black = false;
+  final DateTime _start = DateTime.now();
+  Timer? _clock;
+  StreamSubscription? _remote;
+  final FocusNode _focus = FocusNode();
+  String _status = 'Apro la finestra del pubblico…';
+
+  Slide get _slide => _slides[_i];
+
+  @override
+  void initState() {
+    super.initState();
+    _slides = widget.deck.slides.where((s) => !s.hidden).toList();
+    if (_slides.isEmpty) _slides = widget.deck.slides;
+    final st = widget.deck.slides[widget.start.clamp(0, widget.deck.slides.length - 1)];
+    _i = math.max(0, _slides.indexOf(st));
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    _remote = RemoteControl.listenCommands((cmd, n) {
+      if (cmd == 'next') _next();
+      if (cmd == 'prev') _prev();
+      if (cmd == 'black') _toggleBlack();
+      if (cmd == 'first') _go(0);
+    });
+    _open();
+  }
+
+  Future<void> _open() async {
+    try {
+      final srv = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      _server = srv;
+      srv.listen((c) {
+        _client = c;
+        if (mounted) setState(() => _status = 'Finestra del pubblico collegata');
+        _send();
+        c.listen((_) {}, onDone: () {
+          if (mounted) setState(() => _status = 'La finestra del pubblico è stata chiusa');
+          _client = null;
+        }, onError: (_) {});
+      });
+      _child = await Process.start(Platform.resolvedExecutable, ['--folio-present', '--port=${srv.port}', '--deck=${widget.deckId}']);
+    } catch (e) {
+      if (mounted) setState(() => _status = 'Non riesco ad aprire la seconda finestra: $e');
+    }
+  }
+
+  void _send() {
+    final idx = widget.deck.slides.indexOf(_slide);
+    try {
+      _client?.write('${jsonEncode({'i': idx, 'st': _step, 'b': _black})}\n');
+    } catch (_) {}
+    RemoteControl.publish(deck: widget.deckId, title: widget.title, slide: _i, total: _slides.length, notes: _slide.notes, on: true);
+  }
+
+  void _go(int i, {int step = 0}) {
+    setState(() {
+      _i = i.clamp(0, _slides.length - 1);
+      _step = step;
+    });
+    _send();
+  }
+
+  void _next() {
+    if (_black) return _toggleBlack();
+    if (_step < _slide.steps) {
+      setState(() => _step++);
+      _send();
+    } else if (_i < _slides.length - 1) {
+      _go(_i + 1);
+    }
+  }
+
+  void _prev() {
+    if (_step > 0) {
+      setState(() => _step--);
+      _send();
+    } else if (_i > 0) {
+      _go(_i - 1, step: _slides[_i - 1].steps);
+    }
+  }
+
+  void _toggleBlack() {
+    setState(() => _black = !_black);
+    _send();
+  }
+
+  @override
+  void dispose() {
+    try {
+      _client?.write('${jsonEncode({'q': 1})}\n');
+      _client?.destroy();
+    } catch (_) {}
+    _server?.close();
+    Future.delayed(const Duration(seconds: 2), () => _child?.kill());
+    _clock?.cancel();
+    _remote?.cancel();
+    RemoteControl.publish(deck: widget.deckId, title: widget.title, slide: _i, total: _slides.length, notes: '', on: false);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Widget _slideView(Slide s, int step) => AspectRatio(
+        aspectRatio: widget.deck.w / widget.deck.h,
+        child: Container(
+          decoration: BoxDecoration(border: Border.all(color: Colors.white24)),
+          child: CustomPaint(painter: _PresentPainter(widget.deck, s, widget.images, const [], const [], const [], step)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final e = DateTime.now().difference(_start);
+    final next = _step < _slide.steps ? (_slide, _step + 1) : (_i + 1 < _slides.length ? (_slides[_i + 1], 0) : null);
+    return Scaffold(
+      backgroundColor: const Color(0xFF15171C),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF15171C),
+        foregroundColor: Colors.white,
+        title: Text('Vista relatore · ${widget.title}'),
+        actions: [
+          Center(child: Text(_status, style: const TextStyle(color: Colors.white54, fontSize: 12))),
+          const SizedBox(width: 12),
+          IconButton(tooltip: 'Termina', icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        ],
+      ),
+      body: KeyboardListener(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: (k) {
+          if (k is! KeyDownEvent) return;
+          final key = k.logicalKey;
+          if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.pageDown || key == LogicalKeyboardKey.enter) _next();
+          if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.pageUp || key == LogicalKeyboardKey.backspace) _prev();
+          if (key == LogicalKeyboardKey.keyB || key == LogicalKeyboardKey.period) _toggleBlack();
+          if (key == LogicalKeyboardKey.escape) Navigator.pop(context);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              flex: 3,
+              child: Column(children: [
+                Expanded(child: Center(child: Stack(children: [
+                  _slideView(_slide, _step),
+                  if (_black) const Positioned.fill(child: ColoredBox(color: Color(0xCC000000), child: Center(child: Text('Schermo nero', style: TextStyle(color: Colors.white70))))),
+                ]))),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: FilledButton.tonal(onPressed: _prev, child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.chevron_left, size: 32)))),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      flex: 2,
+                      child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC43E1C)),
+                          onPressed: _next,
+                          child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.chevron_right, size: 40)))),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(onPressed: _toggleBlack, icon: const Icon(Icons.dark_mode_outlined), label: const Text('Nero')),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 2,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${e.inMinutes}:${(e.inSeconds % 60).toString().padLeft(2, '0')}   ·   ${_i + 1} / ${_slides.length}',
+                    style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 12),
+                const Text('Successiva', style: TextStyle(color: Colors.white54)),
+                const SizedBox(height: 6),
+                if (next != null) SizedBox(height: 170, child: _slideView(next.$1, next.$2)) else const Text('Fine', style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 16),
+                const Text('Note', style: TextStyle(color: Colors.white54)),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Text(_slide.notes.isEmpty ? 'Nessuna nota' : _slide.notes,
+                        style: const TextStyle(color: Colors.white, fontSize: 20, height: 1.4)),
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Finestra del pubblico (processo separato, a schermo intero sul secondo monitor).
+class AudienceScreen extends StatefulWidget {
+  const AudienceScreen({super.key, required this.port, required this.deckId});
+  final int port;
+  final String deckId;
+  @override
+  State<AudienceScreen> createState() => _AudienceScreenState();
+}
+
+class _AudienceScreenState extends State<AudienceScreen> {
+  Deck? _deck;
+  Map<String, ui.Image> _images = {};
+  int _i = 0, _step = 0;
+  bool _black = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final d = await Storage.instance.loadOffice(widget.deckId);
+      final dir = (await Storage.instance.dirOf(widget.deckId)).path;
+      final deck = Deck.fromJson(d);
+      final imgs = await loadDeckImages(deck, dir);
+      setState(() {
+        _deck = deck;
+        _images = imgs;
+      });
+      final s = await Socket.connect(InternetAddress.loopbackIPv4, widget.port);
+      s.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+        final m = jsonDecode(line) as Map;
+        if (m['q'] == 1) exit(0);
+        if (!mounted) return;
+        setState(() {
+          _i = (m['i'] as num?)?.toInt() ?? _i;
+          _step = (m['st'] as num?)?.toInt() ?? 0;
+          _black = m['b'] == true;
+        });
+      }, onDone: () => exit(0), onError: (_) => exit(0));
+    } catch (_) {
+      exit(0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _deck;
+    if (d == null || d.slides.isEmpty) return const Scaffold(backgroundColor: Colors.black);
+    final s = d.slides[_i.clamp(0, d.slides.length - 1)];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: _black
+          ? const SizedBox.expand()
+          : Center(
+              child: AspectRatio(
+                aspectRatio: d.w / d.h,
+                child: AnimatedSwitcher(
+                  duration: Duration(milliseconds: s.transition.isEmpty ? 0 : 450),
+                  transitionBuilder: (child, a) => switch (s.transition) {
+                    'slide' => SlideTransition(
+                        position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: child),
+                    'zoom' => ScaleTransition(
+                        scale: Tween(begin: 0.85, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+                        child: FadeTransition(opacity: a, child: child)),
+                    _ => FadeTransition(opacity: a, child: child),
+                  },
+                  child: CustomPaint(
+                    key: ValueKey(s.id),
+                    painter: _PresentPainter(d, s, _images, const [], const [], const [], _step),
+                    size: Size.infinite,
+                  ),
+                ),
+              ),
+            ),
+    );
   }
 }

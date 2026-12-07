@@ -28,7 +28,11 @@ class NotebookMeta {
     this.locked = false,
     this.tags = const [],
     this.shared = false,
+    this.source,
   });
+
+  /// Dati bibliografici se il file è una fonte (articolo).
+  final Map<String, dynamic>? source;
 
   final bool shared;
 
@@ -67,6 +71,7 @@ class NotebookMeta {
         'lk': locked,
         'tg': tags,
         'sh': shared,
+        if (source != null) 'src': source,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -84,6 +89,7 @@ class NotebookMeta {
         locked: j['lk'] as bool? ?? false,
         tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
         shared: j['sh'] as bool? ?? false,
+        source: j['src'] == null ? null : Map<String, dynamic>.from(j['src'] as Map),
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -102,6 +108,7 @@ class NotebookMeta {
         locked: nb.isLocked,
         tags: nb.tags,
         shared: nb.isShared,
+        source: nb.source,
       );
 }
 

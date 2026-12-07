@@ -11,6 +11,7 @@ import 'models.dart';
 import 'pdf_cache.dart';
 import 'extras.dart';
 import 'office_extras.dart' show WordHelp, ocrWordAt;
+import 'folio_plus.dart' show FolioLink;
 import 'shapes.dart';
 import 'smart_ink.dart';
 import 'templates.dart';
@@ -1116,6 +1117,13 @@ class _PageCanvasState extends State<PageCanvas> {
           controller: sc,
           children: [
             const ListTile(title: Text('Collega a…'), subtitle: Text('Toccando il collegamento con il dito ci vai')),
+            ListTile(
+              leading: const Icon(Icons.link_rounded),
+              title: const Text('Un altro file'),
+              subtitle: const Text('Quaderno, Word, una cella di Excel o una diapositiva'),
+              onTap: () => Navigator.pop(ctx, '@file'),
+            ),
+            const Divider(height: 1),
             for (var i = 0; i < pages.length; i++)
               if (pages[i].id != page.id)
                 ListTile(
@@ -1129,11 +1137,19 @@ class _PageCanvasState extends State<PageCanvas> {
       ),
     );
     if (target == null) return;
+    var t = target;
+    if (t == '@file') {
+      if (!mounted) return;
+      final l = await FolioLink.pick(context, exclude: ctl.notebook.id);
+      if (l == null) return;
+      t = l.$1;
+      _snack('Collegato a ${l.$2}');
+    }
     ctl.addItem(
         page,
         PageItem(
             id: newId(), kind: 'link', x: b.left - 3, y: b.top - 3, w: b.width + 6, h: b.height + 6,
-            text: target, color: 0xFF2B5FD9));
+            text: t, color: t.startsWith('folio:') ? 0xFF0F8B8D : 0xFF2B5FD9));
     _clearSelection();
   }
 

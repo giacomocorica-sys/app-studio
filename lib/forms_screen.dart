@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -30,6 +31,7 @@ class _FormsScreenState extends State<FormsScreen> {
   String? _err;
   bool _flatten = false;
   bool _saving = false;
+  int _fillGen = 0;
 
   @override
   void initState() {
@@ -61,6 +63,115 @@ class _FormsScreenState extends State<FormsScreen> {
     } catch (e) {
       setState(() => _err = '$e');
     }
+  }
+
+  // --- Profilo personale per compilare i moduli (resta solo su questo dispositivo)
+
+  static const _profileFields = <String, String>{
+    'nome': 'Nome',
+    'cognome': 'Cognome',
+    'nascita': 'Data di nascita (gg.mm.aaaa)',
+    'luogo': 'Luogo di nascita',
+    'cittadinanza': 'Cittadinanza',
+    'via': 'Via e numero',
+    'cap': 'CAP',
+    'citta': 'Città',
+    'paese': 'Paese',
+    'email': 'Email',
+    'telefono': 'Telefono',
+    'professione': 'Professione',
+  };
+
+  static const _patterns = <String, List<String>>{
+    'nome': ['vorname', 'first', 'given', 'nome', 'firstname'],
+    'cognome': ['nachname', 'familienname', 'surname', 'last', 'cognome', 'lastname', 'family'],
+    'nascita': ['geburtsdatum', 'birth', 'nascita', 'dob', 'geb'],
+    'luogo': ['geburtsort', 'placeofbirth', 'luogo'],
+    'cittadinanza': ['staatsang', 'nationality', 'citizenship', 'cittadinanza', 'nazionalit'],
+    'via': ['strasse', 'straße', 'street', 'address', 'adresse', 'indirizzo', 'via'],
+    'cap': ['plz', 'postleitzahl', 'zip', 'postal', 'cap'],
+    'citta': ['ort', 'city', 'stadt', 'citta', 'città', 'wohnort', 'town'],
+    'paese': ['land', 'country', 'paese', 'stato'],
+    'email': ['mail'],
+    'telefono': ['telefon', 'phone', 'tel', 'mobile', 'handy', 'cellulare'],
+    'professione': ['beruf', 'occupation', 'profession', 'professione'],
+  };
+
+  Future<File> _profileFile() async => File('${(await getApplicationDocumentsDirectory()).path}/profilo_moduli.json');
+
+  Future<Map<String, String>> _profile() async {
+    try {
+      final f = await _profileFile();
+      if (await f.exists()) return Map<String, String>.from(jsonDecode(await f.readAsString()) as Map);
+    } catch (_) {}
+    return {};
+  }
+
+  Future<Map<String, String>?> _editProfile(Map<String, String> p) async {
+    final ctl = {for (final k in _profileFields.keys) k: TextEditingController(text: p[k] ?? '')};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('I miei dati per i moduli'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Restano solo su questo dispositivo.', style: TextStyle(fontSize: 12)),
+              for (final e in _profileFields.entries)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: TextField(controller: ctl[e.key], decoration: InputDecoration(labelText: e.value, isDense: true)),
+                ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Salva')),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    final out = {for (final e in ctl.entries) e.key: e.value.text.trim()};
+    await (await _profileFile()).writeAsString(jsonEncode(out));
+    return out;
+  }
+
+  Future<void> _autofill() async {
+    var p = await _profile();
+    if (p.values.every((v) => v.isEmpty)) {
+      final e = await _editProfile(p);
+      if (e == null) return;
+      p = e;
+    }
+    var n = 0;
+    String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-zäöüßàèéìòù]'), '');
+    for (final fl in _fields ?? <_Field>[]) {
+      if (fl.kind != 'text' || '${fl.value ?? ''}'.trim().isNotEmpty) continue;
+      final name = norm(fl.name);
+      String? key;
+      for (final e in _patterns.entries) {
+        if (e.value.any((w) => name.contains(norm(w)))) {
+          key = e.key;
+          // "ort" dentro "geburtsort" → luogo di nascita, non città
+          if (key == 'citta' && name.contains('geburt')) key = 'luogo';
+          break;
+        }
+      }
+      if (key != null && (p[key] ?? '').isNotEmpty) {
+        fl.value = p[key];
+        n++;
+      }
+    }
+    setState(() => _fillGen++);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(n == 0 ? 'Nessun campo riconosciuto: compila a mano' : '$n campi compilati con i tuoi dati: controllali'),
+      action: SnackBarAction(label: 'I miei dati', onPressed: () async {
+        await _editProfile(await _profile());
+      }),
+    ));
   }
 
   Future<void> _save() async {
@@ -99,6 +210,8 @@ class _FormsScreenState extends State<FormsScreen> {
       appBar: AppBar(
         title: const Text('Compila modulo'),
         actions: [
+          if (f != null && f.isNotEmpty)
+            IconButton(tooltip: 'Compila con i miei dati', icon: const Icon(Icons.person_pin_outlined), onPressed: _autofill),
           if (f != null && f.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(right: 8),
@@ -141,6 +254,7 @@ class _FormsScreenState extends State<FormsScreen> {
     switch (fl.kind) {
       case 'text':
         return TextFormField(
+          key: ValueKey('${fl.index}_$_fillGen'),
           initialValue: fl.value as String? ?? '',
           decoration: InputDecoration(labelText: fl.name),
           onChanged: (v) => fl.value = v,

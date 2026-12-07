@@ -25,6 +25,16 @@ import 'sync.dart';
 List<String> startupFiles = [];
 
 void main(List<String> args) {
+  // Finestra del pubblico sul secondo schermo (presentazione su Windows)
+  if (args.contains('--folio-present')) {
+    WidgetsFlutterBinding.ensureInitialized();
+    String arg(String k) => args.firstWhere((a) => a.startsWith('--$k='), orElse: () => '').split('=').skip(1).join('=');
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: AudienceScreen(port: int.tryParse(arg('port')) ?? 0, deckId: arg('deck')),
+    ));
+    return;
+  }
   startupFiles = args.where((a) {
     final l = a.toLowerCase();
     return l.endsWith('.pdf') || l.endsWith('.docx') || l.endsWith('.xlsx') || l.endsWith('.xlsm') || l.endsWith('.pptx') || l.endsWith('.csv');

@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'extras.dart';
 import 'office_common.dart';
 import 'office_extras.dart';
+import 'folio_plus.dart';
 import 'sheet_model.dart';
 import 'sheet_screen.dart';
 import 'slides_model.dart';
@@ -892,10 +893,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final searching = _query.trim().isNotEmpty;
     final allTags = <String>{for (final m in all ?? <NotebookMeta>[]) ...m.tags}.toList()..sort();
     if (_tag != null && !allTags.contains(_tag)) _tag = null;
-    final officeSection = _section == 'doc' || _section == 'sheet' || _section == 'slides';
+    final officeSection = _section == 'doc' || _section == 'sheet' || _section == 'slides' || _section == 'sources';
     final visible = all
         ?.where((m) => _section == 'all' ||
-            (_section == 'notebook' ? !m.isOffice : m.kind == _section))
+            (_section == 'notebook'
+                ? !m.isOffice
+                : _section == 'sources'
+                    ? m.source != null
+                    : m.kind == _section))
         .where((m) => searching || officeSection
             ? (!searching ||
                 m.title.toLowerCase().contains(_query.toLowerCase()) ||
@@ -922,6 +927,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             'doc' => 'Nuovo Word',
             'sheet' => 'Nuovo Excel',
             'slides' => 'Nuova presentazione',
+            'sources' => 'Importa articoli',
             _ => 'Nuovo',
           }),
         ),
@@ -1021,6 +1027,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
+                if (_section == 'all' && _folder == null && !searching && _tag == null && all != null && all.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 6, pad, 4),
+                    sliver: SliverToBoxAdapter(
+                      child: TodayCard(key: ValueKey(all.length), items: all, onOpen: (id) => _open(id)),
+                    ),
+                  ),
                 if (allTags.isNotEmpty && !searching)
                   SliverToBoxAdapter(
                     child: SizedBox(
@@ -1190,6 +1203,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ('doc', 'Word', Icons.description_rounded, 0xFF2B579A),
     ('sheet', 'Excel', Icons.grid_on_rounded, 0xFF1D6F42),
     ('slides', 'PowerPoint', Icons.slideshow_rounded, 0xFFC43E1C),
+    ('sources', 'Fonti', Icons.article_rounded, 0xFF0F8B8D),
   ];
 
   Widget _sectionMenu(ThemeData theme, {required bool inDrawer}) {
@@ -1197,6 +1211,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     for (final m in _items ?? <NotebookMeta>[]) {
       final k = m.isOffice ? m.kind : 'notebook';
       counts[k] = (counts[k] ?? 0) + 1;
+      if (m.source != null) counts['sources'] = (counts['sources'] ?? 0) + 1;
     }
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 18, 12, 12),
@@ -1230,6 +1245,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
         const Divider(height: 28),
+        ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: const Icon(Icons.manage_search),
+          title: const Text('Chiedi ai tuoi file'),
+          subtitle: const Text('L\'AI risponde da quaderni e documenti'),
+          onTap: () {
+            if (inDrawer) Navigator.pop(context);
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AskFolioScreen()));
+          },
+        ),
+        ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: const Icon(Icons.translate),
+          title: const Text('Vocabolario tedesco'),
+          subtitle: const Text('Ripasso, pronuncia e quiz'),
+          onTap: () {
+            if (inDrawer) Navigator.pop(context);
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VocabScreen()));
+          },
+        ),
         ListTile(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           leading: const Icon(Icons.settings_remote_outlined),
@@ -1305,6 +1340,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         deck.slides.add(deck.newSlide('title'));
         final nb = await Storage.instance.createOffice('slides', n.trim().isEmpty ? 'Presentazione' : n.trim(), deck.toJson(), folder: _folderId);
         await _open(nb.id);
+        break;
+      case 'sources':
+        final n = await SourcesLibrary.importFiles(context, folder: _folderId);
+        if (n > 0) _snack('$n articoli importati: titoli, autori e DOI letti dai PDF');
+        _refresh();
         break;
       case 'doc':
         final v = await pickFrom(context, 'Word', {'new': 'Nuovo documento', 'open': 'Apri un file Word'});
