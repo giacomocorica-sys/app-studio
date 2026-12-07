@@ -1151,7 +1151,7 @@ final List<FnSpec> _catalog = [
     return v[k - 1];
   }),
   FnSpec('RANK', 'RANGO', _stat, 'RANGO(num; intervallo; ordine)', 'Posizione del numero nella classifica (0 = decrescente).',
-      '=RANGO(B2; B$2:B$30)', 2, 3, (e, a) {
+      r'=RANGO(B2; B$2:B$30)', 2, 3, (e, a) {
     final x = e.argN(a, 0);
     final v = e.nums([a[1]]);
     final asc = e.argN(a, 2, 0) != 0;

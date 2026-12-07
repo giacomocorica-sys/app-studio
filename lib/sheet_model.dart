@@ -596,7 +596,7 @@ class Workbook {
             if (fmt.isEmpty) {
               if (nf.contains('%')) {
                 st.fmt = 'pct';
-              } else if (nf.contains('€') || nf.contains('[$')) {
+              } else if (nf.contains('€') || nf.contains(r'[$')) {
                 st.fmt = 'eur';
               } else if (nf.contains('0.00')) {
                 st.fmt = 'num';
