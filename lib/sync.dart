@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'models.dart';
 import 'storage.dart';
@@ -387,7 +388,7 @@ class SyncService extends ChangeNotifier {
         final meta = drive.File()
           ..name = '${nb.id}__$name'
           ..parents = [folder];
-        final res = await api.files.create(meta,
+        final res = await api!.files.create(meta,
             uploadMedia: drive.Media(f.openRead(), await f.length()));
         _driveIds[key] = res.id;
         await _user.collection('notebooks').doc(nb.id).set({
