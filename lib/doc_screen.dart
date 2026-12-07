@@ -53,6 +53,13 @@ class _DocScreenState extends State<DocScreen> {
     _remote = SyncService.instance.remoteChanges.stream.listen((id) async {
       if (id != nb.id || !mounted || _dirty) return;
       final fresh = await Storage.instance.loadDoc(nb.id);
+      final meta = await Storage.instance.load(nb.id);
+      nb
+        ..comments = meta.comments
+        ..revBase = meta.revBase
+        ..revBy = meta.revBy
+        ..docHeader = meta.docHeader
+        ..docFooter = meta.docFooter;
       final sel = _c?.selection;
       _attach(fresh);
       if (sel != null && sel.end <= _c!.document.length) _c!.updateSelection(sel, ChangeSource.local);
@@ -288,7 +295,8 @@ class _DocScreenState extends State<DocScreen> {
                   setState(() {});
                   break;
                 case 'rev':
-                  await Revisions.showPanel(context, nb.id, c);
+                  await Revisions.showPanel(context, nb, c, _saveNow);
+                  setState(() {});
                   break;
                 case 'word':
                   final sel = c.selection;
@@ -352,6 +360,28 @@ class _DocScreenState extends State<DocScreen> {
                   ),
                 ),
               ),
+              if (_nb?.revBase != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                  child: Material(
+                    color: const Color(0xFFFFF3D6),
+                    borderRadius: BorderRadius.circular(12),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.track_changes, color: Color(0xFF9A6B00)),
+                      title: const Text('Revisione attiva', style: TextStyle(color: Color(0xFF5A4300), fontWeight: FontWeight.w600)),
+                      subtitle: Text(_nb!.revBy.isEmpty ? 'Le modifiche vengono registrate' : 'Avviata da ${_nb!.revBy}',
+                          style: const TextStyle(color: Color(0xFF5A4300))),
+                      trailing: TextButton(
+                        onPressed: () async {
+                          await Revisions.showPanel(context, _nb!, c, _saveNow);
+                          setState(() {});
+                        },
+                        child: const Text('Rivedi'),
+                      ),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 40),

@@ -359,15 +359,20 @@ class DocChange {
 }
 
 class Revisions {
-  static Future<File> _file(String id) async => File('${(await Storage.instance.dirOf(id)).path}/revisione_base.txt');
+  /// La revisione è salvata nel documento, quindi la vedono tutti i dispositivi
+  /// e le persone con cui il documento è condiviso.
+  static bool active(Notebook nb) => nb.revBase != null;
 
-  static Future<bool> active(String id) async => (await _file(id)).exists();
+  static Future<void> start(Notebook nb, QuillController c, Future<void> Function() save) async {
+    nb.revBase = c.document.toPlainText();
+    nb.revBy = SyncService.instance.displayName;
+    await save();
+  }
 
-  static Future<void> start(String id, QuillController c) async => (await _file(id)).writeAsString(c.document.toPlainText());
-
-  static Future<void> stop(String id) async {
-    final f = await _file(id);
-    if (await f.exists()) await f.delete();
+  static Future<void> stop(Notebook nb, Future<void> Function() save) async {
+    nb.revBase = null;
+    nb.revBy = '';
+    await save();
   }
 
   static List<String> _tok(String s) => RegExp(r'\s+|[^\s]+').allMatches(s).map((m) => m[0]!).toList();
@@ -429,15 +434,14 @@ class Revisions {
     return out.where((c) => c.removed.trim().isNotEmpty || c.inserted.trim().isNotEmpty).toList();
   }
 
-  static Future<void> showPanel(BuildContext context, String id, QuillController c) async {
-    if (!await active(id)) {
-      if (!context.mounted) return;
+  static Future<void> showPanel(BuildContext context, Notebook nb, QuillController c, Future<void> Function() save) async {
+    if (!active(nb)) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Revisione'),
-          content: const Text('Da ora Folio tiene traccia delle modifiche al documento. '
-              'Potrai rivederle una per una e accettarle o rifiutarle.'),
+          content: const Text('Da ora Folio tiene traccia delle modifiche al documento, su tutti i tuoi dispositivi '
+              'e per chi condivide il documento. Potrai rivederle una per una e accettarle o rifiutarle.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Attiva')),
@@ -445,7 +449,7 @@ class Revisions {
         ),
       );
       if (ok == true) {
-        await start(id, c);
+        await start(nb, c, save);
         if (context.mounted) _snack(context, 'Revisione attiva: le modifiche vengono registrate');
       }
       return;
@@ -454,15 +458,16 @@ class Revisions {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => _RevisionSheet(id: id, c: c),
+      builder: (ctx) => _RevisionSheet(nb: nb, c: c, save: save),
     );
   }
 }
 
 class _RevisionSheet extends StatefulWidget {
-  const _RevisionSheet({required this.id, required this.c});
-  final String id;
+  const _RevisionSheet({required this.nb, required this.c, required this.save});
+  final Notebook nb;
   final QuillController c;
+  final Future<void> Function() save;
   @override
   State<_RevisionSheet> createState() => _RevisionSheetState();
 }
@@ -479,7 +484,8 @@ class _RevisionSheetState extends State<_RevisionSheet> {
   }
 
   Future<void> _load() async {
-    _base = await (await Revisions._file(widget.id)).readAsString();
+    await widget.save();
+    _base = widget.nb.revBase ?? '';
     final ch = await compute((List<String> v) => Revisions.diff(v[0], v[1]), [_base, widget.c.document.toPlainText()]);
     if (mounted) {
       setState(() {
@@ -498,7 +504,7 @@ class _RevisionSheetState extends State<_RevisionSheet> {
     for (final o in others) {
       t = t.replaceRange(o.offset, o.offset + o.inserted.length, o.removed);
     }
-    await (await Revisions._file(widget.id)).writeAsString(t);
+    widget.nb.revBase = t;
     await _load();
   }
 
@@ -509,7 +515,7 @@ class _RevisionSheetState extends State<_RevisionSheet> {
 
   Future<void> _all(bool accept) async {
     if (accept) {
-      await Revisions.start(widget.id, widget.c);
+      await Revisions.start(widget.nb, widget.c, widget.save);
     } else {
       for (final ch in List.of(_changes)..sort((a, b) => b.offset.compareTo(a.offset))) {
         widget.c.replaceText(ch.offset, ch.inserted.length, ch.removed, null);
@@ -527,12 +533,13 @@ class _RevisionSheetState extends State<_RevisionSheet> {
       builder: (ctx, sc) => Column(children: [
         ListTile(
           title: Text('Revisione · ${_changes.length} modifiche', style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: widget.nb.revBy.isEmpty ? null : Text('Avviata da ${widget.nb.revBy} · visibile su tutti i dispositivi'),
           trailing: PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'acc') await _all(true);
               if (v == 'rej') await _all(false);
               if (v == 'stop') {
-                await Revisions.stop(widget.id);
+                await Revisions.stop(widget.nb, widget.save);
                 if (context.mounted) Navigator.pop(context);
               }
             },

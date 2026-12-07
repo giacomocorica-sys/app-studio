@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -452,9 +453,19 @@ class _SlidesScreenState extends State<SlidesScreen> {
         if (p != null) await Share.shareXFiles([XFile(p)]);
         break;
       case 'pdf':
+        var steps = false;
+        if (_deck!.slides.any((x) => x.steps > 0)) {
+          final v = await pickFrom(context, 'Animazioni nel PDF', {
+            'steps': 'Una pagina per ogni clic (come in presentazione)',
+            'final': 'Solo la diapositiva completa',
+          });
+          if (v == null) return;
+          steps = v == 'steps';
+        }
+        if (!mounted) return;
         final p = await withProgress(context, 'Preparo il PDF…', () async {
           final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)}.pdf');
-          await f.writeAsBytes(await deckToPdf(_deck!, _dir));
+          await f.writeAsBytes(await deckToPdf(_deck!, _dir, steps: steps));
           return f.path;
         });
         if (p != null) await Share.shareXFiles([XFile(p)]);
@@ -532,14 +543,24 @@ class _SlidesScreenState extends State<SlidesScreen> {
               title: Text('${r['title'] ?? 'Registrazione'}'),
               subtitle: Text('${((r['dur'] as num? ?? 0) / 60000).toStringAsFixed(1)} minuti'),
               onTap: () => Navigator.pop(ctx, r),
-              trailing: IconButton(
-                tooltip: 'Elimina',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _mutate(() => _deck!.recordings.remove(r));
-                },
-              ),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'Esporta come video',
+                  icon: const Icon(Icons.movie_creation_outlined),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _exportVideo(r);
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Elimina',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _mutate(() => _deck!.recordings.remove(r));
+                  },
+                ),
+              ]),
             ),
         ]),
       ),
@@ -552,6 +573,75 @@ class _SlidesScreenState extends State<SlidesScreen> {
     if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => PresentScreen(deck: _deck!, images: _images, start: 0, deckId: widget.notebookId, title: _nb!.title, dir: _dir, playback: pick)));
+  }
+
+  Future<void> _exportVideo(Map<String, dynamic> rec) async {
+    if (!await File('$_dir/${rec['file']}').exists()) {
+      _snack('L\'audio non è ancora arrivato su questo dispositivo: riprova tra poco');
+      return;
+    }
+    if (!mounted) return;
+    final durMin = ((rec['dur'] as num?)?.toInt() ?? 0) / 60000;
+    final q = await pickFrom(context, 'Qualità del video', {
+      '720': '720p (HD)',
+      '1080': '1080p (Full HD)',
+      '1440': '1440p (2K)',
+      '2160': '2160p (4K)',
+    });
+    if (q == null || !mounted) return;
+    final h = int.parse(q);
+    final base = {720: 4.0, 1080: 8.0, 1440: 14.0, 2160: 30.0}[h]!; // Mbit/s
+    String mb(double f) => '${(base * f * durMin * 60 / 8 * 0.35).clamp(1, 99999).toStringAsFixed(0)} MB';
+    final c = await pickFrom(context, 'Compressione', {
+      '1': 'Nessuna, massima qualità (circa ${mb(1)})',
+      '0.5': 'Media (circa ${mb(0.5)})',
+      '0.2': 'Alta, file piccolo (circa ${mb(0.2)})',
+      '0.08': 'Massima, per WhatsApp o email (circa ${mb(0.08)})',
+    });
+    if (c == null || !mounted) return;
+    final bitrate = (base * double.parse(c) * 1000000).round();
+    final progress = ValueNotifier<double>(0);
+    var cancelled = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Creo il video…'),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(value: v),
+            const SizedBox(height: 10),
+            Text('${(v * 100).round()}%'),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(ctx);
+            },
+            child: const Text('Annulla'),
+          ),
+        ],
+      ),
+    );
+    String? out;
+    try {
+      out = await VideoExport.build(_deck!, _images, rec, _dir, _nb!.title, height: h, bitrate: bitrate,
+          onProgress: (v) => progress.value = v, isCancelled: () => cancelled);
+    } catch (e) {
+      if (mounted && !cancelled) {
+        Navigator.of(context).pop();
+        _snack('Video non riuscito: $e');
+      }
+      return;
+    }
+    if (!mounted || cancelled || out == null) return;
+    Navigator.of(context).pop();
+    final size = (await File(out).length()) / 1048576;
+    _snack('Video pronto (${size.toStringAsFixed(1)} MB)');
+    await Share.shareXFiles([XFile(out)]);
   }
 
   Future<void> _aiSlides() async {
@@ -1371,4 +1461,112 @@ class _PresentPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+
+// -----------------------------------------------------------------------------
+// Esportazione della registrazione come video MP4
+
+class VideoExport {
+  static const _ch = MethodChannel('folio/video');
+
+  static Future<String?> build(Deck deck, Map<String, ui.Image> images, Map<String, dynamic> rec, String dir, String title,
+      {required int height, required int bitrate, required void Function(double) onProgress, required bool Function() isCancelled}) async {
+    // dimensioni multiple di 16, stesse proporzioni delle diapositive
+    final h = (height ~/ 16) * 16;
+    final w = ((h * deck.w / deck.h) / 16).round() * 16;
+    final dur = (rec['dur'] as num?)?.toInt() ?? 0;
+    final marks = ((rec['marks'] as List?) ?? []).map((e) => e as List).toList()
+      ..sort((a, b) => (a[0] as num).compareTo(b[0] as num));
+    if (marks.isEmpty) marks.add([0, deck.slides.first.id, 0]);
+    final out = '${(await getTemporaryDirectory()).path}/${safeName(title)}.mp4';
+    if (await File(out).exists()) await File(out).delete();
+    await _ch.invokeMethod('start', {'path': out, 'w': w, 'h': h, 'bitrate': bitrate, 'audio': '$dir/${rec['file']}'});
+
+    Slide? slideOf(String id) => deck.slides.where((s) => s.id == id).firstOrNull;
+
+    Future<Uint8List> render(void Function(Canvas c) paint) async {
+      final r = ui.PictureRecorder();
+      final c = Canvas(r);
+      c.drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = Colors.black);
+      paint(c);
+      final img = await r.endRecording().toImage(w, h);
+      final b = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      img.dispose();
+      return b!.buffer.asUint8List();
+    }
+
+    final k = w / deck.w;
+    void drawSlide(Canvas c, Slide s, int step, {double opacity = 1, Offset shift = Offset.zero, double scale = 1}) {
+      c.save();
+      if (opacity < 1) c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
+      c.translate(shift.dx + w * (1 - scale) / 2, shift.dy + h * (1 - scale) / 2);
+      c.scale(k * scale);
+      paintSlide(c, deck, s, images, step: step);
+      if (opacity < 1) c.restore();
+      c.restore();
+    }
+
+    Slide? prev;
+    var prevStep = 0;
+    var t = 0;
+    try {
+      for (var i = 0; i < marks.length; i++) {
+        if (isCancelled()) throw 'annullato';
+        final m = marks[i];
+        final s = slideOf('${m[1]}');
+        if (s == null) continue;
+        final step = (m[2] as num).toInt();
+        final at = (m[0] as num).toInt().clamp(t, dur);
+        final next = i + 1 < marks.length ? (marks[i + 1][0] as num).toInt().clamp(at, dur) : dur;
+        // fotogrammi ripetuti ogni secondo nel tempo fermo precedente
+        for (var x = t + 1000; x < at; x += 1000) {
+          await _ch.invokeMethod('frame', {'rgba': null, 'pts': x});
+        }
+        final changed = prev == null || prev.id != s.id;
+        if (changed && prev != null && s.transition.isNotEmpty && next - at > 200) {
+          final p0 = prev, ps = prevStep;
+          const n = 12; // 450 ms a ~25 fps
+          for (var f = 0; f <= n; f++) {
+            final a = Curves.easeOutCubic.transform(f / n);
+            final rgba = await render((c) {
+              switch (s.transition) {
+                case 'slide':
+                  drawSlide(c, p0, ps, shift: Offset(-w * a, 0));
+                  drawSlide(c, s, step, shift: Offset(w * (1 - a), 0));
+                  break;
+                case 'zoom':
+                  drawSlide(c, p0, ps);
+                  drawSlide(c, s, step, opacity: a, scale: 0.85 + 0.15 * a);
+                  break;
+                default:
+                  drawSlide(c, p0, ps);
+                  drawSlide(c, s, step, opacity: a);
+              }
+            });
+            await _ch.invokeMethod('frame', {'rgba': rgba, 'pts': at + f * 37});
+          }
+          t = at + n * 37;
+        } else {
+          final rgba = await render((c) => drawSlide(c, s, step));
+          await _ch.invokeMethod('frame', {'rgba': rgba, 'pts': at});
+          t = at;
+        }
+        prev = s;
+        prevStep = step;
+        onProgress(dur == 0 ? 1 : (at / dur).clamp(0.0, 0.98));
+      }
+      for (var x = t + 1000; x < dur; x += 1000) {
+        if (isCancelled()) throw 'annullato';
+        await _ch.invokeMethod('frame', {'rgba': null, 'pts': x});
+      }
+      await _ch.invokeMethod('finish', {'end': math.max(dur, t + 100)});
+      onProgress(1);
+      return out;
+    } catch (e) {
+      await _ch.invokeMethod('cancel').catchError((_) => null);
+      if (isCancelled()) return null;
+      rethrow;
+    }
+  }
 }

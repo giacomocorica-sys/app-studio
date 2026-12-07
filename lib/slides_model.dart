@@ -432,7 +432,7 @@ Future<Map<String, ui.Image>> loadDeckImages(Deck d, String dir, [Map<String, ui
   return out;
 }
 
-Future<Uint8List?> renderSlidePng(Deck d, Slide s, Map<String, ui.Image> images, {double scale = 2, bool inkOnly = false}) async {
+Future<Uint8List?> renderSlidePng(Deck d, Slide s, Map<String, ui.Image> images, {double scale = 2, bool inkOnly = false, int step = 1 << 20}) async {
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
   c.scale(scale);
@@ -441,7 +441,7 @@ Future<Uint8List?> renderSlidePng(Deck d, Slide s, Map<String, ui.Image> images,
       InkRenderer.paintStroke(c, st);
     }
   } else {
-    paintSlide(c, d, s, images);
+    paintSlide(c, d, s, images, step: step);
   }
   final img = await rec.endRecording().toImage((d.w * scale).round(), (d.h * scale).round());
   final b = await img.toByteData(format: ui.ImageByteFormat.png);
@@ -449,7 +449,8 @@ Future<Uint8List?> renderSlidePng(Deck d, Slide s, Map<String, ui.Image> images,
   return b?.buffer.asUint8List();
 }
 
-Future<List<int>> deckToPdf(Deck d, String dir) async {
+/// [steps]: una pagina per ogni clic delle animazioni (come nella presentazione).
+Future<List<int>> deckToPdf(Deck d, String dir, {bool steps = false}) async {
   final images = await loadDeckImages(d, dir);
   final doc = sf.PdfDocument();
   doc.pageSettings.margins.all = 0;
@@ -457,10 +458,12 @@ Future<List<int>> deckToPdf(Deck d, String dir) async {
   doc.pageSettings.orientation = d.w > d.h ? sf.PdfPageOrientation.landscape : sf.PdfPageOrientation.portrait;
   for (final s in d.slides) {
     if (s.hidden) continue;
-    final png = await renderSlidePng(d, s, images, scale: 2);
-    if (png == null) continue;
-    final page = doc.pages.add();
-    page.graphics.drawImage(sf.PdfBitmap(png), Rect.fromLTWH(0, 0, page.getClientSize().width, page.getClientSize().height));
+    for (var k = steps ? 0 : s.steps; k <= s.steps; k++) {
+      final png = await renderSlidePng(d, s, images, scale: 2, step: k);
+      if (png == null) continue;
+      final page = doc.pages.add();
+      page.graphics.drawImage(sf.PdfBitmap(png), Rect.fromLTWH(0, 0, page.getClientSize().width, page.getClientSize().height));
+    }
   }
   final bytes = await doc.save();
   doc.dispose();
@@ -795,6 +798,17 @@ class PptxImport {
         }
       }
       notesBySlide[slide.id] = slide.notes;
+      final tr = sx.findAllElements('p:transition').firstOrNull;
+      if (tr != null) {
+        final kind = tr.childElements.firstOrNull?.name.local ?? '';
+        slide.transition = switch (kind) {
+          'fade' || 'dissolve' => 'fade',
+          'push' || 'cover' || 'pull' || 'wipe' || 'split' => 'slide',
+          'zoom' || 'circle' || 'newsflash' => 'zoom',
+          '' => '',
+          _ => 'fade',
+        };
+      }
       deck.slides.add(slide);
     }
     if (deck.slides.isEmpty) deck.slides.add(deck.newSlide('title'));
@@ -832,6 +846,41 @@ class PptxExport {
   static String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
   static String _hex(int c) => (c & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
   static int _e(double pt) => (pt * 12700).round();
+
+  static String _transitionXml(String t) => switch (t) {
+        'fade' => '<p:transition spd="med"><p:fade/></p:transition>',
+        'slide' => '<p:transition spd="med"><p:push dir="l"/></p:transition>',
+        'zoom' => '<p:transition spd="med"><p:zoom/></p:transition>',
+        _ => '',
+      };
+
+  /// Animazioni "compare al clic" (effetto Comparsa di PowerPoint).
+  static String _timingXml(Map<int, List<int>> anim) {
+    if (anim.isEmpty) return '';
+    var n = 2;
+    final steps = anim.keys.toList()..sort();
+    final b = StringBuffer();
+    for (final k in steps) {
+      final outer = ++n, inner = ++n;
+      b.write('<p:par><p:cTn id="$outer" fill="hold"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:childTnLst>'
+          '<p:par><p:cTn id="$inner" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>');
+      var first = true;
+      for (final spid in anim[k]!) {
+        final e = ++n, set = ++n;
+        b.write('<p:par><p:cTn id="$e" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="${first ? 'clickEffect' : 'withEffect'}">'
+            '<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="$set" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
+            '<p:tgtEl><p:spTgt spid="$spid"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
+            '<p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>');
+        first = false;
+      }
+      b.write('</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>');
+    }
+    return '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+        '<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>$b</p:childTnLst></p:cTn>'
+        '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>'
+        '</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>';
+  }
 
   static Future<List<int>> build(Deck d, String dir) async {
     final arc = Archive();
@@ -885,6 +934,7 @@ ${[for (var i = 1; i <= n; i++) '<Override PartName="/ppt/slides/slide$i.xml" Co
       final rels = <String>['<Relationship Id="rId1" Type="$relNs/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'];
       final shapes = StringBuffer();
       var id = 2;
+      final anim = <int, List<int>>{}; // clic → id delle forme
       String addImage(List<int> bytes, String ext) {
         mediaN++;
         final name = 'image$mediaN.$ext';
@@ -921,6 +971,7 @@ ${[for (var i = 1; i <= n; i++) '<Override PartName="/ppt/slides/slide$i.xml" Co
             }
           }
           shapes.write(pic(addImage(await f.readAsBytes(), it.file.split('.').last), x, y, w, h));
+          if (it.anim > 0) (anim[it.anim] ??= []).add(id - 1);
           continue;
         }
         final prst = switch (it.geom) {
@@ -947,6 +998,7 @@ ${[for (var i = 1; i <= n; i++) '<Override PartName="/ppt/slides/slide$i.xml" Co
               }).join();
         shapes.write(
             '<p:sp><p:nvSpPr><p:cNvPr id="${id++}" name="${it.kind == 'text' ? 'Testo' : 'Forma'} ${id - 1}"/><p:cNvSpPr${it.kind == 'text' ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${_e(it.x)}" y="${_e(it.y)}"/><a:ext cx="${_e(it.w)}" cy="${_e(math.max(1, it.h))}"/></a:xfrm><a:prstGeom prst="$prst"><a:avLst/></a:prstGeom>$fill$ln</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="50800" tIns="50800" rIns="50800" bIns="50800" anchor="$anchor"><a:normAutofit/></a:bodyPr><a:lstStyle/>$paras</p:txBody></p:sp>');
+        if (it.anim > 0) (anim[it.anim] ??= []).add(id - 1);
       }
       if (s.ink.isNotEmpty) {
         final png = await renderSlidePng(d, s, images, scale: 2, inkOnly: true);
@@ -954,7 +1006,7 @@ ${[for (var i = 1; i <= n; i++) '<Override PartName="/ppt/slides/slide$i.xml" Co
       }
       final bg = '<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${_hex(s.bg ?? d.th.bg)}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>';
       add('ppt/slides/slide${i + 1}.xml', '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld $ns${s.hidden ? ' show="0"' : ''}><p:cSld>$bg<p:spTree>$emptyTree$shapes</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>''');
+<p:sld $ns${s.hidden ? ' show="0"' : ''}><p:cSld>$bg<p:spTree>$emptyTree$shapes</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${_transitionXml(s.transition)}${_timingXml(anim)}</p:sld>''');
       add('ppt/slides/_rels/slide${i + 1}.xml.rels', '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join()}</Relationships>''');
     }
