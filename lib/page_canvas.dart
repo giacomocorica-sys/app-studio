@@ -9,6 +9,7 @@ import 'ink_renderer.dart';
 import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
+import 'extras.dart';
 import 'shapes.dart';
 import 'smart_ink.dart';
 import 'templates.dart';
@@ -979,6 +980,67 @@ class _PageCanvasState extends State<PageCanvas> {
     _clearSelection();
   }
 
+  Future<void> _saveSticker() async {
+    final b = _selBounds;
+    if (b == null) return;
+    final c = TextEditingController(text: 'Adesivo');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Salva come adesivo'),
+        content: TextField(controller: c, autofocus: true, decoration: const InputDecoration(labelText: 'Nome')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Salva')),
+        ],
+      ),
+    );
+    if (name == null) return;
+    await StickerStore.add(
+      name.trim().isEmpty ? 'Adesivo' : name.trim(),
+      page.strokes.where((s) => _selStrokes.contains(s.id)).toList(),
+      page.items.where((i) => _selItems.contains(i.id) && (i.kind == 'text' || i.kind == 'tape')).toList(),
+      b,
+    );
+    _snack('Salvato: lo trovi in Inserisci → Adesivi');
+    _clearSelection();
+  }
+
+  Future<void> _linkSelection() async {
+    final b = _selBounds;
+    if (b == null) return;
+    final pages = ctl.notebook.pages;
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (ctx, sc) => ListView(
+          controller: sc,
+          children: [
+            const ListTile(title: Text('Collega a…'), subtitle: Text('Toccando il collegamento con il dito ci vai')),
+            for (var i = 0; i < pages.length; i++)
+              if (pages[i].id != page.id)
+                ListTile(
+                  leading: Icon(pages[i].bookmark.isNotEmpty ? Icons.bookmark_rounded : Icons.description_outlined),
+                  title: Text(pages[i].bookmark.isNotEmpty ? pages[i].bookmark : 'Pagina ${i + 1}'),
+                  trailing: Text('${i + 1}'),
+                  onTap: () => Navigator.pop(ctx, pages[i].id),
+                ),
+          ],
+        ),
+      ),
+    );
+    if (target == null) return;
+    ctl.addItem(
+        page,
+        PageItem(
+            id: newId(), kind: 'link', x: b.left - 3, y: b.top - 3, w: b.width + 6, h: b.height + 6,
+            text: target, color: 0xFF2B5FD9));
+    _clearSelection();
+  }
+
   Future<void> _mathSelection() async {
     final b = _selBounds;
     if (b == null) return;
@@ -1648,6 +1710,17 @@ class _PageCanvasState extends State<PageCanvas> {
                       onLongPress: () => _startMediaEdit(it),
                     ),
                   )
+                else if (it.kind == 'link')
+                  Positioned(
+                    left: it.x * k,
+                    top: it.y * k,
+                    width: it.w * k,
+                    height: it.h * k,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => widget.onOpenItem(page, it),
+                    ),
+                  )
                 else if (it.kind == 'tape')
                   Positioned.fromRect(
                     rect: Rect.fromLTRB(it.rect.left * k, it.rect.top * k, it.rect.right * k, it.rect.bottom * k),
@@ -1689,6 +1762,14 @@ class _PageCanvasState extends State<PageCanvas> {
                                 tooltip: 'Converti in testo',
                                 icon: const Icon(Icons.text_snippet_outlined),
                                 onPressed: _convertSelection),
+                          IconButton(
+                              tooltip: 'Salva come adesivo',
+                              icon: const Icon(Icons.collections_bookmark_outlined),
+                              onPressed: _saveSticker),
+                          IconButton(
+                              tooltip: 'Collega a una pagina',
+                              icon: const Icon(Icons.link_rounded),
+                              onPressed: _linkSelection),
                           if (_selStrokes.isNotEmpty)
                             IconButton(
                                 tooltip: 'Matematica: riconosci e risolvi',
@@ -1904,6 +1985,22 @@ class PagePainter extends CustomPainter {
         break;
       case 'tape':
         paintTape(canvas, it);
+        break;
+      case 'link':
+        final rr = RRect.fromRectAndRadius(r, const Radius.circular(6));
+        canvas.drawRRect(rr, Paint()..color = const Color(0x142B5FD9));
+        canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = const Color(0x992B5FD9)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1);
+        canvas.drawCircle(r.topRight, 6, Paint()..color = const Color(0xFF2B5FD9));
+        final lt = TextPainter(
+          text: const TextSpan(text: '↗', style: TextStyle(fontSize: 8, color: Colors.white)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        lt.paint(canvas, r.topRight - Offset(lt.width / 2, lt.height / 2));
         break;
       case 'textedit':
         canvas.drawRect(r, Paint()..color = const Color(0xFFFFFFFF));

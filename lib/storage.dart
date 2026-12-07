@@ -25,7 +25,10 @@ class NotebookMeta {
     this.firstDate = 0,
     this.kind = 'notebook',
     this.locked = false,
+    this.tags = const [],
   });
+
+  final List<String> tags;
 
   final bool locked;
   final String kind;
@@ -55,6 +58,7 @@ class NotebookMeta {
         'fd': firstDate,
         'kind': kind,
         'lk': locked,
+        'tg': tags,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -70,6 +74,7 @@ class NotebookMeta {
         firstDate: (j['fd'] as num?)?.toInt() ?? 0,
         kind: j['kind'] as String? ?? 'notebook',
         locked: j['lk'] as bool? ?? false,
+        tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -86,6 +91,7 @@ class NotebookMeta {
         firstDate: nb.pages.isEmpty ? 0 : nb.pages.first.date,
         kind: nb.kind,
         locked: nb.isLocked,
+        tags: nb.tags,
       );
 }
 
@@ -499,7 +505,9 @@ class Storage {
     }
   }
 
+  /// Aggiorna solo le chiavi passate: le altre (es. la chiave Gemini) restano.
   Future<void> saveSettings(Map<String, dynamic> s) async {
-    await _writeAtomic(await _settingsFile(), jsonEncode(s));
+    final merged = {...await loadSettings(), ...s};
+    await _writeAtomic(await _settingsFile(), jsonEncode(merged));
   }
 }

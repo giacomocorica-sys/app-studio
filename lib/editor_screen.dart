@@ -28,6 +28,7 @@ import 'storage.dart';
 import 'search_index.dart';
 import 'smart_ink.dart';
 import 'doc_screen.dart';
+import 'extras.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -37,9 +38,12 @@ const String claudeProjectUrl =
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen(
-      {super.key, required this.notebookId, this.initialPage = 0, this.restricted = false});
+      {super.key, required this.notebookId, this.initialPage = 0, this.restricted = false, this.inSplit = false});
   final String notebookId;
   final int initialPage;
+
+  /// Metà di uno schermo diviso.
+  final bool inSplit;
 
   /// Nota rapida dalla schermata di blocco: solo la pagina nuova, niente menu.
   final bool restricted;
@@ -86,6 +90,21 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _studyBreak = false;
   int _studyWork = 25, _studyRest = 5;
 
+  // Finestra ingrandita, pagina singola, miniature
+  bool _zoomWin = false;
+  String? _zPageId;
+  Offset _zBox = const Offset(40, 60);
+  double _zMag = 3;
+  String? _zLastStroke;
+  bool _pageMode = false;
+  int _pmIndex = 0;
+  bool _thumbs = false;
+  double _baseW = 0, _left = 0;
+  Offset? _swipeStart;
+  int _hoverButtons = 0;
+  Timer? _historyTimer;
+  final FocusNode _keys = FocusNode();
+
   static const double _gap = 20;
   static const double _topPad = 16;
 
@@ -94,6 +113,10 @@ class _EditorScreenState extends State<EditorScreen> {
     super.initState();
     _tc.addListener(_onTransform);
     _load();
+    _historyTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      final c = _ctl;
+      if (c != null) HistoryStore.snapshot(c.notebook);
+    });
   }
 
   Future<void> _load() async {
@@ -128,6 +151,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _onCtl() {
+    if (_zoomWin) _zoomAdvance();
     if (mounted) setState(() {});
   }
 
@@ -137,6 +161,9 @@ class _EditorScreenState extends State<EditorScreen> {
     _tc.dispose();
     _recTimer?.cancel();
     _studyTimer?.cancel();
+    _historyTimer?.cancel();
+    _keys.dispose();
+    ReadAloud.stop();
     if (_present) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (_recStart != null) _recorder.stop();
     _recorder.dispose();
@@ -148,6 +175,7 @@ class _EditorScreenState extends State<EditorScreen> {
     if (ctl != null) {
       ctl.removeListener(_onCtl);
       final media = _media;
+      HistoryStore.snapshot(ctl.notebook);
       ctl.saveNow().whenComplete(() {
         if (media != null) {
           SearchIndex.update(ctl.notebook, media).whenComplete(media.dispose);
@@ -174,6 +202,7 @@ class _EditorScreenState extends State<EditorScreen> {
       if (b >= top - margin && a <= bottom + margin) vis.add(i);
       if (center >= a - _gap && center <= b) current = i;
     }
+    if (_pageMode) current = _pmIndex;
     final zq = (scale * 4).round() / 4;
     if (!_setEq(vis, _visible) || zq != _zoom || current != _current) {
       setState(() {
@@ -275,7 +304,23 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(
                   value: 'delete', child: Text('Elimina questa pagina')),
               const PopupMenuDivider(),
+              const PopupMenuItem(value: 'index', child: Text('Indice e segnalibri…')),
+              PopupMenuItem(
+                  value: 'bookmark',
+                  child: Text(nb.pages[_current.clamp(0, nb.pages.length - 1)].bookmark.isEmpty
+                      ? 'Segna questa pagina'
+                      : 'Togli il segnalibro')),
+              CheckedPopupMenuItem(value: 'zoomwin', checked: _zoomWin, child: const Text('Finestra ingrandita')),
+              CheckedPopupMenuItem(value: 'pagemode', checked: _pageMode, child: const Text('Una pagina alla volta')),
+              CheckedPopupMenuItem(value: 'thumbs', checked: _thumbs, child: const Text('Miniature')),
+              if (!widget.inSplit)
+                const PopupMenuItem(value: 'split', child: Text('Affianca un altro quaderno…')),
+              const PopupMenuDivider(),
               const PopupMenuItem(value: 'tidy', child: Text('Riordina la pagina con l\'AI')),
+              const PopupMenuItem(value: 'translate', child: Text('Traduci la pagina…')),
+              PopupMenuItem(
+                  value: 'read', child: Text(ReadAloud.speaking ? 'Ferma la lettura' : 'Leggi ad alta voce')),
+              const PopupMenuItem(value: 'history', child: Text('Cronologia della pagina…')),
               const PopupMenuItem(value: 'present', child: Text('Presentazione')),
               CheckedPopupMenuItem(
                 value: 'ruler',
@@ -294,6 +339,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 child: const Text('Testo dall\'inizio del foglio'),
               ),
               const PopupMenuItem(value: 'paper', child: Text('Sensazione di carta…')),
+              const PopupMenuItem(value: 'penbtn', child: Text('Tasto della S Pen…')),
               CheckedPopupMenuItem(
                 value: 'gestures',
                 checked: ctl.penGestures,
@@ -313,14 +359,51 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
-      body: Stack(
+      body: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+            if (ctl.canUndo) ctl.undo();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+            if (ctl.canRedo) ctl.redo();
+          },
+          const SingleActivator(LogicalKeyboardKey.pageDown): () => _goToPage(_current + 1),
+          const SingleActivator(LogicalKeyboardKey.pageUp): () => _goToPage(_current - 1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight, alt: true): () => _goToPage(_current + 1),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () => _goToPage(_current - 1),
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (_present) _setPresent(false);
+          },
+        },
+        child: Focus(
+          focusNode: _keys,
+          autofocus: !widget.inSplit,
+          child: Stack(
         children: [
           Column(
             children: [
               if (!_present) _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet, restricted: widget.restricted),
               if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
-              Expanded(child: _viewer(ctl)),
+              Expanded(
+                child: Listener(
+                  onPointerDown: (e) {
+                    if (e.kind == PointerDeviceKind.touch) _swipeStart = e.position;
+                  },
+                  onPointerUp: (e) {
+                    final st = _swipeStart;
+                    _swipeStart = null;
+                    if (!_pageMode || st == null || e.kind != PointerDeviceKind.touch) return;
+                    final d = e.position - st;
+                    if (_tc.value.getMaxScaleOnAxis() > 1.05) return;
+                    if (d.dx.abs() > 90 && d.dy.abs() < 70) _goToPage(_pmIndex + (d.dx < 0 ? 1 : -1));
+                  },
+                  onPointerHover: _onHover,
+                  child: _viewer(ctl),
+                ),
+              ),
+              if (_zoomWin && !_present) _zoomPanel(ctl),
+              if (_thumbs && !_present) _thumbStrip(ctl),
               if (_playing != null) _playerBar(),
             ],
           ),
@@ -331,13 +414,17 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
         ],
       ),
+        ),
+      ),
     );
   }
 
   List<PageModel> _pagesOf(EditorController ctl) {
     final all = ctl.notebook.pages;
-    if (!widget.restricted || all.isEmpty) return all;
-    return [all[widget.initialPage.clamp(0, all.length - 1)]];
+    if (all.isEmpty) return all;
+    if (widget.restricted) return [all[widget.initialPage.clamp(0, all.length - 1)]];
+    if (_pageMode) return [all[_pmIndex.clamp(0, all.length - 1)]];
+    return all;
   }
 
   Widget _viewer(EditorController ctl) {
@@ -364,6 +451,8 @@ class _EditorScreenState extends State<EditorScreen> {
         y += h + _gap;
       }
       final total = y + 80;
+      _baseW = baseW;
+      _left = left;
       _tops = tops;
       _heights = heights;
       return Stack(
@@ -398,11 +487,36 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
           ),
+          if (_zoomWin) _zoomBoxOverlay(ctl, pages, tops, widths, baseW, left),
           _RulerOverlay(ctl: ctl),
           if (_studyEnd != null)
             Positioned(top: 8, left: 12, child: _studyPill()),
           if (_present)
             Positioned(right: 12, bottom: 56, child: _presentBar(ctl)),
+          if (_pageMode && !_present)
+            Positioned(
+              left: 4,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: IconButton.filledTonal(
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  onPressed: () => _goToPage(_pmIndex - 1),
+                ),
+              ),
+            ),
+          if (_pageMode && !_present)
+            Positioned(
+              right: 4,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: IconButton.filledTonal(
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  onPressed: () => _goToPage(_pmIndex + 1),
+                ),
+              ),
+            ),
           if (!_present)
           Positioned(
             bottom: 12,
@@ -421,7 +535,8 @@ class _EditorScreenState extends State<EditorScreen> {
                       ? 'Nota rapida'
                       : isBoard
                           ? 'Lavagna · si allarga mentre scrivi'
-                          : 'Pagina ${_current + 1} di ${pages.length}',
+                          : 'Pagina ${_current + 1} di ${ctl.notebook.pages.length}'
+                              '${ctl.notebook.pages[_current.clamp(0, ctl.notebook.pages.length - 1)].bookmark.isNotEmpty ? ' · 🔖 ${ctl.notebook.pages[_current.clamp(0, ctl.notebook.pages.length - 1)].bookmark}' : ''}',
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                 ),
               ),
@@ -547,6 +662,46 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'paper':
         await _paperSheet();
+        break;
+      case 'penbtn':
+        await _penButtonSheet();
+        break;
+      case 'index':
+        await _indexSheet();
+        break;
+      case 'bookmark':
+        await _toggleBookmark(idx);
+        break;
+      case 'zoomwin':
+        _toggleZoomWindow();
+        break;
+      case 'pagemode':
+        setState(() {
+          _pageMode = !_pageMode;
+          _pmIndex = idx;
+          _current = idx;
+        });
+        _tc.value = Matrix4.identity();
+        if (!_pageMode) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(idx));
+        } else {
+          _snack('Una pagina alla volta: scorri col dito a destra o a sinistra');
+        }
+        break;
+      case 'thumbs':
+        setState(() => _thumbs = !_thumbs);
+        break;
+      case 'split':
+        await _openSplit();
+        break;
+      case 'translate':
+        await _translatePage();
+        break;
+      case 'read':
+        await _readAloud();
+        break;
+      case 'history':
+        await _historySheet();
         break;
       case 'present':
         _setPresent(true);
@@ -702,6 +857,15 @@ class _EditorScreenState extends State<EditorScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 _insertVideo();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.collections_bookmark_outlined),
+              title: const Text('Adesivi'),
+              subtitle: const Text('I disegni che hai salvato col lazo'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _stickerSheet();
               },
             ),
             ListTile(
@@ -1003,6 +1167,15 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _openItem(PageModel page, PageItem it) async {
+    if (it.kind == 'link') {
+      final i = _ctl!.notebook.pages.indexWhere((p) => p.id == it.text);
+      if (i < 0) {
+        _snack('La pagina collegata non esiste più');
+      } else {
+        _goToPage(i);
+      }
+      return;
+    }
     if (it.kind == 'audio') {
       await _playAudio(it);
       return;
@@ -1233,6 +1406,16 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _goToPage(int i) {
+    if (_pageMode) {
+      final n = _ctl!.notebook.pages.length;
+      if (i < 0 || i >= n) return;
+      setState(() {
+        _pmIndex = i;
+        _current = i;
+      });
+      _tc.value = Matrix4.identity();
+      return;
+    }
     if (i < 0 || i >= _tops.length) return;
     final s = _tc.value.getMaxScaleOnAxis();
     _tc.value = Matrix4.identity()
@@ -1349,6 +1532,579 @@ class _EditorScreenState extends State<EditorScreen> {
           Text('${_studyBreak ? 'Pausa' : 'Studio'} $m:${sec.toString().padLeft(2, '0')}',
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
         ]),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Finestra ingrandita (scrivi grande, compare piccolo sulla riga)
+
+  PageModel? get _zPage {
+    final id = _zPageId;
+    if (id == null) return null;
+    return _ctl!.notebook.pages.where((p) => p.id == id).firstOrNull;
+  }
+
+  void _toggleZoomWindow() {
+    if (_zoomWin) {
+      setState(() => _zoomWin = false);
+      return;
+    }
+    final page = _currentPage;
+    setState(() {
+      _zoomWin = true;
+      _zPageId = page.id;
+      _zBox = Offset(page.w * 0.08, page.h * 0.08);
+      _zLastStroke = page.strokes.isEmpty ? null : page.strokes.last.id;
+    });
+    _snack('Scrivi grande nella finestra in basso: il riquadro avanza da solo. Trascinalo col dito.');
+  }
+
+  Size _zBoxSize(PageModel p, double panelW, double panelH) {
+    final bw = p.w / _zMag;
+    return Size(bw, bw * panelH / panelW);
+  }
+
+  static const double _zPanelH = 200;
+
+  void _zoomAdvance() {
+    final p = _zPage;
+    if (p == null || p.strokes.isEmpty) return;
+    final last = p.strokes.last;
+    if (last.id == _zLastStroke) return;
+    _zLastStroke = last.id;
+    final panelW = MediaQuery.of(context).size.width - 56;
+    final box = _zBoxSize(p, panelW, _zPanelH);
+    final b = last.bounds();
+    final inBox = b[0] >= _zBox.dx - 2 && b[2] <= _zBox.dx + box.width + 2 && b[1] >= _zBox.dy - 2 &&
+        b[3] <= _zBox.dy + box.height + 2;
+    if (!inBox) return;
+    if (b[2] > _zBox.dx + box.width * 0.75) {
+      var nx = _zBox.dx + box.width * 0.55;
+      var ny = _zBox.dy;
+      if (nx + box.width * 0.3 > p.w) {
+        nx = p.w * 0.08;
+        ny = _zBox.dy + box.height * 0.8;
+      }
+      _zBox = Offset(nx, ny);
+    }
+  }
+
+  void _zNewLine() {
+    final p = _zPage;
+    if (p == null) return;
+    final box = _zBoxSize(p, MediaQuery.of(context).size.width - 56, _zPanelH);
+    setState(() => _zBox = Offset(p.w * 0.08, math.min(p.h - box.height, _zBox.dy + box.height * 0.8)));
+  }
+
+  void _zMove(double dx) {
+    final p = _zPage;
+    if (p == null) return;
+    final box = _zBoxSize(p, MediaQuery.of(context).size.width - 56, _zPanelH);
+    setState(() => _zBox = Offset((_zBox.dx + dx * box.width).clamp(0.0, math.max(0.0, p.w - box.width)), _zBox.dy));
+  }
+
+  Widget _zoomPanel(EditorController ctl) {
+    final p = _zPage;
+    if (p == null) return const SizedBox.shrink();
+    final cs = Theme.of(context).colorScheme;
+    return LayoutBuilder(builder: (context, cons) {
+      final panelW = cons.maxWidth - 56;
+      final dw = panelW * _zMag;
+      final k = dw / p.w;
+      return Container(
+        height: _zPanelH,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLowest,
+          border: Border(top: BorderSide(color: AppColors.brass.withOpacity(0.7), width: 1.5)),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: panelW,
+              height: _zPanelH,
+              child: ClipRect(
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    Positioned(
+                      left: -_zBox.dx * k,
+                      top: -_zBox.dy * k,
+                      child: PageCanvas(
+                        key: ValueKey('zoom_${p.id}'),
+                        page: p,
+                        controller: ctl,
+                        displayWidth: dw,
+                        visible: true,
+                        zoom: 1,
+                        media: _media!,
+                        onOpenItem: _openItem,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 56,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  IconButton(tooltip: 'A capo', icon: const Icon(Icons.keyboard_return_rounded), onPressed: _zNewLine),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    InkWell(onTap: () => _zMove(-0.5), child: const Icon(Icons.chevron_left_rounded)),
+                    InkWell(onTap: () => _zMove(0.5), child: const Icon(Icons.chevron_right_rounded)),
+                  ]),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    InkWell(
+                        onTap: () => setState(() => _zMag = math.max(1.5, _zMag - 0.5)),
+                        child: const Icon(Icons.zoom_out_rounded, size: 20)),
+                    InkWell(
+                        onTap: () => setState(() => _zMag = math.min(6, _zMag + 0.5)),
+                        child: const Icon(Icons.zoom_in_rounded, size: 20)),
+                  ]),
+                  IconButton(
+                      tooltip: 'Chiudi', icon: const Icon(Icons.close_rounded), onPressed: _toggleZoomWindow),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _zoomBoxOverlay(EditorController ctl, List<PageModel> pages, List<double> tops, List<double> widths,
+      double baseW, double left) {
+    final p = _zPage;
+    if (p == null) return const SizedBox.shrink();
+    final i = pages.indexWhere((x) => x.id == p.id);
+    if (i < 0) return const SizedBox.shrink();
+    final k = widths[i] / p.w;
+    final px = widths[i] > baseW ? 12.0 : left;
+    final box = _zBoxSize(p, MediaQuery.of(context).size.width - 56, _zPanelH);
+    final scene = Rect.fromLTWH(px + _zBox.dx * k, tops[i] + _zBox.dy * k, box.width * k, box.height * k);
+    final r = MatrixUtils.transformRect(_tc.value, scene);
+    final sc = _tc.value.getMaxScaleOnAxis();
+    return Positioned.fromRect(
+      rect: r,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          EagerScaleRecognizer: GestureRecognizerFactoryWithHandlers<EagerScaleRecognizer>(
+            () => EagerScaleRecognizer(supportedDevices: {PointerDeviceKind.touch}),
+            (g) {
+              g.onUpdate = (d) {
+                setState(() {
+                  _zBox = Offset(
+                    (_zBox.dx + d.focalPointDelta.dx / (k * sc)).clamp(0.0, math.max(0.0, p.w - box.width)),
+                    (_zBox.dy + d.focalPointDelta.dy / (k * sc)).clamp(0.0, math.max(0.0, p.h - box.height)),
+                  );
+                });
+              };
+            },
+          ),
+        },
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: AppColors.brass, width: 2),
+            color: AppColors.brass.withOpacity(0.08),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Miniature, indice, segnalibri
+
+  Widget _thumbStrip(EditorController ctl) {
+    final pages = ctl.notebook.pages;
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      height: 128,
+      color: cs.surfaceContainerLow,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        itemCount: pages.length,
+        itemBuilder: (_, i) => GestureDetector(
+          onTap: () => _goToPage(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: Column(
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                        color: i == _current ? AppColors.brass : cs.outlineVariant, width: i == _current ? 2.5 : 1),
+                  ),
+                  child: PageThumb(page: pages[i], ctl: ctl, media: _media!, width: pages[i].w > pages[i].h ? 110 : 64),
+                ),
+                const SizedBox(height: 3),
+                Text(pages[i].bookmark.isNotEmpty ? '🔖 ${i + 1}' : '${i + 1}', style: const TextStyle(fontSize: 11)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleBookmark(int idx) async {
+    final ctl = _ctl!;
+    final p = ctl.notebook.pages[idx];
+    if (p.bookmark.isNotEmpty) {
+      p.bookmark = '';
+      ctl.pagesChanged();
+      _snack('Segnalibro tolto');
+      return;
+    }
+    final c = TextEditingController(text: 'Pagina ${idx + 1}');
+    final t = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Segna questa pagina'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Titolo nell\'indice'),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Segna')),
+        ],
+      ),
+    );
+    if (t == null || t.trim().isEmpty) return;
+    p.bookmark = t.trim();
+    ctl.pagesChanged();
+  }
+
+  Future<void> _indexSheet() async {
+    final ctl = _ctl!;
+    final pages = ctl.notebook.pages;
+    final marked = [for (var i = 0; i < pages.length; i++) if (pages[i].bookmark.isNotEmpty) i];
+    final dated = [for (var i = 0; i < pages.length; i++) if (pages[i].date != 0 && pages[i].bookmark.isEmpty) i];
+    final go = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (ctx, sc) => ListView(
+          controller: sc,
+          children: [
+            const ListTile(title: Text('Indice'), subtitle: Text('Segna le pagine dal menu ⋮ → "Segna questa pagina"')),
+            if (marked.isEmpty)
+              const ListTile(leading: Icon(Icons.bookmark_border), title: Text('Nessun segnalibro per ora')),
+            for (final i in marked)
+              ListTile(
+                leading: const Icon(Icons.bookmark_rounded, color: AppColors.brass),
+                title: Text(pages[i].bookmark),
+                trailing: Text('pag. ${i + 1}'),
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+            if (dated.isNotEmpty) const Divider(),
+            for (final i in dated.take(400))
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.event_note_outlined),
+                title: Text(describeDate(pages[i].template.dateKind ?? 'day', pages[i].date)),
+                trailing: Text('pag. ${i + 1}'),
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (go != null) _goToPage(go);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Schermo diviso, tasto S Pen, lettura, traduzione, cronologia, adesivi
+
+  Future<void> _openSplit() async {
+    final ctl = _ctl!;
+    final metas = (await Storage.instance.list()).where((m) => m.id != ctl.notebook.id && !m.isDoc).toList();
+    if (!mounted) return;
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (ctx, sc) => ListView(
+          controller: sc,
+          children: [
+            const ListTile(title: Text('Affianca un quaderno'), subtitle: Text('Si apre accanto a questo')),
+            for (final m in metas)
+              ListTile(
+                leading: Icon(m.locked ? Icons.lock_rounded : Icons.menu_book_rounded, color: Color(m.cover)),
+                title: Text(m.title),
+                subtitle: Text('${m.pageCount} pagine'),
+                onTap: () => Navigator.pop(ctx, m.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (id == null || !mounted) return;
+    final other = await Storage.instance.load(id);
+    if (!mounted) return;
+    if (other.isLocked && !await NotebookLock.unlock(context, other)) return;
+    await ctl.saveNow();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) => SplitScreen(left: ctl.notebook.id, right: id, leftPage: _current)));
+  }
+
+  void _onHover(PointerHoverEvent e) {
+    if (e.kind != PointerDeviceKind.stylus) return;
+    final b = e.buttons & (kPrimaryStylusButton | kSecondaryStylusButton);
+    if (b != 0 && _hoverButtons == 0) _penButtonClick();
+    _hoverButtons = b;
+  }
+
+  void _penButtonClick() {
+    final ctl = _ctl!;
+    switch (ctl.penButtonHover) {
+      case 'undo':
+        if (ctl.canUndo) ctl.undo();
+        break;
+      case 'next':
+        if (ctl.tool == Tool.pen) {
+          ctl.penIndex = (ctl.penIndex + 1) % ctl.penSlots.length;
+          ctl.settingsChanged();
+        } else {
+          ctl.setTool(Tool.pen);
+        }
+        break;
+      case 'toggle':
+        ctl.setTool(ctl.tool == Tool.pen ? Tool.highlighter : Tool.pen);
+        break;
+    }
+  }
+
+  Future<void> _penButtonSheet() async {
+    final ctl = _ctl!;
+    const opts = {
+      'undo': 'Annulla l\'ultimo tratto',
+      'next': 'Passa alla penna successiva',
+      'toggle': 'Alterna penna ed evidenziatore',
+      'none': 'Niente',
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text('Tasto della S Pen'),
+                subtitle: Text('Tenendolo premuto mentre scrivi cancelli. Con un clic vicino allo schermo, senza toccarlo:'),
+              ),
+              for (final e in opts.entries)
+                RadioListTile<String>(
+                  value: e.key,
+                  groupValue: ctl.penButtonHover,
+                  title: Text(e.value),
+                  onChanged: (v) {
+                    ctl.penButtonHover = v!;
+                    ctl.settingsChanged();
+                    setS(() {});
+                  },
+                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Text('Con la tastiera (Galaxy Book): Ctrl+Z annulla, Ctrl+Y ripeti, Pag↑/Pag↓ cambiano pagina.',
+                    style: TextStyle(fontSize: 12.5)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<String> _pageText(PageModel page) async {
+    final ctl = _ctl!;
+    await SearchIndex.update(ctl.notebook, _media!);
+    final t = (await SearchIndex.texts(ctl.notebook.id))[page.id] ?? '';
+    if (t.trim().isNotEmpty) return t;
+    final png = await NotebookMaterial.renderPagePng(page, _media!, 1300);
+    if (png == null) return '';
+    return AiQuick.ask('Trascrivi fedelmente il testo della pagina, compresa la scrittura a mano.',
+        'Trascrivi questa pagina. Solo il testo.',
+        png: png);
+  }
+
+  Future<void> _readAloud() async {
+    if (ReadAloud.speaking) {
+      await ReadAloud.stop();
+      setState(() {});
+      return;
+    }
+    final page = _currentPage;
+    final text = await withProgress(context, 'Preparo la lettura…', () async {
+      await _ctl!.saveNow();
+      return _pageText(page);
+    });
+    if (text == null || !mounted) return;
+    if (text.trim().isEmpty) {
+      _snack('In questa pagina non c\'è testo da leggere');
+      return;
+    }
+    await ReadAloud.speak(text);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('Lettura in corso'),
+      duration: const Duration(seconds: 8),
+      action: SnackBarAction(label: 'Stop', onPressed: () => ReadAloud.stop()),
+    ));
+  }
+
+  Future<void> _translatePage() async {
+    const langs = ['Inglese', 'Tedesco', 'Italiano', 'Francese', 'Spagnolo', 'Portoghese'];
+    final lang = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Traduci in'),
+        children: [
+          for (final l in langs)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, l),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(l)),
+            ),
+        ],
+      ),
+    );
+    if (lang == null || !mounted) return;
+    final page = _currentPage;
+    final media = _media!;
+    final out = await withProgress(context, 'Traduco…', () async {
+      final png = await NotebookMaterial.renderPagePng(page, media, 1400);
+      if (png == null) return '';
+      return AiQuick.ask(
+          'Sei un traduttore esperto, anche di testi medici e scientifici.',
+          'Leggi tutto il testo della pagina (anche la scrittura a mano) e traducilo in $lang. '
+              'Mantieni titoli ed elenchi. Rispondi solo con la traduzione.',
+          png: png);
+    });
+    if (out == null || out.isEmpty || !mounted) return;
+    final res = await showTextResult(context,
+        title: 'Traduzione in $lang', text: out, actions: {'page': 'Inserisci in una pagina'});
+    if (res != null) _insertTextPages(SmartInk.markdownToPlain(res.$2), heading: 'TRADUZIONE · ${lang.toUpperCase()}');
+  }
+
+  Future<void> _historySheet() async {
+    final ctl = _ctl!;
+    final page = _currentPage;
+    await HistoryStore.snapshot(ctl.notebook);
+    final vs = await HistoryStore.versions(ctl.notebook.id, page.id);
+    if (!mounted) return;
+    if (vs.length < 2) {
+      _snack('Non ci sono ancora versioni precedenti di questa pagina (se ne salva una ogni mezz\'ora di lavoro)');
+      return;
+    }
+    String when(int t) {
+      final d = DateTime.fromMillisecondsSinceEpoch(t);
+      final now = DateTime.now();
+      final hm = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      if (d.year == now.year && d.month == now.month && d.day == now.day) return 'Oggi alle $hm';
+      return '${d.day}/${d.month}/${d.year} alle $hm';
+    }
+
+    final pick = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        builder: (ctx, sc) => ListView.builder(
+          controller: sc,
+          itemCount: vs.length,
+          itemBuilder: (_, i) {
+            final v = vs[i];
+            final temp = PageModel(
+                id: '${page.id}_v$i', kind: page.kind, w: page.w, h: page.h, pdfIndex: page.pdfIndex,
+                template: page.template, paper: page.paper, src: page.src, date: page.date,
+                strokes: v.$2, items: v.$3);
+            return ListTile(
+              leading: PageThumb(page: temp, ctl: ctl, media: _media!, width: 48),
+              title: Text(i == 0 ? 'Adesso' : when(v.$1)),
+              subtitle: Text('${v.$2.length} tratti · ${v.$3.length} elementi'),
+              onTap: i == 0 ? null : () => Navigator.pop(ctx, i),
+            );
+          },
+        ),
+      ),
+    );
+    if (pick == null) return;
+    final v = vs[pick];
+    final before = ctl.snap(page);
+    page.strokes = v.$2;
+    page.items = v.$3;
+    ctl.commit(page, before);
+    _snack('Pagina riportata a ${when(v.$1)} (puoi annullare)');
+  }
+
+  Future<void> _stickerSheet() async {
+    final ctl = _ctl!;
+    var list = await StickerStore.load();
+    if (!mounted) return;
+    final page = _currentPage;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.55,
+          builder: (ctx, sc) => list.isEmpty
+              ? ListView(controller: sc, children: const [
+                  ListTile(
+                    title: Text('Nessun adesivo'),
+                    subtitle: Text('Seleziona un disegno col lazo e tocca "Salva come adesivo".'),
+                  ),
+                ])
+              : GridView.builder(
+                  controller: sc,
+                  padding: const EdgeInsets.all(16),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 130, mainAxisSpacing: 12, crossAxisSpacing: 12),
+                  itemCount: list.length,
+                  itemBuilder: (_, i) => InkWell(
+                    onTap: () {
+                      StickerStore.place(ctl, page, list[i]);
+                      Navigator.pop(ctx);
+                    },
+                    onLongPress: () async {
+                      await StickerStore.remove(list[i].id);
+                      list = await StickerStore.load();
+                      setS(() {});
+                    },
+                    child: Column(children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Theme.of(ctx).colorScheme.outlineVariant),
+                          ),
+                          padding: const EdgeInsets.all(8),
+                          child: CustomPaint(painter: StickerPreview(list[i]), size: Size.infinite),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(list[i].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                    ]),
+                  ),
+                ),
+        ),
       ),
     );
   }

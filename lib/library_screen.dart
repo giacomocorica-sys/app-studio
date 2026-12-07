@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'extras.dart';
 
 import 'doc_screen.dart';
 import 'word_doc.dart';
@@ -449,6 +452,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 title: const Text('Sposta in una cartella'),
                 onTap: () => Navigator.pop(ctx, 'move')),
             ListTile(
+                leading: const Icon(Icons.sell_outlined),
+                title: Text(m.tags.isEmpty ? 'Etichette' : 'Etichette: ${m.tags.join(', ')}'),
+                onTap: () => Navigator.pop(ctx, 'tags')),
+            ListTile(
                 leading: Icon(m.locked ? Icons.lock_rounded : Icons.lock_outline_rounded),
                 title: Text(m.locked ? 'Cambia o rimuovi il PIN' : 'Proteggi con PIN'),
                 onTap: () => Navigator.pop(ctx, 'lock')),
@@ -494,6 +501,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         );
         if (dest != null) await Storage.instance.moveToFolder(m.id, dest);
+        break;
+      case 'tags':
+        await _editTags(m);
         break;
       case 'lock':
         final nb = await Storage.instance.load(m.id);
@@ -573,6 +583,85 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return ok == true;
   }
 
+  String? _tag;
+
+  Future<void> _backupSheet() async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text('Backup completo'),
+              subtitle: Text('Un unico file con quaderni, documenti, cartelle e adesivi'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.archive_outlined),
+              title: const Text('Crea backup'),
+              subtitle: const Text('Poi salvalo su Drive, in una chiavetta o inviatelo'),
+              onTap: () => Navigator.pop(ctx, 'make'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.unarchive_outlined),
+              title: const Text('Ripristina da un backup'),
+              subtitle: const Text('Aggiunge i quaderni mancanti e aggiorna quelli più vecchi'),
+              onTap: () => Navigator.pop(ctx, 'restore'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (v == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      if (v == 'make') {
+        final path = await BackupService.create();
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await Share.shareXFiles([XFile(path)], subject: 'Backup App Studio');
+      } else {
+        setState(() => _busy = false);
+        final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+        final f = res?.files.single.path;
+        if (f == null) return;
+        setState(() => _busy = true);
+        final n = await BackupService.restore(f);
+        _snack(n == 0 ? 'Era già tutto aggiornato' : '$n quaderni ripristinati');
+      }
+    } catch (e) {
+      _snack('Backup non riuscito: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      _refresh();
+    }
+  }
+
+  Future<void> _editTags(NotebookMeta m) async {
+    final nb = await Storage.instance.load(m.id);
+    final c = TextEditingController(text: nb.tags.join(', '));
+    if (!mounted) return;
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Etichette'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(
+              labelText: 'Separate da virgole', hintText: 'es. anestesia, tedesco, esami'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Salva')),
+        ],
+      ),
+    );
+    if (v == null) return;
+    nb.tags = v.split(',').map((t) => t.trim()).where((t) => t.isNotEmpty).toSet().toList();
+    await Storage.instance.save(nb);
+  }
+
   void _snack(String s) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
@@ -583,11 +672,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final theme = Theme.of(context);
     final all = _items;
     final searching = _query.trim().isNotEmpty;
+    final allTags = <String>{for (final m in all ?? <NotebookMeta>[]) ...m.tags}.toList()..sort();
+    if (_tag != null && !allTags.contains(_tag)) _tag = null;
     final visible = all
         ?.where((m) => searching
-            ? m.title.toLowerCase().contains(_query.toLowerCase())
-            : m.folder == _folderId ||
-                (_folder == null && !_folders.any((f) => f.id == m.folder)))
+            ? m.title.toLowerCase().contains(_query.toLowerCase()) ||
+                m.tags.any((t) => t.toLowerCase().contains(_query.toLowerCase()))
+            : _tag != null
+                ? m.tags.contains(_tag)
+                : m.folder == _folderId ||
+                    (_folder == null && !_folders.any((f) => f.id == m.folder)))
         .toList();
     final width = MediaQuery.of(context).size.width;
     final pad = width > 900 ? 40.0 : 20.0;
@@ -650,6 +744,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onPressed: () => _folderMenu(_folder!),
                             ),
                           IconButton(
+                            tooltip: 'Backup completo',
+                            icon: const Icon(Icons.inventory_2_outlined),
+                            onPressed: _busy ? null : _backupSheet,
+                          ),
+                          IconButton(
                             tooltip: 'Sincronizzazione',
                             icon: Icon(SyncService.instance.signedIn
                                 ? Icons.cloud_done_outlined
@@ -683,7 +782,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-                if (_folder == null && !searching && _folders.isNotEmpty) ...[
+                if (allTags.isNotEmpty && !searching)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: pad, vertical: 6),
+                        children: [
+                          for (final t in allTags)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: FilterChip(
+                                avatar: const Icon(Icons.sell_outlined, size: 16),
+                                label: Text(t),
+                                selected: _tag == t,
+                                onSelected: (v) => setState(() => _tag = v ? t : null),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (_folder == null && !searching && _tag == null && _folders.isNotEmpty) ...[
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(pad, 18, pad, 10),
                     sliver: SliverToBoxAdapter(

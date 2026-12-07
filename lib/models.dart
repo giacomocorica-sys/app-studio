@@ -305,6 +305,7 @@ class PageModel {
     this.paper = 0xFFFFFFFF,
     this.src = 'source.pdf',
     this.date = 0,
+    this.bookmark = '',
     List<Stroke>? strokes,
     List<PageItem>? items,
   })  : strokes = strokes ?? [],
@@ -325,6 +326,9 @@ class PageModel {
 
   /// Data del modello (ms dal 1970) per agenda e calendari; 0 = senza data.
   int date;
+
+  /// Titolo del segnalibro ('' = pagina non segnata).
+  String bookmark;
   List<Stroke> strokes;
   List<PageItem> items;
 
@@ -354,6 +358,7 @@ class PageModel {
         'pa': paper,
         'src': src,
         'dt': date,
+        'bm': bookmark,
         's': strokes.map((s) => s.toJson()).toList(),
         'it': items.map((i) => i.toJson()).toList(),
       };
@@ -368,6 +373,7 @@ class PageModel {
         paper: (j['pa'] as num?)?.toInt() ?? 0xFFFFFFFF,
         src: j['src'] as String? ?? 'source.pdf',
         date: (j['dt'] as num?)?.toInt() ?? 0,
+        bookmark: j['bm'] as String? ?? '',
         strokes: ((j['s'] as List?) ?? [])
             .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
@@ -472,7 +478,11 @@ class Notebook {
     this.docHeader = '',
     this.docFooter = '',
     this.lock = '',
-  });
+    List<String>? tags,
+  }) : tags = tags ?? [];
+
+  /// Etichette per ritrovare i quaderni.
+  List<String> tags;
 
   /// Impronta del PIN che protegge il quaderno ('' = non protetto).
   String lock;
@@ -507,6 +517,7 @@ class Notebook {
         'dh': docHeader,
         'df': docFooter,
         'lk': lock,
+        'tg': tags,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -523,6 +534,7 @@ class Notebook {
         docHeader: j['dh'] as String? ?? '',
         docFooter: j['df'] as String? ?? '',
         lock: j['lk'] as String? ?? '',
+        tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

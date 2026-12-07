@@ -55,6 +55,9 @@ class EditorController extends ChangeNotifier {
   /// Gesti con la penna: scarabocchia per cancellare, cerchia e tieni per selezionare.
   bool penGestures = true;
   bool paperTexture = false;
+
+  /// Clic del tasto della S Pen vicino allo schermo: 'undo', 'next', 'toggle', 'none'.
+  String penButtonHover = 'undo';
   bool paperHaptics = false;
   bool paperSound = false;
   int tapeColor = 0xFFF4B6C2;
@@ -132,6 +135,7 @@ class EditorController extends ChangeNotifier {
       textFlowMode = s['textFlow'] as bool? ?? false;
       penGestures = s['gestures'] as bool? ?? true;
       paperTexture = s['paperTex'] as bool? ?? false;
+      penButtonHover = s['penBtn'] as String? ?? 'undo';
       paperHaptics = s['paperHap'] as bool? ?? false;
       paperSound = s['paperSnd'] as bool? ?? false;
       tapeColor = (s['tapeColor'] as num?)?.toInt() ?? 0xFFF4B6C2;
@@ -178,6 +182,7 @@ class EditorController extends ChangeNotifier {
         'textFlow': textFlowMode,
         'gestures': penGestures,
         'paperTex': paperTexture,
+        'penBtn': penButtonHover,
         'paperHap': paperHaptics,
         'paperSnd': paperSound,
         'tapeColor': tapeColor,
