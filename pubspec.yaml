@@ -1,7 +1,7 @@
 name: app_studio
 description: Folio - quaderni, PDF e annotazioni a mano per Android.
 publish_to: 'none'
-version: 2.5.0+28
+version: 2.6.0+29
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

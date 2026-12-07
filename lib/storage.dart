@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'models.dart';
+import 'office_extras.dart' show Trash;
 import 'sync.dart';
 
 /// Riassunto di un quaderno per la libreria (senza i tratti).
@@ -525,7 +526,7 @@ class Storage {
 
   Future<void> delete(String id, {bool fromSync = false}) async {
     final dir = await dirOf(id);
-    if (await dir.exists()) await dir.delete(recursive: true);
+    if (await dir.exists()) await Trash.put(dir);
     if (!fromSync) SyncService.instance.onLocalDelete(id);
   }
 

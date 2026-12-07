@@ -480,7 +480,12 @@ class Notebook {
     this.lock = '',
     this.share = '',
     List<String>? tags,
-  }) : tags = tags ?? [];
+    List<Map<String, dynamic>>? comments,
+  })  : tags = tags ?? [],
+        comments = comments ?? [];
+
+  /// Commenti dei documenti Word.
+  List<Map<String, dynamic>> comments;
 
   /// Codice dello spazio condiviso in tempo reale ('' = solo mio).
   String share;
@@ -527,6 +532,7 @@ class Notebook {
         'lk': lock,
         'tg': tags,
         'sh': share,
+        if (comments.isNotEmpty) 'cm': comments,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -545,6 +551,7 @@ class Notebook {
         lock: j['lk'] as String? ?? '',
         tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
         share: j['sh'] as String? ?? '',
+        comments: ((j['cm'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

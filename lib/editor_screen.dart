@@ -2645,6 +2645,8 @@ class _Toolbar extends StatelessWidget {
           return 'Puntatore laser';
         case Tool.tape:
           return 'Nastro adesivo';
+        case Tool.dict:
+          return 'Tocca una parola per tradurla';
         default:
           return '';
       }
@@ -2689,6 +2691,7 @@ class _Toolbar extends StatelessWidget {
                 if (!restricted) toolBtn(Tool.redact, Icons.rectangle_rounded, 'Oscura'),
                 if (!restricted) toolBtn(Tool.tape, Icons.texture_rounded, 'Nastro adesivo (tocca per scoprire)'),
                 if (!restricted) toolBtn(Tool.laser, Icons.adjust_rounded, 'Puntatore laser'),
+                toolBtn(Tool.dict, Icons.translate_rounded, 'Dizionario: tocca una parola'),
                 toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
                 Container(
                   width: 1,

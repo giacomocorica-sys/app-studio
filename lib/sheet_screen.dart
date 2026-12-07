@@ -18,6 +18,7 @@ import 'formulas.dart';
 import 'main.dart' show AppColors;
 import 'models.dart';
 import 'office_common.dart';
+import 'office_extras.dart';
 import 'search_index.dart';
 import 'sheet_model.dart';
 import 'smart_ink.dart';
@@ -122,6 +123,79 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
     _saveTimer = Timer(const Duration(milliseconds: 700), () {
       if (_nb != null) Storage.instance.saveOffice(_nb!, _wb!.toJson());
     });
+  }
+
+  Future<void> _tableFromPhoto() async {
+    final rows = await TableFromPhoto.run(context);
+    if (rows == null || !mounted) return;
+    if (rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Non ho trovato una tabella nella foto')));
+      return;
+    }
+    final c0 = _ac, r0 = _ar;
+    _mutate(() {
+      for (var r = 0; r < rows.length; r++) {
+        for (var c = 0; c < rows[r].length; c++) {
+          final v = TableFromPhoto.clean(rows[r][c]);
+          if (v.isEmpty) continue;
+          final cell = _s.cells[cellName(c0 + c, r0 + r)] ??= Cell();
+          cell.raw = v;
+          if (r == 0) cell.style.bold = true;
+        }
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${rows.length} righe inserite da ${cellName(c0, r0)}: controlla i valori')));
+  }
+
+  Future<void> _notesPanel() async {
+    final notes = [
+      for (final sh in _wb!.sheets)
+        for (final e in sh.cells.entries)
+          if (e.value.note.isNotEmpty) (sh, e.key, e.value.note)
+    ];
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (_, sc) => Column(children: [
+          ListTile(title: Text('Commenti · ${notes.length}', style: const TextStyle(fontWeight: FontWeight.w700))),
+          const Divider(height: 1),
+          Expanded(
+            child: notes.isEmpty
+                ? const Center(child: Text('Nessun commento: usa Inserisci → Nota su una cella'))
+                : ListView.builder(
+                    controller: sc,
+                    itemCount: notes.length,
+                    itemBuilder: (_, i) {
+                      final n = notes[i];
+                      return ListTile(
+                        leading: CircleAvatar(radius: 18, child: Text(n.$2, style: const TextStyle(fontSize: 11))),
+                        title: Text(n.$3),
+                        subtitle: Text(n.$1.name),
+                        trailing: IconButton(
+                          tooltip: 'Risolvi',
+                          icon: const Icon(Icons.check),
+                          onPressed: () {
+                            _mutate(() => n.$1.cells[n.$2]?.note = '');
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          final p = parseCell(n.$2);
+                          if (p == null) return;
+                          setState(() => _wb!.active = _wb!.sheets.indexOf(n.$1));
+                          _select(p.$1, p.$2);
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ]),
+      ),
+    );
   }
 
   void _mutate(void Function() f) {
@@ -1549,6 +1623,9 @@ class _RibbonState extends State<_Ribbon> {
           b(Icons.arrow_drop_down_circle_outlined, 'Elenco a discesa', s._dropdownDialog, label: 'Elenco'),
           b(Icons.functions, 'Funzione', s._functionPicker, label: 'Funzione'),
           b(Icons.link, 'Collegamento ad altro foglio', s._linkPicker, label: 'Collegamento'),
+          div,
+          b(Icons.document_scanner_outlined, 'Tabella da una foto', s._tableFromPhoto, label: 'Da foto'),
+          b(Icons.forum_outlined, 'Tutti i commenti', s._notesPanel, label: 'Commenti'),
         ],
       2 => [
           b(Icons.functions, 'Tutte le funzioni', s._functionPicker, label: 'Funzioni'),

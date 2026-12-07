@@ -9,12 +9,15 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'models.dart';
 import 'office_common.dart';
+import 'office_extras.dart';
 import 'slides_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
@@ -474,7 +477,81 @@ class _SlidesScreenState extends State<SlidesScreen> {
       case 'ai':
         await _aiSlides();
         break;
+      case 'present0':
+        await _present(start: 0);
+        break;
+      case 'record':
+        await _present(start: 0, record: true);
+        break;
+      case 'recs':
+        await _recordings();
+        break;
+      case 'remote':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RemoteScreen()));
+        break;
     }
+  }
+
+  Future<void> _present({int? start, bool record = false}) async {
+    _slide.notes = _notes.text;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PresentScreen(
+        deck: _deck!,
+        images: _images,
+        start: start ?? _cur,
+        deckId: widget.notebookId,
+        title: _nb!.title,
+        dir: _dir,
+        record: record,
+        onRecorded: (rec) {
+          final d = DateTime.now();
+          rec['title'] = 'Registrazione del ${d.day}/${d.month} alle ${d.hour}:${d.minute.toString().padLeft(2, '0')}';
+          _mutate(() {
+            _deck!.recordings.add(rec);
+            _deck!.media.add('${rec['file']}');
+          });
+        },
+      ),
+    ));
+  }
+
+  Future<void> _recordings() async {
+    final recs = _deck!.recordings;
+    if (recs.isEmpty) {
+      _snack('Nessuna registrazione: usa "Registra la presentazione con la voce"');
+      return;
+    }
+    final pick = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => ScrollSheet(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(title: Text('Registrazioni', style: TextStyle(fontWeight: FontWeight.w700))),
+          for (final r in recs.reversed)
+            ListTile(
+              leading: const Icon(Icons.play_circle_outline),
+              title: Text('${r['title'] ?? 'Registrazione'}'),
+              subtitle: Text('${((r['dur'] as num? ?? 0) / 60000).toStringAsFixed(1)} minuti'),
+              onTap: () => Navigator.pop(ctx, r),
+              trailing: IconButton(
+                tooltip: 'Elimina',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _mutate(() => _deck!.recordings.remove(r));
+                },
+              ),
+            ),
+        ]),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (!await File('$_dir/${pick['file']}').exists()) {
+      _snack('L\'audio non è ancora arrivato su questo dispositivo: riprova tra poco');
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PresentScreen(deck: _deck!, images: _images, start: 0, deckId: widget.notebookId, title: _nb!.title, dir: _dir, playback: pick)));
   }
 
   Future<void> _aiSlides() async {
@@ -532,10 +609,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
           IconButton(
             tooltip: 'Presenta',
             icon: const Icon(Icons.slideshow_rounded),
-            onPressed: () {
-              _slide.notes = _notes.text;
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => PresentScreen(deck: deck, images: _images, start: _cur)));
-            },
+            onPressed: () => _present(),
           ),
           ClaudeButton(fileFor: _pptxPath),
           PopupMenuButton<String>(
@@ -545,6 +619,10 @@ class _SlidesScreenState extends State<SlidesScreen> {
               PopupMenuItem(value: 'pdf', child: Text('Esporta PDF')),
               PopupMenuItem(value: 'png', child: Text('Diapositiva come immagine')),
               PopupMenuItem(value: 'ai', child: Text('Crea diapositive con l\'AI')),
+              PopupMenuItem(value: 'present0', child: Text('Presenta dall\'inizio')),
+              PopupMenuItem(value: 'record', child: Text('Registra la presentazione con la voce')),
+              PopupMenuItem(value: 'recs', child: Text('Registrazioni salvate')),
+              PopupMenuItem(value: 'remote', child: Text('Telecomando (su questo telefono)')),
               PopupMenuItem(value: 'rename', child: Text('Rinomina')),
             ],
           ),
@@ -614,7 +692,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
               onPointerUp: _up,
               child: CustomPaint(
                 size: size,
-                painter: SlidePainter(_deck!, _slide, _dir, images: _images, selected: _mode == _Mode.select ? _sel : null, liveInk: _live),
+                painter: SlidePainter(_deck!, _slide, _dir, images: _images, selected: _mode == _Mode.select ? _sel : null, liveInk: _live, badges: true),
               ),
             ),
           ),
@@ -700,6 +778,17 @@ class _SlidesScreenState extends State<SlidesScreen> {
           b(_slide.hidden ? Icons.visibility : Icons.visibility_off_outlined, 'Nascondi in presentazione',
               () => _mutate(() => _slide.hidden = !_slide.hidden), label: _slide.hidden ? 'Mostra' : 'Nascondi'),
           b(Icons.speaker_notes_outlined, 'Note del relatore', () => setState(() => _showNotes = !_showNotes), on: _showNotes, label: 'Note'),
+          b(Icons.animation, 'Transizione', () async {
+            final v = await pickFrom(context, 'Transizione d\'ingresso', {'': 'Nessuna', 'fade': 'Dissolvenza', 'slide': 'Scorrimento', 'zoom': 'Zoom'});
+            if (v == null) return;
+            final all = await pickFrom(context, 'Applica a', {'one': 'Questa diapositiva', 'all': 'Tutte le diapositive'});
+            if (all == null) return;
+            _mutate(() {
+              for (final x in all == 'all' ? _deck!.slides : [_slide]) {
+                x.transition = v;
+              }
+            });
+          }, label: switch (_slide.transition) { 'fade' => 'Dissolvenza', 'slide' => 'Scorrimento', 'zoom' => 'Zoom', _ => 'Transizione' }),
         ],
       1 => [
           b(Icons.text_fields, 'Casella di testo', _addText, label: 'Testo'),
@@ -708,6 +797,9 @@ class _SlidesScreenState extends State<SlidesScreen> {
           b(Icons.auto_awesome, 'Diapositive con l\'AI', _aiSlides, label: 'AI'),
         ],
       2 => [
+          b(Icons.auto_awesome_motion, 'Animazione: compare al clic', () => _itemStyle((x) {
+                x.anim = x.anim > 0 ? 0 : _slide.steps + 1;
+              }), on: (it?.anim ?? 0) > 0, label: (it?.anim ?? 0) > 0 ? 'Clic ${it!.anim}' : 'Animazione'),
           b(Icons.edit_note, 'Modifica testo', it == null || it.kind == 'image' ? null : () => _editText(it), label: 'Modifica'),
           b(Icons.format_bold, 'Grassetto', () => _itemStyle((x) => x.bold = !x.bold), on: it?.bold == true),
           b(Icons.format_italic, 'Corsivo', () => _itemStyle((x) => x.italic = !x.italic), on: it?.italic == true),
@@ -847,13 +939,28 @@ class _SlidesScreenState extends State<SlidesScreen> {
 }
 
 // -----------------------------------------------------------------------------
-// Presentazione
+// Presentazione (con transizioni, animazioni, telecomando e registrazione)
 
 class PresentScreen extends StatefulWidget {
-  const PresentScreen({super.key, required this.deck, required this.images, this.start = 0});
+  const PresentScreen({
+    super.key,
+    required this.deck,
+    required this.images,
+    this.start = 0,
+    this.deckId = '',
+    this.title = '',
+    this.dir = '',
+    this.record = false,
+    this.playback,
+    this.onRecorded,
+  });
   final Deck deck;
   final Map<String, ui.Image> images;
   final int start;
+  final String deckId, title, dir;
+  final bool record;
+  final Map<String, dynamic>? playback;
+  final void Function(Map<String, dynamic> rec)? onRecorded;
 
   @override
   State<PresentScreen> createState() => _PresentScreenState();
@@ -861,8 +968,8 @@ class PresentScreen extends StatefulWidget {
 
 class _PresentScreenState extends State<PresentScreen> {
   late List<Slide> _slides;
-  int _i = 0;
-  bool _notes = false, _pen = false;
+  int _i = 0, _step = 0;
+  bool _notes = false, _pen = false, _black = false;
   final List<(Offset, int)> _laser = [];
   Timer? _laserTimer;
   final Map<String, List<Stroke>> _ink = {};
@@ -871,6 +978,19 @@ class _PresentScreenState extends State<PresentScreen> {
   final FocusNode _focus = FocusNode();
   DateTime _startTime = DateTime.now();
   Timer? _clock;
+  StreamSubscription? _remote;
+  // registrazione
+  AudioRecorder? _rec;
+  String _recFile = '';
+  final List<List<dynamic>> _marks = [];
+  // riproduzione
+  AudioPlayer? _player;
+  StreamSubscription? _posSub;
+  Duration _pos = Duration.zero, _dur = Duration.zero;
+  bool _playing = false;
+
+  bool get _playback => widget.playback != null;
+  Slide get _slide => _slides[_i];
 
   @override
   void initState() {
@@ -881,6 +1001,28 @@ class _PresentScreenState extends State<PresentScreen> {
     _i = math.max(0, _slides.indexOf(start));
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    if (_playback) {
+      _startPlayback();
+    } else {
+      _remote = RemoteControl.listenCommands((cmd, n) {
+        switch (cmd) {
+          case 'next':
+            _next();
+            break;
+          case 'prev':
+            _prev();
+            break;
+          case 'first':
+            _goSlide(0);
+            break;
+          case 'black':
+            setState(() => _black = !_black);
+            break;
+        }
+      });
+      _publish();
+      if (widget.record) _startRecording();
+    }
   }
 
   @override
@@ -888,11 +1030,111 @@ class _PresentScreenState extends State<PresentScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _laserTimer?.cancel();
     _clock?.cancel();
+    _remote?.cancel();
+    _posSub?.cancel();
+    _player?.dispose();
+    if (!_playback) {
+      RemoteControl.publish(deck: widget.deckId, title: widget.title, slide: _i, total: _slides.length, notes: '', on: false);
+    }
     _focus.dispose();
     super.dispose();
   }
 
-  void _go(int d) => setState(() => _i = (_i + d).clamp(0, _slides.length - 1));
+  void _publish() {
+    if (_playback) return;
+    RemoteControl.publish(deck: widget.deckId, title: widget.title, slide: _i, total: _slides.length, notes: _slide.notes, on: true);
+  }
+
+  void _mark() {
+    if (_rec != null) _marks.add([DateTime.now().difference(_startTime).inMilliseconds, _slide.id, _step]);
+  }
+
+  void _goSlide(int i, {int step = 0}) {
+    setState(() {
+      _i = i.clamp(0, _slides.length - 1);
+      _step = step;
+    });
+    _publish();
+    _mark();
+  }
+
+  void _next() {
+    if (_black) {
+      setState(() => _black = false);
+      return;
+    }
+    if (_step < _slide.steps) {
+      setState(() => _step++);
+      _mark();
+    } else if (_i < _slides.length - 1) {
+      _goSlide(_i + 1);
+    }
+  }
+
+  void _prev() {
+    if (_step > 0) {
+      setState(() => _step--);
+      _mark();
+    } else if (_i > 0) {
+      _goSlide(_i - 1, step: _slides[_i - 1].steps);
+    }
+  }
+
+  Future<void> _startRecording() async {
+    final r = AudioRecorder();
+    if (!await r.hasPermission()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Serve il permesso del microfono per registrare')));
+      return;
+    }
+    _recFile = 'registrazione_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await r.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000), path: '${widget.dir}/$_recFile');
+    _rec = r;
+    _startTime = DateTime.now();
+    _mark();
+    setState(() {});
+  }
+
+  Future<void> _stopRecording() async {
+    final r = _rec;
+    if (r == null) return;
+    _rec = null;
+    await r.stop();
+    await r.dispose();
+    final dur = DateTime.now().difference(_startTime).inMilliseconds;
+    widget.onRecorded?.call({
+      'file': _recFile,
+      'dur': dur,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+      'marks': _marks,
+    });
+  }
+
+  Future<void> _startPlayback() async {
+    final p = AudioPlayer();
+    _player = p;
+    _dur = Duration(milliseconds: (widget.playback!['dur'] as num?)?.toInt() ?? 0);
+    final marks = ((widget.playback!['marks'] as List?) ?? []).map((e) => e as List).toList();
+    _posSub = p.onPositionChanged.listen((d) {
+      _pos = d;
+      List? cur;
+      for (final m in marks) {
+        if ((m[0] as num) <= d.inMilliseconds) cur = m;
+      }
+      if (cur != null) {
+        final idx = _slides.indexWhere((s) => s.id == cur![1]);
+        if (idx >= 0 && (idx != _i || _step != (cur[2] as num).toInt())) {
+          _i = idx;
+          _step = (cur[2] as num).toInt();
+        }
+      }
+      if (mounted) setState(() {});
+    });
+    p.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => _playing = false);
+    });
+    await p.play(DeviceFileSource('${widget.dir}/${widget.playback!['file']}'));
+    if (mounted) setState(() => _playing = true);
+  }
 
   void _addLaser(Offset p) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -908,106 +1150,158 @@ class _PresentScreenState extends State<PresentScreen> {
     });
   }
 
+  Future<void> _exit() async {
+    if (_rec != null) await _stopRecording();
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _transition(Widget child, Animation<double> a) {
+    switch (_slide.transition) {
+      case 'fade':
+        return FadeTransition(opacity: a, child: child);
+      case 'slide':
+        return SlideTransition(position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: child);
+      case 'zoom':
+        return ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: FadeTransition(opacity: a, child: child));
+      default:
+        return child;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final s = _slides[_i];
-    final elapsed = DateTime.now().difference(_startTime);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: KeyboardListener(
-        focusNode: _focus,
-        autofocus: true,
-        onKeyEvent: (e) {
-          if (e is! KeyDownEvent) return;
-          final k = e.logicalKey;
-          if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.enter) _go(1);
-          if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.pageUp || k == LogicalKeyboardKey.backspace) _go(-1);
-          if (k == LogicalKeyboardKey.escape) Navigator.pop(context);
-        },
-        child: Listener(
-          onPointerHover: (e) {
-            // tasto della S Pen: avanti
-            final b = e.buttons & (kPrimaryStylusButton | kSecondaryStylusButton);
-            if (b != 0 && _hoverButtons == 0) _go(1);
-            _hoverButtons = b;
+    final s = _slide;
+    final elapsed = _playback ? _pos : DateTime.now().difference(_startTime);
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (did) {
+        if (!did) _exit();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: KeyboardListener(
+          focusNode: _focus,
+          autofocus: true,
+          onKeyEvent: (e) {
+            if (e is! KeyDownEvent || _playback) return;
+            final k = e.logicalKey;
+            if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.enter) _next();
+            if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.pageUp || k == LogicalKeyboardKey.backspace) _prev();
+            if (k == LogicalKeyboardKey.keyB || k == LogicalKeyboardKey.period) setState(() => _black = !_black);
+            if (k == LogicalKeyboardKey.escape) _exit();
           },
-          child: Stack(children: [
-            Center(
-              child: AspectRatio(
-                aspectRatio: widget.deck.w / widget.deck.h,
-                child: LayoutBuilder(builder: (context, cons) {
-                  final k = widget.deck.w / cons.maxWidth;
-                  return GestureDetector(
-                    onTapUp: (d) {
-                      if (_pen) return;
-                      d.localPosition.dx > cons.maxWidth * 0.35 ? _go(1) : _go(-1);
-                    },
-                    onHorizontalDragEnd: (d) {
-                      if (_pen) return;
-                      if ((d.primaryVelocity ?? 0) < -200) _go(1);
-                      if ((d.primaryVelocity ?? 0) > 200) _go(-1);
-                    },
-                    onLongPressMoveUpdate: _pen ? null : (d) => _addLaser(d.localPosition * k),
-                    onLongPressStart: _pen ? null : (d) => _addLaser(d.localPosition * k),
-                    child: Listener(
-                      onPointerDown: (e) {
-                        if (!_pen) return;
-                        final p = e.localPosition * k;
-                        _pts = [p.dx, p.dy, 0.5, 0, 0];
+          child: Listener(
+            onPointerHover: (e) {
+              // tasto della S Pen: avanti
+              final b = e.buttons & (kPrimaryStylusButton | kSecondaryStylusButton);
+              if (b != 0 && _hoverButtons == 0 && !_playback) _next();
+              _hoverButtons = b;
+            },
+            child: Stack(children: [
+              Center(
+                child: AspectRatio(
+                  aspectRatio: widget.deck.w / widget.deck.h,
+                  child: LayoutBuilder(builder: (context, cons) {
+                    final k = widget.deck.w / cons.maxWidth;
+                    return GestureDetector(
+                      onTapUp: (d) {
+                        if (_pen || _playback) return;
+                        d.localPosition.dx > cons.maxWidth * 0.35 ? _next() : _prev();
                       },
-                      onPointerMove: (e) {
-                        if (!_pen || _pts.isEmpty) return;
-                        final p = e.localPosition * k;
-                        setState(() => _pts.addAll([p.dx, p.dy, 0.5, 0, 0]));
+                      onHorizontalDragEnd: (d) {
+                        if (_pen || _playback) return;
+                        if ((d.primaryVelocity ?? 0) < -200) _next();
+                        if ((d.primaryVelocity ?? 0) > 200) _prev();
                       },
-                      onPointerUp: (_) {
-                        if (!_pen || _pts.isEmpty) return;
-                        setState(() {
-                          (_ink[s.id] ??= []).add(Stroke(id: newId(), type: PenType.marker, color: 0xFFE53935, width: 4, opacity: 1, pts: _pts));
-                          _pts = [];
-                        });
-                      },
-                      child: CustomPaint(
-                        painter: _PresentPainter(widget.deck, s, widget.images, _ink[s.id] ?? const [], _pts, _laser),
-                        size: Size.infinite,
+                      onLongPressMoveUpdate: _pen ? null : (d) => _addLaser(d.localPosition * k),
+                      onLongPressStart: _pen ? null : (d) => _addLaser(d.localPosition * k),
+                      child: Listener(
+                        onPointerDown: (e) {
+                          if (!_pen) return;
+                          final p = e.localPosition * k;
+                          _pts = [p.dx, p.dy, 0.5, 0, 0];
+                        },
+                        onPointerMove: (e) {
+                          if (!_pen || _pts.isEmpty) return;
+                          final p = e.localPosition * k;
+                          setState(() => _pts.addAll([p.dx, p.dy, 0.5, 0, 0]));
+                        },
+                        onPointerUp: (_) {
+                          if (!_pen || _pts.isEmpty) return;
+                          setState(() {
+                            (_ink[s.id] ??= []).add(Stroke(id: newId(), type: PenType.marker, color: 0xFFE53935, width: 4, opacity: 1, pts: _pts));
+                            _pts = [];
+                          });
+                        },
+                        child: AnimatedSwitcher(
+                          duration: Duration(milliseconds: s.transition.isEmpty ? 0 : 450),
+                          transitionBuilder: _transition,
+                          child: CustomPaint(
+                            key: ValueKey(s.id),
+                            painter: _PresentPainter(widget.deck, s, widget.images, _ink[s.id] ?? const [], _pts, _laser, _step),
+                            size: Size.infinite,
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                }),
+                    );
+                  }),
+                ),
               ),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 10,
-              child: Row(children: [
-                _pill('${_i + 1} / ${_slides.length}'),
-                const SizedBox(width: 8),
-                _pill('${elapsed.inMinutes}:${(elapsed.inSeconds % 60).toString().padLeft(2, '0')}'),
-                const Spacer(),
-                _btn(Icons.speaker_notes_outlined, 'Note', () => setState(() => _notes = !_notes), on: _notes),
-                _btn(Icons.edit, 'Penna', () => setState(() => _pen = !_pen), on: _pen),
-                _btn(Icons.layers_clear_outlined, 'Pulisci', () => setState(() => _ink.remove(s.id))),
-                _btn(Icons.replay, 'Azzera il tempo', () => setState(() => _startTime = DateTime.now())),
-                _btn(Icons.close, 'Esci', () => Navigator.pop(context)),
-              ]),
-            ),
-            if (_notes)
+              if (_black) const Positioned.fill(child: ColoredBox(color: Colors.black)),
               Positioned(
                 left: 12,
                 right: 12,
-                bottom: 56,
-                child: Container(
-                  constraints: const BoxConstraints(maxHeight: 180),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: const Color(0xE6202228), borderRadius: BorderRadius.circular(12)),
-                  child: SingleChildScrollView(
-                    child: Text(s.notes.isEmpty ? 'Nessuna nota per questa diapositiva' : s.notes,
-                        style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.35)),
+                bottom: 10,
+                child: Row(children: [
+                  _pill('${_i + 1} / ${_slides.length}'),
+                  const SizedBox(width: 8),
+                  _pill('${elapsed.inMinutes}:${(elapsed.inSeconds % 60).toString().padLeft(2, '0')}'
+                      '${_playback ? ' / ${_dur.inMinutes}:${(_dur.inSeconds % 60).toString().padLeft(2, '0')}' : ''}'),
+                  if (_rec != null) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(color: const Color(0xCCC62828), borderRadius: BorderRadius.circular(16)),
+                      child: const Text('● REC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                  const Spacer(),
+                  if (_playback)
+                    _btn(_playing ? Icons.pause : Icons.play_arrow, _playing ? 'Pausa' : 'Riprendi', () async {
+                      if (_playing) {
+                        await _player?.pause();
+                      } else {
+                        await _player?.resume();
+                      }
+                      setState(() => _playing = !_playing);
+                    }),
+                  if (!_playback) ...[
+                    _btn(Icons.speaker_notes_outlined, 'Note', () => setState(() => _notes = !_notes), on: _notes),
+                    _btn(Icons.edit, 'Penna', () => setState(() => _pen = !_pen), on: _pen),
+                    _btn(Icons.layers_clear_outlined, 'Pulisci', () => setState(() => _ink.remove(s.id))),
+                    _btn(Icons.dark_mode_outlined, 'Schermo nero (B)', () => setState(() => _black = !_black), on: _black),
+                    _btn(Icons.replay, 'Azzera il tempo', () => setState(() => _startTime = DateTime.now())),
+                  ],
+                  _btn(Icons.close, _rec != null ? 'Termina e salva la registrazione' : 'Esci', _exit),
+                ]),
+              ),
+              if (_notes)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 56,
+                  child: Container(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xE6202228), borderRadius: BorderRadius.circular(12)),
+                    child: SingleChildScrollView(
+                      child: Text(s.notes.isEmpty ? 'Nessuna nota per questa diapositiva' : s.notes,
+                          style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.35)),
+                    ),
                   ),
                 ),
-              ),
-          ]),
+            ]),
+          ),
         ),
       ),
     );
@@ -1027,20 +1321,21 @@ class _PresentScreenState extends State<PresentScreen> {
 }
 
 class _PresentPainter extends CustomPainter {
-  _PresentPainter(this.deck, this.slide, this.images, this.ink, this.pts, this.laser);
+  _PresentPainter(this.deck, this.slide, this.images, this.ink, this.pts, this.laser, this.step);
   final Deck deck;
   final Slide slide;
   final Map<String, ui.Image> images;
   final List<Stroke> ink;
   final List<double> pts;
   final List<(Offset, int)> laser;
+  final int step;
 
   @override
   void paint(Canvas canvas, Size size) {
     final k = size.width / deck.w;
     canvas.save();
     canvas.scale(k);
-    paintSlide(canvas, deck, slide, images);
+    paintSlide(canvas, deck, slide, images, step: step);
     final p = Paint()
       ..color = const Color(0xFFE53935)
       ..strokeWidth = 4

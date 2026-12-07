@@ -36,7 +36,10 @@ class SlideItem {
     this.file = '',
     this.bullets = false,
     this.font = '',
+    this.anim = 0,
   });
+  /// Animazione: 0 = sempre visibile, n = compare al clic n.
+  int anim;
   String id, kind; // text, shape, image
   double x, y, w, h, size;
   String text, align, valign, geom, file, font;
@@ -65,6 +68,7 @@ class SlideItem {
         if (file.isNotEmpty) 'file': file,
         if (bullets) 'bu': 1,
         if (font.isNotEmpty) 'font': font,
+        if (anim > 0) 'an': anim,
       };
 
   factory SlideItem.fromJson(Map j) => SlideItem(
@@ -88,6 +92,7 @@ class SlideItem {
         file: j['file'] as String? ?? '',
         bullets: j['bu'] == 1,
         font: j['font'] as String? ?? '',
+        anim: (j['an'] as num?)?.toInt() ?? 0,
       );
 
   SlideItem copy({String? id}) => SlideItem.fromJson(toJson()..['id'] = id ?? this.id);
@@ -95,7 +100,7 @@ class SlideItem {
 }
 
 class Slide {
-  Slide({required this.id, this.bg, this.bgImage = '', List<SlideItem>? items, List<Stroke>? ink, this.notes = '', this.hidden = false})
+  Slide({required this.id, this.bg, this.bgImage = '', List<SlideItem>? items, List<Stroke>? ink, this.notes = '', this.hidden = false, this.transition = ''})
       : items = items ?? [],
         ink = ink ?? [];
   String id;
@@ -106,6 +111,10 @@ class Slide {
   String notes;
   bool hidden;
 
+  /// Transizione d'ingresso: '', fade, slide, zoom.
+  String transition;
+  int get steps => items.fold(0, (m, i) => i.anim > m ? i.anim : m);
+
   Map<String, dynamic> toJson() => {
         'id': id,
         if (bg != null) 'bg': bg,
@@ -114,6 +123,7 @@ class Slide {
         if (ink.isNotEmpty) 'ink': ink.map((s) => s.toJson()).toList(),
         if (notes.isNotEmpty) 'notes': notes,
         if (hidden) 'hid': 1,
+        if (transition.isNotEmpty) 'tr': transition,
       };
 
   factory Slide.fromJson(Map j) => Slide(
@@ -124,6 +134,7 @@ class Slide {
         ink: ((j['ink'] as List?) ?? []).map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map))).toList(),
         notes: j['notes'] as String? ?? '',
         hidden: j['hid'] == 1,
+        transition: j['tr'] as String? ?? '',
       );
 
   Slide copy() => Slide.fromJson(jsonDecode(jsonEncode(toJson())) as Map)..id = newId();
@@ -144,9 +155,13 @@ const List<SlideTheme> slideThemes = [
 ];
 
 class Deck {
-  Deck({this.w = 960, this.h = 540, this.theme = 0, List<Slide>? slides, List<String>? media})
+  Deck({this.w = 960, this.h = 540, this.theme = 0, List<Slide>? slides, List<String>? media, List<Map<String, dynamic>>? recordings})
       : slides = slides ?? [],
-        media = media ?? [];
+        media = media ?? [],
+        recordings = recordings ?? [];
+
+  /// Presentazioni registrate: {file, title, dur, ts, marks: [[ms, slideId, step], ...]}
+  List<Map<String, dynamic>> recordings;
   double w, h;
   int theme;
   List<Slide> slides;
@@ -160,6 +175,7 @@ class Deck {
         'theme': theme,
         'slides': slides.map((s) => s.toJson()).toList(),
         'media': media,
+        if (recordings.isNotEmpty) 'rec': recordings,
       };
 
   factory Deck.fromJson(Map<String, dynamic> j) => Deck(
@@ -168,6 +184,7 @@ class Deck {
         theme: (j['theme'] as num?)?.toInt() ?? 0,
         slides: ((j['slides'] as List?) ?? []).map((e) => Slide.fromJson(e as Map)).toList(),
         media: ((j['media'] as List?) ?? []).map((e) => '$e').toList(),
+        recordings: ((j['rec'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
       );
 
   /// Diapositiva nuova con uno dei layout.
@@ -230,7 +247,8 @@ class Deck {
 // Disegno di una diapositiva
 
 class SlidePainter extends CustomPainter {
-  SlidePainter(this.deck, this.slide, this.dir, {this.images, this.selected, this.liveInk, this.skipId});
+  SlidePainter(this.deck, this.slide, this.dir, {this.images, this.selected, this.liveInk, this.skipId, this.badges = false});
+  final bool badges;
   final Deck deck;
   final Slide slide;
   final String dir;
@@ -246,6 +264,17 @@ class SlidePainter extends CustomPainter {
     canvas.scale(k);
     paintSlide(canvas, deck, slide, images ?? const {}, skipId: skipId);
     if (liveInk != null) InkRenderer.paintStroke(canvas, liveInk!);
+    if (badges) {
+      for (final it in slide.items.where((i) => i.anim > 0)) {
+        final c = Offset(it.x - 4 / k, it.y - 4 / k);
+        canvas.drawCircle(c, 10 / k, Paint()..color = const Color(0xFFC43E1C));
+        final tp = TextPainter(
+          text: TextSpan(text: '${it.anim}', style: TextStyle(color: Colors.white, fontSize: 11 / k, fontWeight: FontWeight.w700)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
     if (selected != null) {
       final it = slide.items.where((i) => i.id == selected).firstOrNull;
       if (it != null) {
@@ -267,7 +296,7 @@ class SlidePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
 
-void paintSlide(Canvas canvas, Deck deck, Slide slide, Map<String, ui.Image> images, {String? skipId}) {
+void paintSlide(Canvas canvas, Deck deck, Slide slide, Map<String, ui.Image> images, {String? skipId, int step = 1 << 20}) {
   final r = Rect.fromLTWH(0, 0, deck.w, deck.h);
   canvas.drawRect(r, Paint()..color = Color(slide.bg ?? deck.th.bg));
   final bgi = images[slide.bgImage];
@@ -277,7 +306,7 @@ void paintSlide(Canvas canvas, Deck deck, Slide slide, Map<String, ui.Image> ima
   canvas.save();
   canvas.clipRect(r);
   for (final it in slide.items) {
-    if (it.id == skipId) continue;
+    if (it.id == skipId || it.anim > step) continue;
     paintItem(canvas, it, images);
   }
   for (final s in slide.ink) {

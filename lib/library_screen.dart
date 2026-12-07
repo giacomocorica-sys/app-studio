@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'extras.dart';
 import 'office_common.dart';
+import 'office_extras.dart';
 import 'sheet_model.dart';
 import 'sheet_screen.dart';
 import 'slides_model.dart';
@@ -602,7 +603,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (!mounted || !await NotebookLock.unlock(context, nb)) return;
         }
         final ok = await _confirm('Eliminare "${m.title}"?',
-            'Il quaderno e tutte le annotazioni verranno eliminati da questo dispositivo. Non si può annullare.');
+            'Finirà nel Cestino (menu laterale): potrai recuperarlo per 30 giorni.');
         if (ok) await Storage.instance.delete(m.id);
         break;
     }
@@ -1195,6 +1196,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
         const Divider(height: 28),
         ListTile(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: const Icon(Icons.settings_remote_outlined),
+          title: const Text('Telecomando'),
+          subtitle: const Text('Guida una presentazione dal telefono'),
+          onTap: () {
+            if (inDrawer) Navigator.pop(context);
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RemoteScreen()));
+          },
+        ),
+        ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          leading: const Icon(Icons.delete_outline),
+          title: const Text('Cestino'),
+          subtitle: const Text('Recupera i file eliminati (30 giorni)'),
+          onTap: () async {
+            if (inDrawer) Navigator.pop(context);
+            if (await Trash.show(context)) _refresh();
+          },
+        ),
+        ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           leading: const Icon(Icons.file_open_outlined),
           title: const Text('Apri un file'),
           subtitle: const Text('PDF, Word, Excel, PowerPoint, CSV'),
@@ -1210,12 +1231,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _newForSection() async {
     switch (_section) {
       case 'sheet':
-        final v = await pickFrom(context, 'Excel', {'new': 'Nuovo foglio di calcolo', 'open': 'Apri un file Excel o CSV'});
+        final v = await pickFrom(context, 'Excel', {
+          'new': 'Nuovo foglio vuoto',
+          for (final e in SheetTemplates.names.entries) 't_${e.key}': 'Modello: ${e.value}',
+          'photo': 'Da una foto di una tabella',
+          'open': 'Apri un file Excel o CSV',
+        });
         if (v == 'open') return _importPdf();
-        if (v != 'new' || !mounted) return;
-        final n = await askText(context, 'Nuovo foglio di calcolo', 'Foglio di calcolo');
+        if (v == null || !mounted) return;
+        Workbook wb;
+        var title = 'Foglio di calcolo';
+        if (v == 'photo') {
+          final rows = await TableFromPhoto.run(context);
+          if (rows == null || rows.isEmpty || !mounted) return;
+          wb = Workbook([rowsToSheet(rows, 'Tabella')]);
+          title = 'Tabella da foto';
+        } else if (v.startsWith('t_')) {
+          wb = SheetTemplates.build(v.substring(2));
+          title = SheetTemplates.names[v.substring(2)]!;
+        } else {
+          wb = Workbook.empty();
+        }
+        final n = await askText(context, 'Nome del foglio di calcolo', title);
         if (n == null) return;
-        final nb = await Storage.instance.createOffice('sheet', n.trim().isEmpty ? 'Foglio di calcolo' : n.trim(), Workbook.empty().toJson(), folder: _folderId);
+        final nb = await Storage.instance.createOffice('sheet', n.trim().isEmpty ? title : n.trim(), wb.toJson(), folder: _folderId);
         await _open(nb.id);
         break;
       case 'slides':

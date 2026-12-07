@@ -235,7 +235,38 @@ Future<List<SearchHit>> searchAll(String query) async {
   for (final m in await Storage.instance.list()) {
     if (m.title.toLowerCase().contains(q)) out.add(SearchHit(m.id, m.title, -1, ''));
     if (m.locked) continue; // il contenuto dei quaderni protetti non compare nella ricerca
-    if (m.isSheet || m.isSlides) continue;
+    if (m.isSheet || m.isSlides) {
+      final d = await Storage.instance.loadOffice(m.id);
+      final parts = <String>[];
+      if (m.isSheet) {
+        for (final sh in (d['sheets'] as List?) ?? const []) {
+          final cells = (sh as Map)['cells'] as Map? ?? const {};
+          for (final e in cells.entries) {
+            final raw = '${(e.value as Map)['v'] ?? ''}';
+            if (raw.isNotEmpty && !raw.startsWith('=')) parts.add('${sh['name'] ?? ''}!${e.key}: $raw');
+          }
+        }
+      } else {
+        var n = 0;
+        for (final sl in (d['slides'] as List?) ?? const []) {
+          n++;
+          for (final it in ((sl as Map)['items'] as List?) ?? const []) {
+            final t = '${(it as Map)['t'] ?? ''}';
+            if (t.isNotEmpty) parts.add('Diapositiva $n: $t');
+          }
+          final notes = '${sl['notes'] ?? ''}';
+          if (notes.isNotEmpty) parts.add('Note $n: $notes');
+        }
+      }
+      for (final t in parts) {
+        final pos = t.toLowerCase().indexOf(q);
+        if (pos < 0) continue;
+        final a = (pos - 40).clamp(0, t.length), b = (pos + q.length + 60).clamp(0, t.length);
+        out.add(SearchHit(m.id, m.title, 0, t.substring(a, b).replaceAll('\n', ' ')));
+        break;
+      }
+      continue;
+    }
     if (m.isDoc) {
       final t = (await Storage.instance.loadDoc(m.id))
           .map((op) => (op as Map)['insert'])

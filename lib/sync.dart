@@ -68,6 +68,11 @@ class SyncService extends ChangeNotifier {
   final StreamController<String> remoteChanges = StreamController.broadcast();
 
   bool get signedIn => _uid != null;
+  String get device => _device;
+  String get displayName => FirebaseAuth.instance.currentUser?.displayName ?? 'Io';
+
+  /// Documento usato dal telecomando delle presentazioni.
+  DocumentReference<Map<String, dynamic>> remoteDoc() => _user.collection('meta').doc('remote');
 
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   DocumentReference<Map<String, dynamic>> get _user => _db.collection('users').doc(_uid);

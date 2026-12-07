@@ -13,6 +13,7 @@ import 'editor_screen.dart';
 import 'main.dart' show display;
 import 'models.dart';
 import 'office_common.dart';
+import 'office_extras.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -267,6 +268,49 @@ class _DocScreenState extends State<DocScreen> {
                 ]),
               ),
             ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Revisione',
+            icon: const Icon(Icons.rate_review_outlined),
+            onSelected: (v) async {
+              final nb = _nb, c = _c;
+              if (nb == null || c == null) return;
+              switch (v) {
+                case 'cite':
+                  await Bibliography.cite(context, c);
+                  break;
+                case 'comment':
+                  await DocComments.add(context, nb, c, _saveNow);
+                  setState(() {});
+                  break;
+                case 'comments':
+                  await DocComments.panel(context, nb, c, _saveNow);
+                  setState(() {});
+                  break;
+                case 'rev':
+                  await Revisions.showPanel(context, nb.id, c);
+                  break;
+                case 'word':
+                  final sel = c.selection;
+                  final t = sel.isCollapsed
+                      ? ''
+                      : c.document.toPlainText().substring(
+                          sel.start.clamp(0, c.document.length - 1), sel.end.clamp(0, c.document.length - 1));
+                  if (t.trim().isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Seleziona una parola da tradurre')));
+                  } else {
+                    await WordHelp.show(context, t.trim());
+                  }
+                  break;
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'cite', child: ListTile(leading: Icon(Icons.format_quote_outlined), title: Text('Inserisci citazione (DOI/PMID)'))),
+              const PopupMenuItem(value: 'comment', child: ListTile(leading: Icon(Icons.add_comment_outlined), title: Text('Commenta il testo selezionato'))),
+              PopupMenuItem(value: 'comments', child: ListTile(leading: const Icon(Icons.forum_outlined), title: Text('Commenti (${_nb?.comments.length ?? 0})'))),
+              const PopupMenuItem(value: 'rev', child: ListTile(leading: Icon(Icons.track_changes), title: Text('Revisione: modifiche tracciate'))),
+              const PopupMenuItem(value: 'word', child: ListTile(leading: Icon(Icons.translate), title: Text('Traduci la parola selezionata'))),
+            ],
           ),
           PopupMenuButton<String>(
             onSelected: _menu,

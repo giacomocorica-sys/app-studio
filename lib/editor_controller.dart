@@ -7,7 +7,7 @@ import 'models.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 
-enum Tool { pen, highlighter, eraser, lasso, text, pdfText, redact, hand, laser, tape }
+enum Tool { pen, highlighter, eraser, lasso, text, pdfText, redact, hand, laser, tape, dict }
 
 enum EraserMode { stroke, partial }
 

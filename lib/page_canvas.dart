@@ -10,6 +10,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
 import 'extras.dart';
+import 'office_extras.dart' show WordHelp, ocrWordAt;
 import 'shapes.dart';
 import 'smart_ink.dart';
 import 'templates.dart';
@@ -41,7 +42,7 @@ class PageCanvas extends StatefulWidget {
   State<PageCanvas> createState() => _PageCanvasState();
 }
 
-enum _Mode { none, ink, erase, lasso, move, scale, text, pdfText, redact, laser, tape }
+enum _Mode { none, ink, erase, lasso, move, scale, text, pdfText, redact, laser, tape, dict }
 
 class _PageCanvasState extends State<PageCanvas> {
   final ValueNotifier<Stroke?> _live = ValueNotifier(null);
@@ -155,6 +156,7 @@ class _PageCanvasState extends State<PageCanvas> {
           ctl.tool == Tool.tape ||
           ctl.tool == Tool.text ||
           ctl.tool == Tool.pdfText ||
+          ctl.tool == Tool.dict ||
           ctl.tool == Tool.redact) {
         return true;
       }
@@ -202,6 +204,10 @@ class _PageCanvasState extends State<PageCanvas> {
     }
     if (ctl.tool == Tool.pdfText) {
       _mode = _Mode.pdfText;
+      return;
+    }
+    if (ctl.tool == Tool.dict) {
+      _mode = _Mode.dict;
       return;
     }
     if (ctl.tool == Tool.laser) {
@@ -470,7 +476,7 @@ class _PageCanvasState extends State<PageCanvas> {
       default:
         break;
     }
-    if (_mode != _Mode.text && _mode != _Mode.pdfText) _mode = _Mode.none;
+    if (_mode != _Mode.text && _mode != _Mode.pdfText && _mode != _Mode.dict) _mode = _Mode.none;
   }
 
   void _onTap(Offset local) {
@@ -480,7 +486,45 @@ class _PageCanvasState extends State<PageCanvas> {
     } else if (_mode == _Mode.pdfText) {
       _mode = _Mode.none;
       _pdfTextTap(_pagePos(local));
+    } else if (_mode == _Mode.dict) {
+      _mode = _Mode.none;
+      _dictTap(_pagePos(local));
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dizionario: tocca una parola per tradurla
+
+  Future<void> _dictTap(Offset pos) async {
+    String? word, sentence;
+    if (page.isPdf) {
+      final lines = await widget.media.pdfLines(page.src, page.pdfIndex);
+      for (final l in lines) {
+        if (!l.bounds.inflate(3).contains(pos)) continue;
+        for (final w in l.words) {
+          if (w.bounds.inflate(2).contains(pos) && w.text.trim().isNotEmpty) {
+            word = w.text;
+            sentence = l.text;
+            break;
+          }
+        }
+        if (word != null) break;
+      }
+    }
+    if (word == null) {
+      final r = Rect.fromCenter(center: pos, width: 260, height: 70);
+      final png = await SmartInk.renderRegion(page, widget.media, r, maxPx: 1200, pad: 0);
+      if (png != null) {
+        final rr = r.intersect(Rect.fromLTWH(0, 0, page.w, page.h));
+        word = await ocrWordAt(png, Offset((pos.dx - rr.left) / rr.width, (pos.dy - rr.top) / rr.height));
+      }
+    }
+    if (!mounted) return;
+    if (word == null || word.trim().isEmpty) {
+      _snack('Non trovo una parola qui: tocca il centro della parola');
+      return;
+    }
+    await WordHelp.show(context, word, sentence: sentence ?? '', notebookId: ctl.notebook.id, page: ctl.notebook.pages.indexOf(page));
   }
 
   // ---------------------------------------------------------------------------
