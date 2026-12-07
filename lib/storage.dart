@@ -26,7 +26,10 @@ class NotebookMeta {
     this.kind = 'notebook',
     this.locked = false,
     this.tags = const [],
+    this.shared = false,
   });
+
+  final bool shared;
 
   final List<String> tags;
 
@@ -59,6 +62,7 @@ class NotebookMeta {
         'kind': kind,
         'lk': locked,
         'tg': tags,
+        'sh': shared,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -75,6 +79,7 @@ class NotebookMeta {
         kind: j['kind'] as String? ?? 'notebook',
         locked: j['lk'] as bool? ?? false,
         tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
+        shared: j['sh'] as bool? ?? false,
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -92,6 +97,7 @@ class NotebookMeta {
         kind: nb.kind,
         locked: nb.isLocked,
         tags: nb.tags,
+        shared: nb.isShared,
       );
 }
 

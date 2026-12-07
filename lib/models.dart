@@ -478,8 +478,13 @@ class Notebook {
     this.docHeader = '',
     this.docFooter = '',
     this.lock = '',
+    this.share = '',
     List<String>? tags,
   }) : tags = tags ?? [];
+
+  /// Codice dello spazio condiviso in tempo reale ('' = solo mio).
+  String share;
+  bool get isShared => share.isNotEmpty;
 
   /// Etichette per ritrovare i quaderni.
   List<String> tags;
@@ -518,6 +523,7 @@ class Notebook {
         'df': docFooter,
         'lk': lock,
         'tg': tags,
+        'sh': share,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -535,6 +541,7 @@ class Notebook {
         docFooter: j['df'] as String? ?? '',
         lock: j['lk'] as String? ?? '',
         tags: ((j['tg'] as List?) ?? []).map((e) => '$e').toList(),
+        share: j['sh'] as String? ?? '',
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

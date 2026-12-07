@@ -366,6 +366,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.group_add_rounded,
+                color: const Color(0xFF2B5FD9),
+                title: 'Unisciti con un codice',
+                subtitle: 'Scrivi insieme a qualcuno su un quaderno condiviso',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await _joinShared();
+                },
+              ),
+              _BigOption(
                 icon: Icons.all_out_rounded,
                 color: const Color(0xFF1F6F5C),
                 title: 'Lavagna infinita',
@@ -506,6 +516,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _editTags(m);
         break;
       case 'lock':
+        if (m.shared) {
+          _snack('Un quaderno condiviso non può avere il PIN');
+          break;
+        }
         final nb = await Storage.instance.load(m.id);
         if (!mounted) return;
         if (await NotebookLock.configure(context, nb)) {
@@ -584,6 +598,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   String? _tag;
+
+  Future<void> _joinShared() async {
+    if (!SyncService.instance.signedIn) {
+      _snack('Prima accedi con Google: icona della nuvola qui in alto');
+      return;
+    }
+    final c = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unisciti a un quaderno'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Codice d\'invito'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Unisciti')),
+        ],
+      ),
+    );
+    if (code == null || code.trim().isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final id = await SyncService.instance.join(code);
+      await _refresh();
+      if (mounted) await _open(id);
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _backupSheet() async {
     final v = await showModalBottomSheet<String>(
@@ -896,6 +945,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 onLongPress: () => _itemMenu(visible[i]),
                               ),
                             ),
+                            if (visible[i].shared)
+                              const Positioned(
+                                top: 8,
+                                left: 8,
+                                child: IgnorePointer(
+                                  child: CircleAvatar(
+                                    radius: 13,
+                                    backgroundColor: Color(0xCC2B5FD9),
+                                    child: Icon(Icons.people_alt_rounded, size: 15, color: Colors.white),
+                                  ),
+                                ),
+                              ),
                             if (visible[i].locked)
                               const Positioned(
                                 top: 8,

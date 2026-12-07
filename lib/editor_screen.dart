@@ -308,6 +308,10 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(
                   value: 'delete', child: Text('Elimina questa pagina')),
               const PopupMenuDivider(),
+              if (!widget.restricted)
+                PopupMenuItem(
+                    value: 'share',
+                    child: Text(nb.isShared ? 'Condivisione in tempo reale…' : 'Condividi in tempo reale…')),
               const PopupMenuItem(value: 'index', child: Text('Indice e segnalibri…')),
               PopupMenuItem(
                   value: 'bookmark',
@@ -678,6 +682,9 @@ class _EditorScreenState extends State<EditorScreen> {
       case 'index':
         await _indexSheet();
         break;
+      case 'share':
+        await _shareSheet();
+        break;
       case 'bookmark':
         await _toggleBookmark(idx);
         break;
@@ -740,6 +747,10 @@ class _EditorScreenState extends State<EditorScreen> {
         }
         break;
       case 'lock':
+        if (ctl.notebook.isShared) {
+          _snack('Un quaderno condiviso non può avere il PIN');
+          break;
+        }
         if (await NotebookLock.configure(context, ctl.notebook)) {
           ctl.pagesChanged();
           _snack(ctl.notebook.isLocked ? 'Quaderno protetto con PIN' : 'Protezione rimossa');
@@ -2162,6 +2173,126 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Widget _darkWrap(EditorController ctl, Widget child) =>
       ctl.darkPages ? ColorFiltered(colorFilter: const ColorFilter.matrix(_nightMatrix), child: child) : child;
+
+  // ---------------------------------------------------------------------------
+  // Condivisione in tempo reale
+
+  Future<void> _shareSheet() async {
+    final ctl = _ctl!;
+    final sync = SyncService.instance;
+    if (!sync.signedIn) {
+      _snack('Prima accedi con Google: icona della nuvola in alto nella libreria');
+      return;
+    }
+    var nb = ctl.notebook;
+    if (!nb.isShared) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Condividi in tempo reale'),
+          content: const Text(
+              'Chi ha il codice potrà vedere e scrivere su questo quaderno insieme a te: i tratti '
+              'compaiono sull\'altro dispositivo dopo un paio di secondi.\n\n'
+              'L\'altra persona deve installare App Studio e accedere con il suo account Google.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Condividi')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await ctl.saveNow();
+      final code = await withProgress(context, 'Preparo il quaderno condiviso…', () => sync.shareNotebook(nb.id));
+      if (code == null || !mounted) return;
+      nb.share = code;
+      setState(() {});
+    }
+    final code = nb.share;
+    final info = await sync.members(code).catchError((_) => ('', <String, String>{}, <String>[]));
+    if (!mounted) return;
+    final owner = info.$1 == sync.uid;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.people_alt_rounded),
+                  title: Text('Quaderno condiviso'),
+                  subtitle: Text('Codice d\'invito'),
+                ),
+                SelectableText(
+                  code.replaceAllMapped(RegExp(r'.{4}'), (m) => '${m[0]} ').trim(),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: 2),
+                ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.copy_rounded),
+                      label: const Text('Copia'),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: code)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.send_rounded),
+                      label: const Text('Invia invito'),
+                      onPressed: () => Share.share(
+                          'Scriviamo insieme su "${nb.title}" con App Studio.\n'
+                          'Apri l\'app → + → "Unisciti con un codice" e inserisci: $code'),
+                    ),
+                  ),
+                ]),
+                const Divider(height: 28),
+                Text('Partecipanti', style: Theme.of(ctx).textTheme.titleSmall),
+                for (final m in info.$3)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(m == info.$1 ? Icons.star_rounded : Icons.person_outline_rounded),
+                    title: Text(info.$2[m] ?? 'Partecipante'),
+                    subtitle: Text(m == info.$1 ? 'Proprietario' : (m == sync.uid ? 'Tu' : 'Partecipante')),
+                    trailing: owner && m != sync.uid
+                        ? IconButton(
+                            tooltip: 'Togli dalla condivisione',
+                            icon: const Icon(Icons.person_remove_outlined),
+                            onPressed: () async {
+                              await sync.removeMember(code, m);
+                              info.$3.remove(m);
+                              setS(() {});
+                            },
+                          )
+                        : null,
+                  ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.logout_rounded),
+                  label: const Text('Esci dalla condivisione (tieni una copia)'),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await sync.leave(nb.id);
+                    if (!mounted) return;
+                    final fresh = await Storage.instance.load(nb.id);
+                    ctl.replaceFromRemote(fresh);
+                    _snack('Non è più condiviso: hai una copia tutta tua');
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _fillCalendar({bool quiet = false}) async {
     final ctl = _ctl!;

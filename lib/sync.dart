@@ -14,6 +14,7 @@ import 'package:googleapis_auth/auth_io.dart' as gauth;
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
+import 'dart:math' as math;
 
 import 'models.dart';
 import 'storage.dart';
@@ -168,6 +169,11 @@ class SyncService extends ChangeNotifier {
 
   Future<void> signOut() async {
     await _nbSub?.cancel();
+    await _sharesSub?.cancel();
+    for (final s in _sharedSubs.values) {
+      await s.cancel();
+    }
+    _sharedSubs.clear();
     await _folderSub?.cancel();
     await FirebaseAuth.instance.signOut();
     if (Platform.isWindows) {
@@ -268,7 +274,12 @@ class SyncService extends ChangeNotifier {
   Future<void> _push(String id) async {
     try {
       final nb = await Storage.instance.load(id);
-      final ref = _user.collection('notebooks').doc(id);
+      final shared = nb.isShared;
+      final ref = shared ? _shared(nb.share) : _user.collection('notebooks').doc(id);
+      if (shared && await _mergeBeforePush(nb, ref)) {
+        await Storage.instance.save(nb, fromSync: true);
+        remoteChanges.add(id);
+      }
       final batch = _db.batch();
       var changed = false;
       if (nb.isDoc) {
@@ -310,7 +321,9 @@ class SyncService extends ChangeNotifier {
           });
         }
         batch.set(pref, {'h': h, 'n': n, 'device': _device, 'updated': DateTime.now().millisecondsSinceEpoch});
+        if (shared) _setBase(id, p);
       }
+      if (shared) _setBasePages(id, nb);
       final meta = nb.toJson()..remove('pages');
       meta['order'] = [
         for (final p in nb.pages)
@@ -320,7 +333,13 @@ class SyncService extends ChangeNotifier {
       ];
       meta['device'] = _device;
       meta['deleted'] = false;
-      batch.set(ref, meta);
+      if (shared) {
+        meta['nbId'] = id;
+        meta.remove('lk');
+        batch.set(ref, meta, SetOptions(merge: true));
+      } else {
+        batch.set(ref, meta);
+      }
       await batch.commit();
       await _saveState();
       if (changed) status = 'Sincronizzata';
@@ -335,7 +354,7 @@ class SyncService extends ChangeNotifier {
   /// Carica su Drive i file del quaderno che non ci sono ancora.
   Future<void> _uploadFiles(Notebook nb) async {
     final api = _drive;
-    if (api == null) return;
+    if (api == null && !nb.isShared) return;
     final dir = await Storage.instance.dirOf(nb.id);
     final docImages = <String>{};
     if (nb.isDoc) {
@@ -354,6 +373,10 @@ class SyncService extends ChangeNotifier {
           if (it.file.isNotEmpty) it.file,
       'thumb.png',
     };
+    if (nb.isShared) {
+      await _uploadSharedFiles(nb, dir, names);
+      return;
+    }
     for (final name in names) {
       final key = '${nb.id}/$name';
       if (_driveIds.containsKey(key)) continue;
@@ -404,11 +427,31 @@ class SyncService extends ChangeNotifier {
 
   void _listen() {
     _nbSub?.cancel();
+    _sharesSub?.cancel();
+    _sharesSub = _user.collection('meta').doc('shares').snapshots().listen((s) {
+      final codes = ((s.data()?['list'] as List?) ?? []).map((e) => '$e').toSet();
+      for (final c in _sharedSubs.keys.toList()) {
+        if (!codes.contains(c)) _sharedSubs.remove(c)?.cancel();
+      }
+      for (final c in codes) {
+        _sharedSubs[c] ??= _shared(c).snapshots().listen((doc) {
+          final d = doc.data();
+          if (d == null) return;
+          final members = ((d['members'] as List?) ?? []).map((e) => '$e');
+          if (!members.contains(_uid)) return;
+          // al primo avvio leggo comunque, poi ignoro le mie stesse modifiche
+          final first = _firstSeen.add(c);
+          if (d['device'] == _device && !first) return;
+          unawaited(_pull('${d['nbId'] ?? c}', d, share: c));
+        }, onError: (_) {});
+      }
+    }, onError: (_) {});
     _nbSub = _user.collection('notebooks').snapshots().listen((snap) {
       for (final ch in snap.docChanges) {
         final d = ch.doc.data();
         if (d == null) continue;
         if (d['device'] == _device) continue;
+        if (d['movedToShared'] == true) continue;
         unawaited(_pull(ch.doc.id, d));
       }
     }, onError: (_) {});
@@ -424,9 +467,9 @@ class SyncService extends ChangeNotifier {
     }, onError: (_) {});
   }
 
-  Future<void> _pull(String id, Map<String, dynamic> d) async {
+  Future<void> _pull(String id, Map<String, dynamic> d, {String share = ''}) async {
     try {
-      if (d['deleted'] == true) {
+      if (share.isEmpty && d['deleted'] == true) {
         await Storage.instance.delete(id, fromSync: true);
         remoteChanges.add(id);
         return;
@@ -436,15 +479,16 @@ class SyncService extends ChangeNotifier {
         local = await Storage.instance.load(id);
       } catch (_) {}
       final remoteUpdated = (d['updated'] as num?)?.toInt() ?? 0;
-      if (local != null && local.updated >= remoteUpdated) return;
+      if (share.isEmpty && local != null && local.updated >= remoteUpdated) return;
 
-      final ref = _user.collection('notebooks').doc(id);
+      final ref = share.isEmpty ? _user.collection('notebooks').doc(id) : _shared(share);
       if (d['kind'] == 'doc') {
         final pd = (await ref.collection('pages').doc('_doc').get()).data();
         final nb = Notebook.fromJson(Map<String, dynamic>.from(d)..['pages'] = <dynamic>[]);
         nb.updated = remoteUpdated;
+        nb.share = share;
         await (await Storage.instance.dirOf(id)).create(recursive: true);
-        await _downloadFiles(id, d);
+        await _downloadFiles(id, d, share: share);
         if (pd != null && pd['h'] != _pushedHash['$id/_doc']) {
           final n = (pd['n'] as num?)?.toInt() ?? 1;
           final buf = StringBuffer();
@@ -464,6 +508,7 @@ class SyncService extends ChangeNotifier {
       }
       final order = ((d['order'] as List?) ?? []).cast<Map>();
       final pages = <PageModel>[];
+      var needsPush = false;
       for (final o in order) {
         final pm = PageModel.fromJson(Map<String, dynamic>.from(o));
         final key = '$id/${pm.id}';
@@ -486,29 +531,60 @@ class SyncService extends ChangeNotifier {
               .map((e) => PageItem.fromJson(Map<String, dynamic>.from(e as Map)))
               .toList();
           _pushedHash[key] = '${pd['h']}';
+          if (share.isNotEmpty) {
+            if (localPage != null) {
+              final m = _merge(localPage, pm.strokes, pm.items, _base(id, pm.id), preferLocal: false);
+              final differs = m.$1.length != pm.strokes.length || m.$2.length != pm.items.length;
+              pm.strokes = m.$1;
+              pm.items = m.$2;
+              if (differs) needsPush = true;
+            }
+            _setBase(id, pm);
+          }
         } else if (localPage != null) {
           pm.strokes = localPage.strokes;
           pm.items = localPage.items;
         }
         pages.add(pm);
       }
+      if (share.isNotEmpty && local != null) {
+        // pagine aggiunte da me e non ancora arrivate all'altro
+        final basePages = _basePages(id);
+        final remoteIds = pages.map((p) => p.id).toSet();
+        for (var i = 0; i < local.pages.length; i++) {
+          final lp = local.pages[i];
+          if (remoteIds.contains(lp.id) || basePages.contains(lp.id)) continue;
+          pages.insert(i.clamp(0, pages.length), lp);
+          needsPush = true;
+        }
+      }
       final nb = Notebook.fromJson(Map<String, dynamic>.from(d)..['pages'] = <dynamic>[]);
       nb.pages = pages;
       nb.updated = remoteUpdated;
-      await _downloadFiles(id, d);
+      if (share.isNotEmpty) {
+        nb.share = share;
+        nb.lock = local?.lock ?? '';
+        _setBasePages(id, nb);
+      }
+      await _downloadFiles(id, d, share: share);
       await Storage.instance.save(nb, fromSync: true);
       await _saveState();
       remoteChanges.add(id);
+      if (needsPush) onLocalSave(nb);
     } catch (e) {
       debugPrint('Ricezione rimandata $id: $e');
     }
   }
 
-  Future<void> _downloadFiles(String id, Map<String, dynamic> d) async {
-    final api = _drive;
-    if (api == null) return;
+  Future<void> _downloadFiles(String id, Map<String, dynamic> d, {String share = ''}) async {
     final dir = await Storage.instance.dirOf(id);
     if (!await dir.exists()) await dir.create(recursive: true);
+    if (share.isNotEmpty) {
+      await _downloadSharedFiles(share, dir);
+      return;
+    }
+    final api = _drive;
+    if (api == null) return;
     final files = (d['files'] as Map?) ?? {};
     for (final v in files.values) {
       final m = Map<String, dynamic>.from(v as Map);
@@ -525,6 +601,230 @@ class SyncService extends ChangeNotifier {
         debugPrint('Download rimandato $name: $e');
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quaderni condivisi in tempo reale
+
+  StreamSubscription? _sharesSub;
+  final Map<String, StreamSubscription> _sharedSubs = {};
+  final Set<String> _firstSeen = {};
+
+  DocumentReference<Map<String, dynamic>> _shared(String code) => _db.collection('shared').doc(code);
+
+  Map<String, dynamic> get _bases =>
+      (_state['bases'] as Map<String, dynamic>?) ?? (_state['bases'] = <String, dynamic>{});
+
+  Set<String> _base(String id, String pageId) =>
+      ((_bases['$id/$pageId'] as List?) ?? []).map((e) => '$e').toSet();
+
+  void _setBase(String id, PageModel p) =>
+      _bases['$id/${p.id}'] = [...p.strokes.map((s) => s.id), ...p.items.map((i) => i.id)];
+
+  Set<String> _basePages(String id) => ((_bases['$id/_pages'] as List?) ?? []).map((e) => '$e').toSet();
+
+  void _setBasePages(String id, Notebook nb) => _bases['$id/_pages'] = nb.pages.map((p) => p.id).toList();
+
+  /// Unione a tre vie: tiene i tratti nuovi di entrambi e toglie quelli
+  /// cancellati da uno dei due dopo l'ultima sincronizzazione.
+  static (List<Stroke>, List<PageItem>) _merge(
+      PageModel local, List<Stroke> rs, List<PageItem> ri, Set<String> base,
+      {required bool preferLocal}) {
+    final rIds = {...rs.map((s) => s.id), ...ri.map((i) => i.id)};
+    final lIds = {...local.strokes.map((s) => s.id), ...local.items.map((i) => i.id)};
+    bool keep(String id) => !(base.contains(id) && (!rIds.contains(id) || !lIds.contains(id)));
+    final lItems = {for (final i in local.items) i.id: i};
+    final lStrokes = {for (final s in local.strokes) s.id: s};
+    final strokes = <Stroke>[
+      for (final s in rs)
+        if (keep(s.id)) preferLocal ? (lStrokes[s.id] ?? s) : s,
+      for (final s in local.strokes)
+        if (!rIds.contains(s.id) && keep(s.id)) s,
+    ];
+    final items = <PageItem>[
+      for (final i in ri)
+        if (keep(i.id)) preferLocal ? (lItems[i.id] ?? i) : i,
+      for (final i in local.items)
+        if (!rIds.contains(i.id) && keep(i.id)) i,
+    ];
+    return (strokes, items);
+  }
+
+  /// Prima di inviare: se l'altro ha cambiato una pagina, unisco le modifiche.
+  Future<bool> _mergeBeforePush(Notebook nb, DocumentReference<Map<String, dynamic>> ref) async {
+    var changed = false;
+    for (final p in nb.pages) {
+      final key = '${nb.id}/${p.id}';
+      try {
+        final pd = (await ref.collection('pages').doc(p.id).get()).data();
+        if (pd == null || pd['h'] == _pushedHash[key]) continue;
+        final n = (pd['n'] as num?)?.toInt() ?? 1;
+        final buf = StringBuffer();
+        for (var k = 0; k < n; k++) {
+          final c = await ref.collection('pages').doc(p.id).collection('c').doc('$k').get();
+          buf.write(c.data()?['d'] ?? '');
+        }
+        final content =
+            jsonDecode(utf8.decode(gzip.decode(base64Decode(buf.toString())))) as Map<String, dynamic>;
+        final rs = ((content['s'] as List?) ?? [])
+            .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        final ri = ((content['it'] as List?) ?? [])
+            .map((e) => PageItem.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        final m = _merge(p, rs, ri, _base(nb.id, p.id), preferLocal: true);
+        p.strokes = m.$1;
+        p.items = m.$2;
+        _pushedHash[key] = '${pd['h']}';
+        changed = true;
+      } catch (_) {}
+    }
+    return changed;
+  }
+
+  static const int _fileChunk = 690000;
+
+  Map<String, dynamic> get _sharedFiles =>
+      (_state['shFiles'] as Map<String, dynamic>?) ?? (_state['shFiles'] = <String, dynamic>{});
+
+  Future<void> _uploadSharedFiles(Notebook nb, Directory dir, Set<String> names) async {
+    final ref = _shared(nb.share);
+    for (final name in names) {
+      final key = '${nb.share}/$name';
+      if (_sharedFiles.containsKey(key) && name != 'thumb.png') continue;
+      final f = File('${dir.path}/$name');
+      if (!await f.exists()) continue;
+      try {
+        final bytes = await f.readAsBytes();
+        final h = md5.convert(bytes).toString();
+        if (_sharedFiles[key] == h) continue;
+        final n = (bytes.length / _fileChunk).ceil().clamp(1, 2000);
+        final fref = ref.collection('files').doc(name.replaceAll('.', '_').replaceAll('/', '_'));
+        for (var k = 0; k < n; k++) {
+          final part = bytes.sublist(k * _fileChunk, math.min(bytes.length, (k + 1) * _fileChunk));
+          await fref.collection('c').doc('$k').set({'d': base64Encode(part)});
+        }
+        await fref.set({'name': name, 'n': n, 'h': h});
+        _sharedFiles[key] = h;
+        await _saveState();
+      } catch (e) {
+        debugPrint('File condiviso rimandato $name: $e');
+      }
+    }
+  }
+
+  Future<void> _downloadSharedFiles(String code, Directory dir) async {
+    try {
+      final files = await _shared(code).collection('files').get();
+      for (final doc in files.docs) {
+        final m = doc.data();
+        final name = '${m['name']}';
+        final f = File('${dir.path}/$name');
+        final key = '$code/$name';
+        if (await f.exists() && (name != 'thumb.png' || _sharedFiles[key] == m['h'])) continue;
+        final n = (m['n'] as num?)?.toInt() ?? 1;
+        final out = BytesBuilder(copy: false);
+        for (var k = 0; k < n; k++) {
+          final c = await doc.reference.collection('c').doc('$k').get();
+          out.add(base64Decode('${c.data()?['d'] ?? ''}'));
+        }
+        await f.writeAsBytes(out.takeBytes());
+        _sharedFiles[key] = '${m['h']}';
+      }
+      await _saveState();
+    } catch (e) {
+      debugPrint('Download condiviso rimandato: $e');
+    }
+  }
+
+  static String _newCode() {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final r = math.Random.secure();
+    return List.generate(12, (_) => abc[r.nextInt(abc.length)]).join();
+  }
+
+  /// Rende il quaderno condiviso e restituisce il codice d'invito.
+  Future<String> shareNotebook(String id) async {
+    if (!signedIn) throw 'Prima accedi con Google dalla nuvola in alto nella libreria';
+    final nb = await Storage.instance.load(id);
+    if (nb.isShared) return nb.share;
+    if (nb.isLocked) throw 'Togli prima il PIN: un quaderno condiviso non può essere protetto';
+    final code = _newCode();
+    await _shared(code).set({
+      'members': [_uid],
+      'owner': _uid,
+      'names': {_uid!: email ?? 'Io'},
+      'nbId': id,
+      'title': nb.title,
+      'device': _device,
+      'updated': DateTime.now().millisecondsSinceEpoch,
+    });
+    nb.share = code;
+    await Storage.instance.save(nb, fromSync: true);
+    _pushedHash.removeWhere((k, _) => k.startsWith('$id/'));
+    await _push(id);
+    await _user.collection('meta').doc('shares').set({
+      'list': FieldValue.arrayUnion([code])
+    }, SetOptions(merge: true));
+    await _user.collection('notebooks').doc(id).set(
+        {'movedToShared': true, 'device': _device, 'updated': DateTime.now().millisecondsSinceEpoch},
+        SetOptions(merge: true));
+    return code;
+  }
+
+  /// Entra in un quaderno condiviso con il codice. Restituisce l'id del quaderno.
+  Future<String> join(String raw) async {
+    if (!signedIn) throw 'Prima accedi con Google dalla nuvola in alto nella libreria';
+    final code = raw.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final snap = await _shared(code).get();
+    final d = snap.data();
+    if (!snap.exists || d == null) throw 'Codice non valido';
+    await _shared(code).update({
+      'members': FieldValue.arrayUnion([_uid]),
+      'names.$_uid': email ?? 'Ospite',
+    });
+    await _user.collection('meta').doc('shares').set({
+      'list': FieldValue.arrayUnion([code])
+    }, SetOptions(merge: true));
+    final fresh = (await _shared(code).get()).data()!;
+    final id = '${fresh['nbId'] ?? code}';
+    await _pull(id, fresh, share: code);
+    return id;
+  }
+
+  /// Persone che partecipano al quaderno condiviso.
+  Future<(String owner, Map<String, String> names, List<String> members)> members(String code) async {
+    final d = (await _shared(code).get()).data() ?? {};
+    final names = ((d['names'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v'));
+    return ('${d['owner'] ?? ''}', names, ((d['members'] as List?) ?? []).map((e) => '$e').toList());
+  }
+
+  String? get uid => _uid;
+
+  Future<void> removeMember(String code, String memberUid) async {
+    await _shared(code).update({
+      'members': FieldValue.arrayRemove([memberUid])
+    });
+  }
+
+  /// Esce dalla condivisione: il quaderno resta sul dispositivo come copia personale.
+  Future<void> leave(String id) async {
+    final nb = await Storage.instance.load(id);
+    final code = nb.share;
+    if (code.isEmpty) return;
+    try {
+      await _shared(code).update({
+        'members': FieldValue.arrayRemove([_uid])
+      });
+    } catch (_) {}
+    await _user.collection('meta').doc('shares').set({
+      'list': FieldValue.arrayRemove([code])
+    }, SetOptions(merge: true));
+    _sharedSubs.remove(code)?.cancel();
+    nb.share = '';
+    _pushedHash.removeWhere((k, _) => k.startsWith('$id/'));
+    await _user.collection('notebooks').doc(id).set({'movedToShared': false}, SetOptions(merge: true));
+    await Storage.instance.save(nb);
   }
 
   /// Invia tutti i quaderni locali (primo accesso).
