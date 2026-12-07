@@ -280,7 +280,7 @@ class AppStudio extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'App Studio',
+      title: 'Folio',
       navigatorKey: home == null ? appNavigator : null,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),

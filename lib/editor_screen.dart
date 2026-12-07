@@ -846,7 +846,7 @@ class _EditorScreenState extends State<EditorScreen> {
         [XFile(path, mimeType: 'application/pdf')],
         subject: ctl.notebook.title,
         text: forClaude
-            ? 'Quaderno "${ctl.notebook.title}" da App Studio'
+            ? 'Quaderno "${ctl.notebook.title}" da Folio'
             : null,
       );
       if (forClaude) {
@@ -2264,7 +2264,7 @@ class _EditorScreenState extends State<EditorScreen> {
           content: const Text(
               'Chi ha il codice potrà vedere e scrivere su questo quaderno insieme a te: i tratti '
               'compaiono sull\'altro dispositivo dopo un paio di secondi.\n\n'
-              'L\'altra persona deve installare App Studio e accedere con il suo account Google.'),
+              'L\'altra persona deve installare Folio e accedere con il suo account Google.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Condividi')),
@@ -2319,7 +2319,7 @@ class _EditorScreenState extends State<EditorScreen> {
                       icon: const Icon(Icons.send_rounded),
                       label: const Text('Invia invito'),
                       onPressed: () => Share.share(
-                          'Scriviamo insieme su "${nb.title}" con App Studio.\n'
+                          'Scriviamo insieme su "${nb.title}" con Folio.\n'
                           'Apri l\'app → + → "Unisciti con un codice" e inserisci: $code'),
                     ),
                   ),

@@ -31,7 +31,7 @@ jobs:
           flutter create --org it.corica --project-name app_studio --platforms android --no-pub .
           rm -rf test
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's/android:label="app_studio"/android:label="App Studio"/' $M
+          sed -i 's/android:label="app_studio"/android:label="Folio"/' $M
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.speech.RecognitionService"/></intent></queries>\n    <application|' $M
           F='<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content"/><data android:scheme="file"/><data android:mimeType="application/pdf"/><data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="application/pdf"/><data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/></intent-filter>'
           python3 - "$M" "$F" <<'PY'
@@ -108,19 +108,19 @@ jobs:
           grep -qi "0e:f7:ea:8b:1b:2b:70:1d:d4:9a:7d:e0:89:16:e4:85:ae:76:25:f9\|0ef7ea8b1b2b701dd49a7de08916e485ae7625f9" certs.txt
 
       - name: Rinomina
-        run: cp build/app/outputs/flutter-apk/app-release.apk AppStudio-${{ github.run_number }}.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk Folio-${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AppStudio-${{ github.run_number }}
-          path: AppStudio-${{ github.run_number }}.apk
+          name: Folio-${{ github.run_number }}
+          path: Folio-${{ github.run_number }}.apk
 
       - name: Pubblica la versione
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: App Studio ${{ github.run_number }}
-          files: AppStudio-${{ github.run_number }}.apk
+          name: Folio ${{ github.run_number }}
+          files: Folio-${{ github.run_number }}.apk
 
   windows:
     runs-on: windows-2022
@@ -139,6 +139,9 @@ jobs:
         run: |
           flutter create --org it.corica --project-name app_studio --platforms windows --no-pub .
           rm -rf test
+          sed -i 's/L"app_studio"/L"Folio"/' windows/runner/main.cpp
+          sed -i 's/VALUE "FileDescription", "app_studio"/VALUE "FileDescription", "Folio"/; s/VALUE "ProductName", "app_studio"/VALUE "ProductName", "Folio"/' windows/runner/Runner.rc
+          grep -n "Folio" windows/runner/main.cpp
 
       - name: Compila per Windows
         shell: bash
@@ -148,7 +151,7 @@ jobs:
 
       - name: Crea lo zip
         shell: pwsh
-        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath AppStudio-Windows-${{ github.run_number }}.zip
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Folio-Windows-${{ github.run_number }}.zip
 
       - name: Crea l'installazione
         shell: pwsh
@@ -160,18 +163,18 @@ jobs:
             else { choco install innosetup -y --no-progress; $env:Path += ";C:\Program Files (x86)\Inno Setup 6" }
           }
           iscc ci\installer.iss
-          Move-Item AppStudio-Setup.exe AppStudio-Setup-${{ github.run_number }}.exe
+          Move-Item Folio-Setup.exe Folio-Setup-${{ github.run_number }}.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AppStudio-Windows-${{ github.run_number }}
-          path: AppStudio-Windows-${{ github.run_number }}.zip
+          name: Folio-Windows-${{ github.run_number }}
+          path: Folio-Windows-${{ github.run_number }}.zip
 
       - name: Pubblica la versione
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: App Studio ${{ github.run_number }}
+          name: Folio ${{ github.run_number }}
           files: |
-            AppStudio-Windows-${{ github.run_number }}.zip
-            AppStudio-Setup-${{ github.run_number }}.exe
+            Folio-Windows-${{ github.run_number }}.zip
+            Folio-Setup-${{ github.run_number }}.exe

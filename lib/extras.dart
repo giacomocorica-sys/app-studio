@@ -243,7 +243,7 @@ class BackupService {
     final tmp = await getTemporaryDirectory();
     final d = DateTime.now();
     final path =
-        '${tmp.path}/AppStudio-backup-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.zip';
+        '${tmp.path}/Folio-backup-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.zip';
     final f = File(path);
     if (await f.exists()) await f.delete();
     final enc = ZipFileEncoder();
@@ -754,7 +754,7 @@ class ArticleInfo {
 class ArticleImport {
   static Future<Map<String, dynamic>?> _json(String url) async {
     try {
-      final r = await http.get(Uri.parse(url), headers: {'User-Agent': 'AppStudio/2.2'});
+      final r = await http.get(Uri.parse(url), headers: {'User-Agent': 'Folio/2.3'});
       if (r.statusCode != 200) return null;
       return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
     } catch (_) {

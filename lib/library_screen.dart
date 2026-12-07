@@ -742,7 +742,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final path = await BackupService.create();
         if (!mounted) return;
         setState(() => _busy = false);
-        await Share.shareXFiles([XFile(path)], subject: 'Backup App Studio');
+        await Share.shareXFiles([XFile(path)], subject: 'Backup Folio');
       } else {
         setState(() => _busy = false);
         final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
