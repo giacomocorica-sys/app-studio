@@ -71,7 +71,7 @@ class _PenSheetState extends State<_PenSheet> {
                 Text('Tipo di penna', style: theme.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 SizedBox(
-                  height: 92,
+                  height: 48 + 6 + 14 + MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.25).scale(13) * 1.3 + 4,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: penTypes.length,
@@ -113,7 +113,8 @@ class _PenSheetState extends State<_PenSheet> {
                               Text(t.label,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelMedium),
+                                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.25),
+                                  style: theme.textTheme.labelMedium?.copyWith(fontSize: 13, height: 1.2)),
                             ],
                           ),
                         ),
@@ -609,8 +610,12 @@ class TemplateGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // le etichette restano leggibili anche con caratteri di sistema grandi
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.25);
+    const fs = 12.5;
+    final labelH = scaler.scale(fs) * 1.25 * 2 + 4;
     return SizedBox(
-      height: 150,
+      height: 113 + 8 + labelH + 6,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: templates.length,
@@ -647,12 +652,16 @@ class TemplateGrid extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 SizedBox(
-                  width: 84,
+                  width: 92,
                   child: Text(t.label,
                       textAlign: TextAlign.center,
                       maxLines: 2,
+                      softWrap: true,
                       overflow: TextOverflow.ellipsis,
+                      textScaler: scaler,
                       style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: fs,
+                          height: 1.2,
                           fontWeight: sel ? FontWeight.w700 : FontWeight.w500)),
                 ),
               ],
