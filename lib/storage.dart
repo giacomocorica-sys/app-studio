@@ -24,8 +24,10 @@ class NotebookMeta {
     this.cover = 0xFF233D9C,
     this.firstDate = 0,
     this.kind = 'notebook',
+    this.locked = false,
   });
 
+  final bool locked;
   final String kind;
   bool get isDoc => kind == 'doc';
   final String folder;
@@ -52,6 +54,7 @@ class NotebookMeta {
         'cover': cover,
         'fd': firstDate,
         'kind': kind,
+        'lk': locked,
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -66,6 +69,7 @@ class NotebookMeta {
         cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
         firstDate: (j['fd'] as num?)?.toInt() ?? 0,
         kind: j['kind'] as String? ?? 'notebook',
+        locked: j['lk'] as bool? ?? false,
       );
 
   factory NotebookMeta.of(Notebook nb) => NotebookMeta(
@@ -81,6 +85,7 @@ class NotebookMeta {
         cover: nb.cover,
         firstDate: nb.pages.isEmpty ? 0 : nb.pages.first.date,
         kind: nb.kind,
+        locked: nb.isLocked,
       );
 }
 
@@ -174,6 +179,52 @@ class Storage {
     await (await dirOf(nb.id)).create(recursive: true);
     await save(nb);
     return nb;
+  }
+
+  /// Lavagna infinita: un foglio grande che si allarga da solo mentre scrivi.
+  Future<Notebook> createBoard({String title = 'Lavagna', String folder = '', int cover = 0xFF1F6F5C}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nb = Notebook(
+      id: newId(),
+      title: title,
+      created: now,
+      updated: now,
+      hasPdf: false,
+      folder: folder,
+      cover: cover,
+      pages: [
+        PageModel(id: newId(), kind: 'board', w: 2400, h: 1800, template: PageTemplate.dots, paper: 0xFFFDFCF8),
+      ],
+    );
+    await (await dirOf(nb.id)).create(recursive: true);
+    await save(nb);
+    return nb;
+  }
+
+  static const String quickNotesId = 'quick_notes';
+
+  /// Quaderno "Note rapide" con una pagina vuota pronta in fondo.
+  /// Restituisce il quaderno e l'indice della pagina su cui scrivere.
+  Future<(Notebook, int)> quickNotePage() async {
+    Notebook nb;
+    try {
+      nb = await load(quickNotesId);
+    } catch (_) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      nb = Notebook(
+          id: quickNotesId, title: 'Note rapide', created: now, updated: now, hasPdf: false,
+          cover: 0xFFB08D57, pages: []);
+      await (await dirOf(nb.id)).create(recursive: true);
+    }
+    final last = nb.pages.isEmpty ? null : nb.pages.last;
+    if (last == null || last.strokes.isNotEmpty || last.items.isNotEmpty) {
+      nb.pages.add(PageModel(
+          id: newId(), kind: 'blank', w: a4w, h: a4h, template: PageTemplate.lines,
+          date: DateTime.now().millisecondsSinceEpoch));
+      nb.updated = DateTime.now().millisecondsSinceEpoch;
+      await save(nb);
+    }
+    return (nb, nb.pages.length - 1);
   }
 
   static int _shift(PageTemplate t, int date, int i) {

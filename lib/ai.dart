@@ -123,6 +123,9 @@ class NotebookMaterial {
           } catch (_) {}
         }
         for (final it in p.items) {
+          if (it.kind == 'audio' && it.text.trim().isNotEmpty) {
+            buf.writeln('[Trascrizione nota vocale]: ${it.text.trim()}');
+          }
           if (it.kind == 'text' && it.text.trim().isNotEmpty) {
             buf.writeln('[Nota scritta]: ${it.text.trim()}');
           }

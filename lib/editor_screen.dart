@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -13,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import 'editor_controller.dart';
+import 'ai.dart';
 import 'ai_screen.dart';
 import 'export.dart';
 import 'forms_screen.dart';
@@ -23,6 +26,8 @@ import 'page_canvas.dart';
 import 'pages_screen.dart';
 import 'storage.dart';
 import 'search_index.dart';
+import 'smart_ink.dart';
+import 'doc_screen.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -31,9 +36,13 @@ const String claudeProjectUrl =
     'https://claude.ai/project/01a24c12-1175-7187-8d6f-846f5026922f';
 
 class EditorScreen extends StatefulWidget {
-  const EditorScreen({super.key, required this.notebookId, this.initialPage = 0});
+  const EditorScreen(
+      {super.key, required this.notebookId, this.initialPage = 0, this.restricted = false});
   final String notebookId;
   final int initialPage;
+
+  /// Nota rapida dalla schermata di blocco: solo la pagina nuova, niente menu.
+  final bool restricted;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -68,6 +77,14 @@ class _EditorScreenState extends State<EditorScreen> {
   List<double> _tops = [];
   List<double> _heights = [];
   double _vh = 0;
+
+  // Presentazione, righello, timer di studio
+  bool _present = false;
+  final GlobalKey _viewerKey = GlobalKey();
+  Timer? _studyTimer;
+  DateTime? _studyEnd;
+  bool _studyBreak = false;
+  int _studyWork = 25, _studyRest = 5;
 
   static const double _gap = 20;
   static const double _topPad = 16;
@@ -119,6 +136,8 @@ class _EditorScreenState extends State<EditorScreen> {
     _tc.removeListener(_onTransform);
     _tc.dispose();
     _recTimer?.cancel();
+    _studyTimer?.cancel();
+    if (_present) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (_recStart != null) _recorder.stop();
     _recorder.dispose();
     _posSub?.cancel();
@@ -187,7 +206,7 @@ class _EditorScreenState extends State<EditorScreen> {
       backgroundColor: Theme.of(context).brightness == Brightness.dark
           ? AppColors.deskDark
           : AppColors.deskLight,
-      appBar: AppBar(
+      appBar: _present ? null : widget.restricted ? _restrictedBar(ctl) : AppBar(
         backgroundColor: Theme.of(context).brightness == Brightness.dark
             ? AppColors.deskDark
             : AppColors.deskLight,
@@ -256,6 +275,29 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(
                   value: 'delete', child: Text('Elimina questa pagina')),
               const PopupMenuDivider(),
+              const PopupMenuItem(value: 'tidy', child: Text('Riordina la pagina con l\'AI')),
+              const PopupMenuItem(value: 'present', child: Text('Presentazione')),
+              CheckedPopupMenuItem(
+                value: 'ruler',
+                checked: ctl.ruler.value != null,
+                child: const Text('Righello'),
+              ),
+              PopupMenuItem(
+                  value: 'timer',
+                  child: Text(_studyEnd == null ? 'Timer di studio…' : 'Ferma il timer di studio')),
+              PopupMenuItem(
+                  value: 'lock', child: Text(nb.isLocked ? 'Protezione con PIN…' : 'Proteggi con PIN…')),
+              const PopupMenuDivider(),
+              CheckedPopupMenuItem(
+                value: 'textflow',
+                checked: ctl.textFlowMode,
+                child: const Text('Testo dall\'inizio del foglio'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'gestures',
+                checked: ctl.penGestures,
+                child: const Text('Gesti della penna'),
+              ),
               CheckedPopupMenuItem(
                 value: 'shapes',
                 checked: ctl.shapeRecognition,
@@ -274,7 +316,8 @@ class _EditorScreenState extends State<EditorScreen> {
         children: [
           Column(
             children: [
-              _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet),
+              if (!_present) _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet, restricted: widget.restricted),
+              if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
               Expanded(child: _viewer(ctl)),
               if (_playing != null) _playerBar(),
@@ -290,8 +333,15 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  List<PageModel> _pagesOf(EditorController ctl) {
+    final all = ctl.notebook.pages;
+    if (!widget.restricted || all.isEmpty) return all;
+    return [all[widget.initialPage.clamp(0, all.length - 1)]];
+  }
+
   Widget _viewer(EditorController ctl) {
-    final nb = ctl.notebook;
+    final pages = _pagesOf(ctl);
+    final isBoard = pages.any((p) => p.kind == 'board');
     return LayoutBuilder(builder: (context, cons) {
       final vw = cons.maxWidth;
       _vh = cons.maxHeight;
@@ -299,11 +349,17 @@ class _EditorScreenState extends State<EditorScreen> {
       final left = (vw - baseW) / 2;
       final tops = <double>[];
       final heights = <double>[];
+      final widths = <double>[];
       var y = _topPad;
-      for (final p in nb.pages) {
-        final h = baseW * p.h / p.w;
+      var maxW = vw;
+      for (final p in pages) {
+        // la lavagna mantiene la scala anche quando si allarga
+        final dw = p.kind == 'board' ? baseW * p.w / 1600 : baseW;
+        final h = dw * p.h / p.w;
         tops.add(y);
         heights.add(h);
+        widths.add(dw);
+        maxW = math.max(maxW, dw + 24);
         y += h + _gap;
       }
       final total = y + 80;
@@ -312,24 +368,25 @@ class _EditorScreenState extends State<EditorScreen> {
       return Stack(
         children: [
           InteractiveViewer(
+            key: _viewerKey,
             transformationController: _tc,
             constrained: false,
-            minScale: 1,
-            maxScale: 6,
+            minScale: isBoard ? 0.2 : 1,
+            maxScale: isBoard ? 10 : 6,
             child: SizedBox(
-              width: vw,
+              width: maxW,
               height: total,
               child: Stack(
                 children: [
-                  for (var i = 0; i < nb.pages.length; i++)
+                  for (var i = 0; i < pages.length; i++)
                     Positioned(
-                      key: ValueKey(nb.pages[i].id),
-                      left: left,
+                      key: ValueKey(pages[i].id),
+                      left: widths[i] > baseW ? 12 : left,
                       top: tops[i],
                       child: PageCanvas(
-                        page: nb.pages[i],
+                        page: pages[i],
                         controller: ctl,
-                        displayWidth: baseW,
+                        displayWidth: widths[i],
                         visible: _visible.contains(i),
                         zoom: _zoom,
                         media: _media!,
@@ -340,6 +397,12 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
           ),
+          _RulerOverlay(ctl: ctl),
+          if (_studyEnd != null)
+            Positioned(top: 8, left: 12, child: _studyPill()),
+          if (_present)
+            Positioned(right: 12, bottom: 56, child: _presentBar(ctl)),
+          if (!_present)
           Positioned(
             bottom: 12,
             left: 0,
@@ -353,7 +416,11 @@ class _EditorScreenState extends State<EditorScreen> {
                   border: Border.all(color: const Color(0x55D4B47E)),
                 ),
                 child: Text(
-                  'Pagina ${_current + 1} di ${nb.pages.length}',
+                  widget.restricted
+                      ? 'Nota rapida'
+                      : isBoard
+                          ? 'Lavagna · si allarga mentre scrivi'
+                          : 'Pagina ${_current + 1} di ${pages.length}',
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                 ),
               ),
@@ -474,6 +541,43 @@ class _EditorScreenState extends State<EditorScreen> {
         await launchUrl(Uri.parse(claudeProjectUrl),
             mode: LaunchMode.externalApplication);
         break;
+      case 'tidy':
+        await _tidyPage();
+        break;
+      case 'present':
+        _setPresent(true);
+        break;
+      case 'ruler':
+        _toggleRuler();
+        break;
+      case 'timer':
+        if (_studyEnd != null) {
+          _stopStudy();
+        } else {
+          await _studySheet();
+        }
+        break;
+      case 'lock':
+        if (await NotebookLock.configure(context, ctl.notebook)) {
+          ctl.pagesChanged();
+          _snack(ctl.notebook.isLocked ? 'Quaderno protetto con PIN' : 'Protezione rimossa');
+        }
+        break;
+      case 'textflow':
+        ctl.textFlowMode = !ctl.textFlowMode;
+        ctl.settingsChanged();
+        if (ctl.textFlowMode) ctl.setTool(Tool.text);
+        _snack(ctl.textFlowMode
+            ? 'Testo: tocca il foglio e scrivi dall\'inizio, come in Word'
+            : 'Testo: scrivi dove tocchi');
+        break;
+      case 'gestures':
+        ctl.penGestures = !ctl.penGestures;
+        ctl.settingsChanged();
+        _snack(ctl.penGestures
+            ? 'Gesti attivi: scarabocchia per cancellare, cerchia e tieni ferma la penna per selezionare'
+            : 'Gesti della penna disattivati');
+        break;
       case 'shapes':
         ctl.shapeRecognition = !ctl.shapeRecognition;
         ctl.settingsChanged();
@@ -578,6 +682,16 @@ class _EditorScreenState extends State<EditorScreen> {
                 _insertImage(ImageSource.camera);
               },
             ),
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.document_scanner_outlined),
+                title: const Text('Scansiona documento'),
+                subtitle: const Text('Aggiunge le pagine scansionate dopo questa'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _scanIntoNotebook();
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.videocam_outlined),
               title: const Text('Video'),
@@ -870,6 +984,10 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
               ),
               Text(f(total)),
+              IconButton(
+                  tooltip: 'Trascrivi',
+                  icon: const Icon(Icons.subtitles_outlined),
+                  onPressed: () => _transcribe(it)),
               IconButton(icon: const Icon(Icons.close), onPressed: _closePlayer),
             ],
           ),
@@ -893,6 +1011,296 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Novità: trascrizione, riordino AI, scansione, presentazione, righello, timer
+
+  PageModel? _pageOfItem(PageItem it) {
+    for (final p in _ctl!.notebook.pages) {
+      if (p.items.any((i) => i.id == it.id)) return p;
+    }
+    return null;
+  }
+
+  Future<void> _transcribe(PageItem it) async {
+    final ctl = _ctl!;
+    var text = it.text;
+    if (text.trim().isEmpty) {
+      final dir = (await Storage.instance.dirOf(ctl.notebook.id)).path;
+      final f = File('$dir/${it.file}');
+      if (!await f.exists()) {
+        _snack('File audio non trovato su questo dispositivo');
+        return;
+      }
+      final bytes = await f.readAsBytes();
+      if (bytes.length > 19 * 1024 * 1024) {
+        _snack('Registrazione troppo lunga per la trascrizione gratuita (max ~25 minuti)');
+        return;
+      }
+      if (!mounted) return;
+      final out = await withProgress(
+          context,
+          'Trascrivo la registrazione…',
+          () => AiQuick.ask(
+                'Trascrivi registrazioni audio di lezioni e riunioni in modo fedele.',
+                'Trascrivi questa registrazione nella lingua parlata. Metti un riferimento di tempo [mm:ss] '
+                    'all\'inizio di ogni paragrafo. Rispondi solo con la trascrizione.',
+                audio: bytes,
+                audioMime: 'audio/mp4',
+              ));
+      if (out == null || !mounted) return;
+      text = out;
+      final page = _pageOfItem(it);
+      if (page != null) {
+        final upd = page.items.firstWhere((i) => i.id == it.id).copyWith()..text = text;
+        ctl.updateItem(page, upd);
+      }
+    }
+    if (!mounted) return;
+    final res = await showTextResult(context,
+        title: 'Trascrizione',
+        text: text,
+        note: 'Salvata con la nota vocale: la trovi anche nella ricerca e nell\'AI.',
+        actions: {'page': 'Inserisci in una pagina'});
+    if (res == null) return;
+    _insertTextPages(res.$2, heading: 'TRASCRIZIONE');
+  }
+
+  /// Aggiunge una o più pagine con il testo, dopo quella corrente.
+  void _insertTextPages(String text, {String heading = ''}) {
+    final ctl = _ctl!;
+    const margin = 56.0, fs = 12.0;
+    final w = Storage.a4w - 2 * margin, maxH = Storage.a4h - 64 - margin;
+    final paras = [if (heading.isNotEmpty) heading, ...text.split('\n')];
+    final chunks = <String>[];
+    var cur = <String>[];
+    double measure(List<String> l) => (TextPainter(
+          text: TextSpan(text: l.join('\n'), style: const TextStyle(fontSize: fs)),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: w))
+            .height;
+    for (final p in paras) {
+      if (cur.isNotEmpty && measure([...cur, p]) > maxH) {
+        chunks.add(cur.join('\n'));
+        cur = [];
+      }
+      cur.add(p);
+    }
+    if (cur.isNotEmpty) chunks.add(cur.join('\n'));
+    var at = _current.clamp(0, ctl.notebook.pages.length - 1);
+    for (final c in chunks) {
+      ctl.insertBlankPage(at, template: PageTemplate.plain, paper: 0xFFFFFFFF);
+      at++;
+      final page = ctl.notebook.pages[at];
+      ctl.addItem(
+          page,
+          PageItem(
+              id: 'body_${newId()}', kind: 'text', x: margin, y: 64, w: w,
+              h: measure([c]) + 4, text: c, fontSize: fs, color: 0xFF111111));
+    }
+    _snack(chunks.length == 1 ? 'Pagina aggiunta' : '${chunks.length} pagine aggiunte');
+  }
+
+  Future<void> _tidyPage() async {
+    final page = _currentPage;
+    final media = _media!;
+    final out = await withProgress(context, 'Riordino gli appunti…', () async {
+      final png = await NotebookMaterial.renderPagePng(page, media, 1400);
+      if (png == null) return '';
+      return AiQuick.ask(
+        'Riorganizzi appunti presi a mano in appunti ordinati, senza inventare nulla.',
+        'Trascrivi la pagina e riorganizzala in appunti chiari nella stessa lingua: titolo con "# ", '
+            'sezioni con "## ", elenchi puntati con "- ", termini chiave tra **asterischi**. '
+            'Correggi solo errori evidenti. Rispondi solo con gli appunti.',
+        png: png,
+      );
+    });
+    if (out == null || out.isEmpty || !mounted) return;
+    final res = await showTextResult(context,
+        title: 'Appunti riordinati',
+        text: out,
+        note: '# titolo, ## sezione, - elenco, **grassetto**',
+        actions: {'page': 'Nuova pagina', 'word': 'Documento Word'});
+    if (res == null || !mounted) return;
+    if (res.$1 == 'page') {
+      _insertTextPages(SmartInk.markdownToPlain(res.$2));
+    } else {
+      final nb = _ctl!.notebook;
+      final doc = await Storage.instance.createDoc(
+          '${nb.title} – appunti', SmartInk.markdownToQuill(res.$2), folder: nb.folder);
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DocScreen(notebookId: doc.id)));
+    }
+  }
+
+  Future<void> _scanIntoNotebook() async {
+    final path = await scanDocumentPdf();
+    if (path == null) return;
+    final ctl = _ctl!;
+    setState(() => _busy = true);
+    try {
+      final pages = await Storage.instance.addPdf(ctl.notebook.id, path);
+      ctl.insertPages(_current, pages);
+      _snack('${pages.length} pagine scansionate aggiunte');
+    } catch (e) {
+      _snack('Scansione non riuscita: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _setPresent(bool on) {
+    final ctl = _ctl!;
+    setState(() => _present = on);
+    SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    if (on) {
+      ctl.setTool(Tool.laser);
+      _snack('Presentazione: puntatore laser attivo. Collega uno schermo o usa DeX per proiettare.');
+    } else if (ctl.tool == Tool.laser) {
+      ctl.setTool(Tool.pen);
+    }
+  }
+
+  void _goToPage(int i) {
+    if (i < 0 || i >= _tops.length) return;
+    final s = _tc.value.getMaxScaleOnAxis();
+    _tc.value = Matrix4.identity()
+      ..scale(s)
+      ..translate(0.0, -_tops[i] + 8);
+  }
+
+  Widget _presentBar(EditorController ctl) {
+    Widget b(IconData i, String tip, VoidCallback f, {bool on = false}) => IconButton(
+          tooltip: tip,
+          onPressed: f,
+          icon: Icon(i, color: on ? AppColors.brassLight : Colors.white),
+        );
+    return Material(
+      color: const Color(0xE61B2A4A),
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            b(Icons.adjust_rounded, 'Laser', () => ctl.setTool(Tool.laser), on: ctl.tool == Tool.laser),
+            b(Icons.edit_rounded, 'Penna', () => ctl.setTool(Tool.pen), on: ctl.tool == Tool.pen),
+            b(Icons.border_color_rounded, 'Evidenziatore', () => ctl.setTool(Tool.highlighter),
+                on: ctl.tool == Tool.highlighter),
+            b(Icons.keyboard_arrow_up_rounded, 'Pagina precedente', () => _goToPage(_current - 1)),
+            b(Icons.keyboard_arrow_down_rounded, 'Pagina successiva', () => _goToPage(_current + 1)),
+            b(Icons.close_fullscreen_rounded, 'Esci', () => _setPresent(false)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _toggleRuler() {
+    final ctl = _ctl!;
+    if (ctl.ruler.value != null) {
+      ctl.ruler.value = null;
+    } else {
+      final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
+      final c = box == null
+          ? const Offset(300, 400)
+          : box.localToGlobal(box.size.center(Offset.zero));
+      ctl.ruler.value = RulerPos(c, 0);
+      _snack('Righello: spostalo con un dito, ruotalo con due. La penna segue il bordo.');
+    }
+    setState(() {});
+  }
+
+  Future<void> _studySheet() async {
+    final r = await showModalBottomSheet<(int, int)>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('Timer di studio'), subtitle: Text('Studio e pausa si alternano da soli')),
+            for (final o in const [(25, 5), (50, 10), (15, 3), (90, 15)])
+              ListTile(
+                leading: const Icon(Icons.timer_outlined),
+                title: Text('${o.$1} minuti di studio · ${o.$2} di pausa'),
+                onTap: () => Navigator.pop(ctx, o),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (r == null) return;
+    _studyWork = r.$1;
+    _studyRest = r.$2;
+    _startPhase(false);
+  }
+
+  void _startPhase(bool rest) {
+    _studyTimer?.cancel();
+    setState(() {
+      _studyBreak = rest;
+      _studyEnd = DateTime.now().add(Duration(minutes: rest ? _studyRest : _studyWork));
+    });
+    _studyTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final end = _studyEnd;
+      if (end != null && DateTime.now().isAfter(end)) {
+        HapticFeedback.heavyImpact();
+        SystemSound.play(SystemSoundType.alert);
+        _snack(_studyBreak ? 'Fine pausa: si riprende!' : 'Ottimo lavoro: è ora di una pausa');
+        _startPhase(!_studyBreak);
+      } else {
+        setState(() {});
+      }
+    });
+  }
+
+  void _stopStudy() {
+    _studyTimer?.cancel();
+    setState(() => _studyEnd = null);
+  }
+
+  Widget _studyPill() {
+    final left = _studyEnd!.difference(DateTime.now());
+    final m = left.inMinutes, sec = left.inSeconds % 60;
+    return GestureDetector(
+      onTap: _stopStudy,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: _studyBreak ? const Color(0xE61F6F5C) : const Color(0xE61B2A4A),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(_studyBreak ? Icons.free_breakfast_outlined : Icons.menu_book_outlined,
+              size: 16, color: Colors.white),
+          const SizedBox(width: 6),
+          Text('${_studyBreak ? 'Pausa' : 'Studio'} $m:${sec.toString().padLeft(2, '0')}',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        ]),
+      ),
+    );
+  }
+
+  PreferredSizeWidget _restrictedBar(EditorController ctl) => AppBar(
+        automaticallyImplyLeading: false,
+        title: const Text('Nota rapida'),
+        actions: [
+          IconButton(
+            tooltip: 'Annulla',
+            icon: const Icon(Icons.undo),
+            onPressed: ctl.canUndo ? ctl.undo : null,
+          ),
+          FilledButton(
+            onPressed: () async {
+              await ctl.saveNow();
+              SystemNavigator.pop();
+            },
+            child: const Text('Fine'),
+          ),
+          const SizedBox(width: 12),
+        ],
+      );
+
   void _eraserSheet() {
     final ctl = _ctl!;
     showEraserSheet(context, ctl, () {
@@ -913,9 +1321,10 @@ class _EditorScreenState extends State<EditorScreen> {
 // Barra degli strumenti
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.ctl, required this.onEraserSheet});
+  const _Toolbar({required this.ctl, required this.onEraserSheet, this.restricted = false});
   final EditorController ctl;
   final VoidCallback onEraserSheet;
+  final bool restricted;
 
   @override
   Widget build(BuildContext context) {
@@ -972,6 +1381,10 @@ class _Toolbar extends StatelessWidget {
           return 'Trascina un rettangolo da oscurare';
         case Tool.hand:
           return 'Trascina e pizzica';
+        case Tool.laser:
+          return 'Puntatore laser';
+        case Tool.tape:
+          return 'Nastro adesivo';
         default:
           return '';
       }
@@ -1011,9 +1424,11 @@ class _Toolbar extends StatelessWidget {
                 toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet),
                 toolBtn(Tool.lasso, Icons.highlight_alt_rounded, 'Lazo'),
                 toolBtn(Tool.text, Icons.text_fields_rounded, 'Testo'),
-                if (ctl.notebook.pages.any((p) => p.isPdf))
+                if (!restricted && ctl.notebook.pages.any((p) => p.isPdf))
                   toolBtn(Tool.pdfText, Icons.find_replace_rounded, 'Modifica testo del PDF'),
-                toolBtn(Tool.redact, Icons.rectangle_rounded, 'Oscura'),
+                if (!restricted) toolBtn(Tool.redact, Icons.rectangle_rounded, 'Oscura'),
+                if (!restricted) toolBtn(Tool.tape, Icons.texture_rounded, 'Nastro adesivo (tocca per scoprire)'),
+                if (!restricted) toolBtn(Tool.laser, Icons.adjust_rounded, 'Puntatore laser'),
                 toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
                 Container(
                   width: 1,
@@ -1079,18 +1494,6 @@ class _Toolbar extends StatelessWidget {
                       ctl.highlighterSnap = !ctl.highlighterSnap;
                       ctl.settingsChanged();
                     },
-                  ),
-                if (ctl.tool == Tool.text)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: FilterChip(
-                      label: const Text('Dall\'inizio del foglio'),
-                      selected: ctl.textFlowMode,
-                      onSelected: (v) {
-                        ctl.textFlowMode = v;
-                        ctl.settingsChanged();
-                      },
-                    ),
                   ),
                 if (slots.isEmpty)
                   Padding(
@@ -1314,6 +1717,144 @@ class _VideoDialogState extends State<_VideoDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// Opzioni dello strumento attivo, sempre visibili sotto la barra (anche sul telefono).
+class _ContextBar extends StatelessWidget {
+  const _ContextBar({required this.ctl});
+  final EditorController ctl;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget? child;
+    if (ctl.tool == Tool.text) {
+      child = Row(mainAxisSize: MainAxisSize.min, children: [
+        FilterChip(
+          avatar: const Icon(Icons.vertical_align_top_rounded, size: 18),
+          label: const Text('Scrivi dall\'inizio del foglio'),
+          selected: ctl.textFlowMode,
+          onSelected: (v) {
+            ctl.textFlowMode = v;
+            ctl.settingsChanged();
+          },
+        ),
+      ]);
+    } else if (ctl.tool == Tool.tape) {
+      child = Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final c in tapeColors)
+          GestureDetector(
+            onTap: () {
+              ctl.tapeColor = c;
+              ctl.settingsChanged();
+            },
+            child: Container(
+              width: 28,
+              height: 28,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: Color(c),
+                shape: BoxShape.circle,
+                border: Border.all(color: ctl.tapeColor == c ? cs.primary : Colors.transparent, width: 2.5),
+              ),
+            ),
+          ),
+        const SizedBox(width: 8),
+        for (final p in tapePatterns)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: ChoiceChip(
+              label: Text(tapePatternNames[p]!),
+              selected: ctl.tapePattern == p,
+              onSelected: (_) {
+                ctl.tapePattern = p;
+                ctl.settingsChanged();
+              },
+            ),
+          ),
+      ]);
+    } else if (ctl.tool == Tool.laser) {
+      child = Text('Il segno del laser svanisce da solo', style: TextStyle(color: cs.onSurfaceVariant));
+    }
+    if (child == null) return const SizedBox.shrink();
+    return SizedBox(
+      height: 44,
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Righello trasparente: un dito lo sposta, due lo ruotano; la penna lo ignora.
+class _RulerOverlay extends StatefulWidget {
+  const _RulerOverlay({required this.ctl});
+  final EditorController ctl;
+
+  @override
+  State<_RulerOverlay> createState() => _RulerOverlayState();
+}
+
+class _RulerOverlayState extends State<_RulerOverlay> {
+  double _lastRot = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<RulerPos?>(
+      valueListenable: widget.ctl.ruler,
+      builder: (context, r, _) {
+        if (r == null) return const SizedBox.shrink();
+        final box = context.findRenderObject() as RenderBox?;
+        if (box == null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() {});
+          });
+        }
+        final parent = box?.parent is RenderBox ? box!.parent as RenderBox : null;
+        final local = parent != null && parent.attached ? parent.globalToLocal(r.center) : r.center;
+        return Positioned(
+          left: local.dx - RulerPos.length / 2,
+          top: local.dy - RulerPos.thickness / 2,
+          width: RulerPos.length,
+          height: RulerPos.thickness,
+          child: Transform.rotate(
+            angle: r.angle,
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.translucent,
+              gestures: {
+                EagerScaleRecognizer: GestureRecognizerFactoryWithHandlers<EagerScaleRecognizer>(
+                  () => EagerScaleRecognizer(supportedDevices: {PointerDeviceKind.touch}),
+                  (g) {
+                    g
+                      ..onStart = (_) => _lastRot = 0
+                      ..onUpdate = (d) {
+                        final cur = widget.ctl.ruler.value;
+                        if (cur == null) return;
+                        var a = cur.angle + (d.pointerCount > 1 ? d.rotation - _lastRot : 0);
+                        _lastRot = d.rotation;
+                        // si aggancia a 0°, 45°, 90°…
+                        const step = 0.7853981633974483;
+                        final snapped = (a / step).roundToDouble() * step;
+                        if ((a - snapped).abs() < 0.03) a = snapped;
+                        widget.ctl.ruler.value = RulerPos(cur.center + d.focalPointDelta, a);
+                      };
+                  },
+                ),
+              },
+              child: CustomPaint(
+                painter: RulerPainter(r.degrees, Theme.of(context).brightness == Brightness.dark),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

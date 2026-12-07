@@ -154,6 +154,16 @@ class PdfExporter {
       case 'redact':
         g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(0, 0, 0)), bounds: r);
         break;
+      case 'tape':
+        final a = Offset(it.x, it.y), b = Offset(it.x + it.w, it.y + it.h);
+        final n = Offset(-(b - a).dy, (b - a).dx) / math.max(0.001, (b - a).distance) * (it.fontSize / 2);
+        final col = it.color;
+        g.save();
+        g.setTransparency(it.duration == 1 ? 0.95 : 0.25);
+        g.drawPolygon([a + n, b + n, b - n, a - n],
+            brush: sf.PdfSolidBrush(sf.PdfColor((col >> 16) & 0xFF, (col >> 8) & 0xFF, col & 0xFF)));
+        g.restore();
+        break;
       case 'textedit':
         g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(255, 255, 255)), bounds: r);
         g.drawString(

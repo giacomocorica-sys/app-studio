@@ -5,7 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/translations.dart' show FlutterQuillLocalizations;
 
+import 'dart:io' show Platform;
+
+import 'package:quick_actions/quick_actions.dart';
+
+import 'editor_screen.dart';
 import 'library_screen.dart';
+import 'storage.dart';
 import 'sync.dart';
 
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
@@ -23,6 +29,38 @@ void main(List<String> args) {
     systemNavigationBarColor: Colors.transparent,
   ));
   runApp(const AppStudio());
+  SyncService.instance.init();
+  _setupShortcuts();
+}
+
+final GlobalKey<NavigatorState> appNavigator = GlobalKey<NavigatorState>();
+
+/// Tenendo premuta l'icona dell'app: "Nota rapida".
+void _setupShortcuts() {
+  if (!Platform.isAndroid) return;
+  const qa = QuickActions();
+  qa.initialize((type) async {
+    if (type != 'quick_note') return;
+    final (nb, page) = await Storage.instance.quickNotePage();
+    // aspetta che l'app sia pronta
+    for (var i = 0; i < 40 && appNavigator.currentState == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    appNavigator.currentState?.push(MaterialPageRoute(
+        builder: (_) => EditorScreen(notebookId: nb.id, initialPage: page)));
+  });
+  qa.setShortcutItems(const [
+    ShortcutItem(type: 'quick_note', localizedTitle: 'Nota rapida', icon: 'ic_launcher'),
+  ]);
+}
+
+/// Avvio separato per la nota rapida dalla schermata di blocco (Android):
+/// mostra solo una pagina nuova, senza accesso agli altri quaderni.
+@pragma('vm:entry-point')
+Future<void> quickNoteMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final (nb, page) = await Storage.instance.quickNotePage();
+  runApp(AppStudio(home: EditorScreen(notebookId: nb.id, initialPage: page, restricted: true)));
   SyncService.instance.init();
 }
 
@@ -204,12 +242,14 @@ ThemeData buildTheme(Brightness b) {
 }
 
 class AppStudio extends StatelessWidget {
-  const AppStudio({super.key});
+  const AppStudio({super.key, this.home});
+  final Widget? home;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'App Studio',
+      navigatorKey: home == null ? appNavigator : null,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
@@ -221,7 +261,7 @@ class AppStudio extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
         FlutterQuillLocalizations.delegate,
       ],
-      home: const LibraryScreen(),
+      home: home ?? const LibraryScreen(),
     );
   }
 }

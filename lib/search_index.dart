@@ -91,11 +91,11 @@ class SearchIndex {
           if (t.isNotEmpty) parts.add(t);
         }
         for (final it in p.items) {
-          if ((it.kind == 'text' || it.kind == 'textedit') && it.text.isNotEmpty) parts.add(it.text);
+          if ((it.kind == 'text' || it.kind == 'textedit' || it.kind == 'audio') && it.text.isNotEmpty) parts.add(it.text);
         }
         if (p.strokes.isNotEmpty && Platform.isAndroid) {
-          recognizer ??= await _recognizer();
-          if (recognizer != null) parts.add(await _handwriting(p, recognizer));
+          recognizer ??= await SearchIndex.recognizer();
+          if (recognizer != null) parts.add(await handwriting(p.strokes, recognizer));
         }
         final needsVision = !Platform.isAndroid &&
             (p.strokes.isNotEmpty || (p.isPdf && parts.isEmpty));
@@ -126,7 +126,7 @@ class SearchIndex {
     }
   }
 
-  static Future<ink.DigitalInkRecognizer?> _recognizer() async {
+  static Future<ink.DigitalInkRecognizer?> recognizer() async {
     try {
       final mm = ink.DigitalInkRecognizerModelManager();
       if (!await mm.isModelDownloaded('it')) {
@@ -140,8 +140,8 @@ class SearchIndex {
   }
 
   /// Raggruppa i tratti in righe e riconosce ciascuna riga.
-  static Future<String> _handwriting(PageModel p, ink.DigitalInkRecognizer r) async {
-    final strokes = p.strokes.where((s) => s.type != PenType.highlighter && s.length > 1).toList();
+  static Future<String> handwriting(List<Stroke> all, ink.DigitalInkRecognizer r) async {
+    final strokes = all.where((s) => s.type != PenType.highlighter && s.length > 1).toList();
     if (strokes.isEmpty) return '';
     final rows = <List<Stroke>>[];
     final bounds = <List<double>>[];
@@ -234,6 +234,7 @@ Future<List<SearchHit>> searchAll(String query) async {
   final out = <SearchHit>[];
   for (final m in await Storage.instance.list()) {
     if (m.title.toLowerCase().contains(q)) out.add(SearchHit(m.id, m.title, -1, ''));
+    if (m.locked) continue; // il contenuto dei quaderni protetti non compare nella ricerca
     if (m.isDoc) {
       final t = (await Storage.instance.loadDoc(m.id))
           .map((op) => (op as Map)['insert'])

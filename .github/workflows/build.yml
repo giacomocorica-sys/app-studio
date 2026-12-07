@@ -41,6 +41,16 @@ jobs:
           s = s.replace('</activity>', f + '\n        </activity>', 1)
           open(p, 'w').write(s)
           PY
+          A='<activity android:name=".QuickNoteActivity" android:exported="true" android:showWhenLocked="true" android:turnScreenOn="true" android:resizeableActivity="true" android:excludeFromRecents="true" android:launchMode="singleTask" android:taskAffinity="it.corica.app_studio.quicknote" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize"><meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme"/><intent-filter><action android:name="android.intent.action.CREATE_NOTE"/><category android:name="android.intent.category.DEFAULT"/></intent-filter></activity>'
+          python3 - "$M" "$A" <<'PY'
+          import sys
+          p, a = sys.argv[1], sys.argv[2]
+          s = open(p).read()
+          s = s.replace('</application>', a + '\n    </application>', 1)
+          open(p, 'w').write(s)
+          PY
+          cp ci/QuickNoteActivity.kt android/app/src/main/kotlin/it/corica/app_studio/QuickNoteActivity.kt
+          grep -c "QuickNoteActivity" $M
           echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
           cp ci/proguard-rules.pro android/app/proguard-rules.pro
           G=android/app/build.gradle
@@ -50,6 +60,11 @@ jobs:
           p = sys.argv[1]
           s = open(p).read()
           s = s.replace('defaultConfig {', 'defaultConfig {\n        ndk { abiFilters "arm64-v8a" }', 1)
+          sign = 'signingConfigs {\n        fixed {\n            storeFile file("debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n    defaultConfig {'
+          s = s.replace('defaultConfig {', sign, 1)
+          s = s.replace('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.fixed')
+          s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.fixed')
+          assert 'signingConfigs.fixed' in s, 'firma fissa non applicata'
           open(p, 'w').write(s)
           PY
           sed -i -E 's/(id "org.jetbrains.kotlin.android" version )"[^"]+"/\1"1.9.24"/' android/settings.gradle
@@ -60,6 +75,7 @@ jobs:
         run: |
           mkdir -p ~/.android
           cp ci/debug.keystore ~/.android/debug.keystore
+          cp ci/debug.keystore android/app/debug.keystore
 
       - name: Dipendenze
         run: flutter pub get
@@ -69,6 +85,12 @@ jobs:
 
       - name: Compila
         run: flutter build apk --release --target-platform android-arm64
+
+      - name: Controlla la firma (deve restare sempre la stessa)
+        run: |
+          S=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $S verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee certs.txt
+          grep -qi "0e:f7:ea:8b:1b:2b:70:1d:d4:9a:7d:e0:89:16:e4:85:ae:76:25:f9\|0ef7ea8b1b2b701dd49a7de08916e485ae7625f9" certs.txt
 
       - name: Rinomina
         run: cp build/app/outputs/flutter-apk/app-release.apk AppStudio-${{ github.run_number }}.apk

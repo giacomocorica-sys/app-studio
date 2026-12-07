@@ -10,6 +10,7 @@ import 'word_doc.dart';
 import 'editor_screen.dart';
 import 'main.dart' show display, startupFiles;
 import 'models.dart';
+import 'smart_ink.dart';
 import 'storage.dart';
 import 'search_index.dart';
 import 'sync.dart';
@@ -196,8 +197,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _open(String id, [int page = 0]) async {
-    final isDoc = (_items ?? []).any((m) => m.id == id && m.isDoc) ||
-        (await Storage.instance.load(id)).isDoc;
+    final nb = await Storage.instance.load(id);
+    final isDoc = nb.isDoc;
+    if (!mounted) return;
+    if (nb.isLocked && !await NotebookLock.unlock(context, nb)) return;
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -360,6 +363,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.all_out_rounded,
+                color: const Color(0xFF1F6F5C),
+                title: 'Lavagna infinita',
+                subtitle: 'Un foglio enorme che si allarga mentre scrivi',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createBoard(folder: _folderId);
+                  await _open(nb.id);
+                },
+              ),
+              if (Platform.isAndroid)
+                _BigOption(
+                  icon: Icons.document_scanner_rounded,
+                  color: const Color(0xFF6F4E9C),
+                  title: 'Scansiona documento',
+                  subtitle: 'Fotografa fogli: bordi e prospettiva corretti in automatico',
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final path = await scanDocumentPdf();
+                    if (path == null) return;
+                    final d = DateTime.now();
+                    await _importPath(path, 'Scansione ${d.day}-${d.month}-${d.year}.pdf');
+                  },
+                ),
+              _BigOption(
                 icon: Icons.calendar_month_rounded,
                 color: const Color(0xFFB5462F),
                 title: 'Agenda dell\'anno',
@@ -421,6 +449,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 title: const Text('Sposta in una cartella'),
                 onTap: () => Navigator.pop(ctx, 'move')),
             ListTile(
+                leading: Icon(m.locked ? Icons.lock_rounded : Icons.lock_outline_rounded),
+                title: Text(m.locked ? 'Cambia o rimuovi il PIN' : 'Proteggi con PIN'),
+                onTap: () => Navigator.pop(ctx, 'lock')),
+            ListTile(
                 leading: Icon(Icons.delete_outline, color: Theme.of(ctx).colorScheme.error),
                 title: Text('Elimina', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
                 onTap: () => Navigator.pop(ctx, 'delete')),
@@ -463,7 +495,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         if (dest != null) await Storage.instance.moveToFolder(m.id, dest);
         break;
+      case 'lock':
+        final nb = await Storage.instance.load(m.id);
+        if (!mounted) return;
+        if (await NotebookLock.configure(context, nb)) {
+          await Storage.instance.save(nb);
+          _snack(nb.isLocked ? 'Protetto: servirà il PIN per aprirlo' : 'Protezione rimossa');
+        }
+        break;
       case 'delete':
+        if (m.locked) {
+          final nb = await Storage.instance.load(m.id);
+          if (!mounted || !await NotebookLock.unlock(context, nb)) return;
+        }
         final ok = await _confirm('Eliminare "${m.title}"?',
             'Il quaderno e tutte le annotazioni verranno eliminati da questo dispositivo. Non si può annullare.');
         if (ok) await Storage.instance.delete(m.id);
@@ -721,11 +765,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         childAspectRatio: 0.58,
                       ),
                       delegate: SliverChildBuilderDelegate(
-                        (_, i) => _NotebookCard(
-                          meta: visible[i],
-                          root: _root,
-                          onTap: () => _open(visible[i].id),
-                          onLongPress: () => _itemMenu(visible[i]),
+                        (_, i) => Stack(
+                          children: [
+                            Positioned.fill(
+                              child: _NotebookCard(
+                                meta: visible[i],
+                                root: _root,
+                                onTap: () => _open(visible[i].id),
+                                onLongPress: () => _itemMenu(visible[i]),
+                              ),
+                            ),
+                            if (visible[i].locked)
+                              const Positioned(
+                                top: 8,
+                                right: 8,
+                                child: IgnorePointer(
+                                  child: CircleAvatar(
+                                    radius: 13,
+                                    backgroundColor: Color(0xCC1B2A4A),
+                                    child: Icon(Icons.lock_rounded, size: 15, color: Color(0xFFD4B47E)),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                         childCount: visible.length,
                       ),

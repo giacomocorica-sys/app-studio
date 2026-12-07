@@ -4,9 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
+import 'smart_ink.dart';
 import 'storage.dart';
 
-enum Tool { pen, highlighter, eraser, lasso, text, pdfText, redact, hand }
+enum Tool { pen, highlighter, eraser, lasso, text, pdfText, redact, hand, laser, tape }
 
 enum EraserMode { stroke, partial }
 
@@ -50,6 +51,14 @@ class EditorController extends ChangeNotifier {
   bool shapeRecognition = true;
   bool highlighterSnap = true;
   bool textFlowMode = false;
+
+  /// Gesti con la penna: scarabocchia per cancellare, cerchia e tieni per selezionare.
+  bool penGestures = true;
+  int tapeColor = 0xFFF4B6C2;
+  String tapePattern = 'stripes';
+
+  /// Righello sullo schermo (null = nascosto).
+  final ValueNotifier<RulerPos?> ruler = ValueNotifier(null);
   double textSize = 14;
   int textColor = 0xFF111111;
 
@@ -118,6 +127,9 @@ class EditorController extends ChangeNotifier {
       shapeRecognition = s['shapes'] as bool? ?? true;
       highlighterSnap = s['hlSnap'] as bool? ?? true;
       textFlowMode = s['textFlow'] as bool? ?? false;
+      penGestures = s['gestures'] as bool? ?? true;
+      tapeColor = (s['tapeColor'] as num?)?.toInt() ?? 0xFFF4B6C2;
+      tapePattern = s['tapePattern'] as String? ?? 'stripes';
       textSize = (s['textSize'] as num?)?.toDouble() ?? 14;
       textColor = (s['textColor'] as num?)?.toInt() ?? 0xFF111111;
       eraserMode = (s['eraserMode'] == 'partial') ? EraserMode.partial : EraserMode.stroke;
@@ -146,6 +158,9 @@ class EditorController extends ChangeNotifier {
         'shapes': shapeRecognition,
         'hlSnap': highlighterSnap,
         'textFlow': textFlowMode,
+        'gestures': penGestures,
+        'tapeColor': tapeColor,
+        'tapePattern': tapePattern,
         'textSize': textSize,
         'textColor': textColor,
         'eraserMode': eraserMode.name,
@@ -392,6 +407,7 @@ class EditorController extends ChangeNotifier {
   @override
   void dispose() {
     playback.dispose();
+    ruler.dispose();
     _saveTimer?.cancel();
     if (_settingsTimer?.isActive ?? false) _writeSettings();
     _settingsTimer?.cancel();

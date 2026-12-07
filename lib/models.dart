@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect;
 
 /// Tipi di penna disponibili. L'ordine è quello mostrato nel menu.
 enum PenType {
@@ -313,8 +314,8 @@ class PageModel {
 
   /// 'blank' oppure 'pdf'
   final String kind;
-  final double w;
-  final double h;
+  double w;
+  double h;
   final int pdfIndex;
   PageTemplate template;
   int paper;
@@ -470,7 +471,12 @@ class Notebook {
     this.kind = 'notebook',
     this.docHeader = '',
     this.docFooter = '',
+    this.lock = '',
   });
+
+  /// Impronta del PIN che protegge il quaderno ('' = non protetto).
+  String lock;
+  bool get isLocked => lock.isNotEmpty;
 
   /// Intestazione e piè di pagina dei documenti Word.
   String docHeader;
@@ -500,6 +506,7 @@ class Notebook {
         'kind': kind,
         'dh': docHeader,
         'df': docFooter,
+        'lk': lock,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -515,6 +522,7 @@ class Notebook {
         kind: j['kind'] as String? ?? 'notebook',
         docHeader: j['dh'] as String? ?? '',
         docFooter: j['df'] as String? ?? '',
+        lock: j['lk'] as String? ?? '',
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
@@ -557,4 +565,15 @@ String newId() {
   final t = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
   final r = _rnd.nextInt(1 << 30).toRadixString(36);
   return '$t$r${_idCounter.toRadixString(36)}';
+}
+
+
+extension PageItemGeometry on PageItem {
+  /// Rettangolo occupato sulla pagina. Il nastro adesivo va da (x,y) a (x+w,y+h).
+  Rect get rect => kind == 'tape'
+      ? Rect.fromPoints(Offset(x, y), Offset(x + w, y + h)).inflate(fontSize / 2)
+      : Rect.fromLTWH(x, y, w, h);
+
+  /// Video ridotto a una piccola icona.
+  bool get compact => text.startsWith('icon');
 }

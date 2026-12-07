@@ -10,6 +10,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'pdf_cache.dart';
 import 'shapes.dart';
+import 'smart_ink.dart';
 import 'templates.dart';
 import 'tool_sheets.dart';
 
@@ -39,7 +40,7 @@ class PageCanvas extends StatefulWidget {
   State<PageCanvas> createState() => _PageCanvasState();
 }
 
-enum _Mode { none, ink, erase, lasso, move, scale, text, pdfText, redact }
+enum _Mode { none, ink, erase, lasso, move, scale, text, pdfText, redact, laser, tape }
 
 class _PageCanvasState extends State<PageCanvas> {
   final ValueNotifier<Stroke?> _live = ValueNotifier(null);
@@ -59,6 +60,19 @@ class _PageCanvasState extends State<PageCanvas> {
   Timer? _holdTimer;
   Offset? _holdAnchor;
   bool _shapeLocked = false;
+
+  // Laser, nastro, righello, gesti
+  final ValueNotifier<List<(Offset, int)>> _laser = ValueNotifier(const []);
+  Timer? _laserTimer;
+  final ValueNotifier<PageItem?> _tapeLive = ValueNotifier(null);
+  Offset? _tapeStart;
+  int? _rulerEdge;
+  Tool? _returnTool;
+
+  // Video, foto e note vocali da spostare o ridimensionare
+  String? _mediaEdit;
+  PageSnap? _mediaBefore;
+  double _lastScale = 1;
 
   Set<String> _selStrokes = {};
   Set<String> _selItems = {};
@@ -94,6 +108,9 @@ class _PageCanvasState extends State<PageCanvas> {
     _live.dispose();
     _eraserCursor.dispose();
     _lasso.dispose();
+    _laser.dispose();
+    _laserTimer?.cancel();
+    _tapeLive.dispose();
     _redact.dispose();
     super.dispose();
   }
@@ -103,6 +120,17 @@ class _PageCanvasState extends State<PageCanvas> {
 
   bool _allow(PointerDownEvent e) {
     if (ctl.tool == Tool.hand) return false;
+    final me = _mediaEdit;
+    if (me != null) {
+      final it = page.items.where((i) => i.id == me).firstOrNull;
+      final box = context.findRenderObject() as RenderBox?;
+      if (it != null && box != null) {
+        final local = box.globalToLocal(e.position);
+        final k = widget.displayWidth / page.w;
+        final r = Rect.fromLTWH(it.x * k, it.y * k, it.w * k, it.h * k).inflate(40 / widget.zoom);
+        if (r.contains(local)) return false;
+      }
+    }
     if (_editing != null) {
       // I tocchi sul testo in scrittura vanno alla casella (cursore, selezione).
       final box = _editorKey.currentContext?.findRenderObject() as RenderBox?;
@@ -118,6 +146,8 @@ class _PageCanvasState extends State<PageCanvas> {
     if (e.kind == PointerDeviceKind.touch) {
       if (ctl.fingerDraw) return true;
       if (ctl.tool == Tool.lasso ||
+          ctl.tool == Tool.laser ||
+          ctl.tool == Tool.tape ||
           ctl.tool == Tool.text ||
           ctl.tool == Tool.pdfText ||
           ctl.tool == Tool.redact) {
@@ -169,6 +199,16 @@ class _PageCanvasState extends State<PageCanvas> {
       _mode = _Mode.pdfText;
       return;
     }
+    if (ctl.tool == Tool.laser) {
+      _mode = _Mode.laser;
+      _addLaser(pos);
+      return;
+    }
+    if (ctl.tool == Tool.tape) {
+      _mode = _Mode.tape;
+      _tapeStart = pos;
+      return;
+    }
     if (ctl.tool == Tool.redact) {
       _mode = _Mode.redact;
       _redactStart = pos;
@@ -176,6 +216,7 @@ class _PageCanvasState extends State<PageCanvas> {
       return;
     }
     _mode = _Mode.ink;
+    _rulerEdge = ctl.ruler.value?.edgeNear(e.position);
     _preset = ctl.activePreset.copy();
     _t0 = e.timeStamp.inMilliseconds;
     _st = DateTime.now().millisecondsSinceEpoch;
@@ -213,9 +254,98 @@ class _PageCanvasState extends State<PageCanvas> {
       case _Mode.redact:
         _redact.value = Rect.fromPoints(_redactStart!, pos);
         break;
+      case _Mode.laser:
+        _addLaser(pos);
+        break;
+      case _Mode.tape:
+        final a = _tapeStart!;
+        _tapeLive.value = _tapeItem(a, pos);
+        break;
       default:
         break;
     }
+  }
+
+  PageItem _tapeItem(Offset a, Offset b) {
+    // il nastro si allinea in orizzontale o in verticale se ci sei vicino
+    var d = b - a;
+    final ang = d.direction;
+    for (final t in [0.0, math.pi / 2, math.pi, -math.pi / 2, -math.pi]) {
+      if ((ang - t).abs() < 0.07) {
+        d = Offset.fromDirection(t, d.distance);
+        break;
+      }
+    }
+    return PageItem(
+        id: newId(), kind: 'tape', x: a.dx, y: a.dy, w: d.dx, h: d.dy,
+        fontSize: 22, color: ctl.tapeColor, text: ctl.tapePattern, duration: 1);
+  }
+
+  void _addLaser(Offset p) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _laser.value = [..._laser.value.where((e) => now - e.$2 < 900), (p, now)];
+    _laserTimer ??= Timer.periodic(const Duration(milliseconds: 33), (_) {
+      final n = DateTime.now().millisecondsSinceEpoch;
+      final left = _laser.value.where((e) => n - e.$2 < 900).toList();
+      _laser.value = left;
+      if (left.isEmpty) {
+        _laserTimer?.cancel();
+        _laserTimer = null;
+      }
+    });
+  }
+
+  void _toggleTapeAt(Offset pos) {
+    for (final it in page.items.reversed) {
+      if (it.kind == 'tape' && it.rect.contains(pos)) {
+        ctl.updateItem(page, it.copyWith()..duration = it.duration == 1 ? 0 : 1);
+        return;
+      }
+    }
+  }
+
+  /// Gesto: scarabocchio sopra la scrittura = cancella quello che copre.
+  bool _scribbleErase(Stroke sc) {
+    final b = sc.bounds();
+    final area = Rect.fromLTRB(b[0], b[1], b[2], b[3]).inflate(4);
+    final gone = <String>{};
+    for (final s in page.strokes) {
+      if (s.length == 0) continue;
+      var inside = 0;
+      for (var i = 0; i < s.length; i++) {
+        if (area.contains(Offset(s.x(i), s.y(i)))) inside++;
+      }
+      if (inside / s.length >= 0.6) gone.add(s.id);
+    }
+    final goneItems = <String>{
+      for (final it in page.items)
+        if (it.kind == 'text' && area.contains(it.rect.center) &&
+            area.intersect(it.rect).width * area.intersect(it.rect).height >
+                0.5 * it.w * it.h)
+          it.id
+    };
+    if (gone.isEmpty && goneItems.isEmpty) return false;
+    final before = ctl.snap(page);
+    page.strokes = page.strokes.where((s) => !gone.contains(s.id)).toList();
+    page.items = page.items.where((i) => !goneItems.contains(i.id)).toList();
+    ctl.commit(page, before);
+    return true;
+  }
+
+  /// La lavagna si allarga quando scrivi vicino al bordo.
+  void _growBoard(Stroke s) {
+    if (page.kind != 'board') return;
+    final b = s.bounds();
+    var changed = false;
+    if (b[2] > page.w - 300) {
+      page.w += 1200;
+      changed = true;
+    }
+    if (b[3] > page.h - 300) {
+      page.h += 1200;
+      changed = true;
+    }
+    if (changed) ctl.pagesChanged();
   }
 
   void _onEnd() {
@@ -230,13 +360,22 @@ class _PageCanvasState extends State<PageCanvas> {
         _eraserCursor.value = null;
         break;
       case _Mode.ink:
+        if (!_shapeLocked && _preset != null && _pts.isNotEmpty) _publishLive();
         final s = _live.value;
         if (s != null && s.length > 0) {
-          if (s.type == PenType.highlighter && ctl.highlighterSnap && page.isPdf) {
+          if (ctl.penGestures &&
+              !_shapeLocked &&
+              _rulerEdge == null &&
+              s.type != PenType.highlighter &&
+              SmartInk.isScribble(s) &&
+              _scribbleErase(s)) {
+            _live.value = null;
+          } else if (s.type == PenType.highlighter && ctl.highlighterSnap && page.isPdf) {
             _snapHighlight(s);
           } else {
             ctl.addStroke(page, s);
             _live.value = null;
+            _growBoard(s);
           }
         } else {
           _live.value = null;
@@ -255,6 +394,18 @@ class _PageCanvasState extends State<PageCanvas> {
         break;
       case _Mode.lasso:
         _lassoEnd();
+        break;
+      case _Mode.laser:
+        break;
+      case _Mode.tape:
+        final t = _tapeLive.value;
+        _tapeLive.value = null;
+        if (t != null && Offset(t.w, t.h).distance > 12) {
+          ctl.addItem(page, t);
+        } else if (_tapeStart != null) {
+          _toggleTapeAt(_tapeStart!);
+        }
+        _tapeStart = null;
         break;
       case _Mode.move:
       case _Mode.scale:
@@ -426,11 +577,20 @@ class _PageCanvasState extends State<PageCanvas> {
     }
     _live.value = null;
     _lasso.value = const [];
+    _tapeLive.value = null;
     _mode = _Mode.none;
   }
 
+  Offset _inputLocal(PointerEvent e) {
+    final r = ctl.ruler.value, edge = _rulerEdge;
+    if (r == null || edge == null) return e.localPosition;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null) return e.localPosition;
+    return box.globalToLocal(r.project(e.position, edge));
+  }
+
   void _addPoint(PointerEvent e) {
-    final pos = _pagePos(e.localPosition);
+    final pos = _pagePos(_inputLocal(e));
     final p = _pressure(e);
     final t = (e.timeStamp.inMilliseconds - _t0).toDouble();
     final preset = _preset!;
@@ -446,18 +606,40 @@ class _PageCanvasState extends State<PageCanvas> {
       }
       _pts.addAll([pos.dx, pos.dy, p, e.tilt, t]);
     }
-    _publishLive();
+    _publishLive(predict: !straight && _rulerEdge == null);
   }
 
-  void _publishLive() {
+  void _publishLive({bool predict = false}) {
     final preset = _preset!;
+    final pts = List<double>.from(_pts);
+    if (predict && !_shapeLocked) {
+      // Punto previsto: il tratto "anticipa" la penna e sembra più reattivo.
+      const st = Stroke.stride;
+      final n = pts.length ~/ st;
+      if (n >= 3) {
+        final x1 = pts[(n - 1) * st], y1 = pts[(n - 1) * st + 1], t1 = pts[(n - 1) * st + 4];
+        final x0 = pts[(n - 3) * st], y0 = pts[(n - 3) * st + 1], t0 = pts[(n - 3) * st + 4];
+        final dt = t1 - t0;
+        if (dt > 0 && dt < 80) {
+          final ahead = math.min(20.0, dt);
+          var dx = (x1 - x0) / dt * ahead, dy = (y1 - y0) / dt * ahead;
+          final lim = 18 * _toPage;
+          final d = math.sqrt(dx * dx + dy * dy);
+          if (d > lim) {
+            dx *= lim / d;
+            dy *= lim / d;
+          }
+          pts.addAll([x1 + dx, y1 + dy, pts[(n - 1) * st + 2], pts[(n - 1) * st + 3], t1 + ahead]);
+        }
+      }
+    }
     _live.value = Stroke(
       id: _live.value?.id ?? newId(),
       type: preset.type,
       color: preset.color,
       width: preset.width,
       opacity: preset.opacity,
-      pts: List<double>.from(_pts),
+      pts: pts,
       st: _st,
     );
   }
@@ -467,7 +649,7 @@ class _PageCanvasState extends State<PageCanvas> {
 
   void _armHold() {
     _holdTimer?.cancel();
-    if (!ctl.shapeRecognition) return;
+    if (!ctl.shapeRecognition && !ctl.penGestures) return;
     _holdTimer = Timer(const Duration(milliseconds: 650), _snapShape);
   }
 
@@ -479,6 +661,8 @@ class _PageCanvasState extends State<PageCanvas> {
       for (var i = 0; i < n; i++)
         Offset(_pts[i * Stroke.stride], _pts[i * Stroke.stride + 1])
     ];
+    if (ctl.penGestures && SmartInk.isClosedLoop(offs) && _circleSelect(offs)) return;
+    if (!ctl.shapeRecognition) return;
     final shape = ShapeRecognizer.recognize(offs);
     if (shape == null) return;
     double pSum = 0;
@@ -617,6 +801,35 @@ class _PageCanvasState extends State<PageCanvas> {
 
   double get _handleR => 16 * _pxToPage;
 
+  /// Gesto: cerchia qualcosa e tieni ferma la penna = selezione col lazo.
+  bool _circleSelect(List<Offset> poly) {
+    final selS = <String>{};
+    for (final s in page.strokes) {
+      var inside = 0;
+      for (var i = 0; i < s.length; i++) {
+        if (SmartInk.inPoly(Offset(s.x(i), s.y(i)), poly)) inside++;
+      }
+      if (s.length > 0 && inside / s.length >= 0.6) selS.add(s.id);
+    }
+    final selI = <String>{
+      for (final it in page.items)
+        if (SmartInk.inPoly(it.rect.center, poly)) it.id
+    };
+    if (selS.isEmpty && selI.isEmpty) return false;
+    _holdTimer?.cancel();
+    _live.value = null;
+    _pts = [];
+    _mode = _Mode.none;
+    _returnTool = ctl.tool;
+    ctl.setTool(Tool.lasso);
+    setState(() {
+      _selStrokes = selS;
+      _selItems = selI;
+      _selBounds = _computeBounds();
+    });
+    return true;
+  }
+
   void _lassoStart(Offset pos) {
     final b = _selBounds;
     if (b != null) {
@@ -631,6 +844,12 @@ class _PageCanvasState extends State<PageCanvas> {
         _dragBounds = b;
         return;
       }
+    }
+    if (_returnTool != null) {
+      // Selezione nata dal gesto: toccando fuori si torna alla penna.
+      _clearSelection();
+      _mode = _Mode.none;
+      return;
     }
     _clearSelection();
     _mode = _Mode.lasso;
@@ -654,7 +873,7 @@ class _PageCanvasState extends State<PageCanvas> {
     }
     final selI = <String>{};
     for (final it in page.items) {
-      if (_inPoly(Offset(it.x + it.w / 2, it.y + it.h / 2), poly)) selI.add(it.id);
+      if (_inPoly(it.rect.center, poly)) selI.add(it.id);
     }
     setState(() {
       _selStrokes = selS;
@@ -673,19 +892,286 @@ class _PageCanvasState extends State<PageCanvas> {
     }
     for (final it in page.items) {
       if (!_selItems.contains(it.id)) continue;
-      final rect = Rect.fromLTWH(it.x, it.y, it.w, it.h);
+      final rect = it.rect;
       r = r == null ? rect : r.expandToInclude(rect);
     }
     return r;
   }
 
   void _clearSelection() {
+    final back = _returnTool;
+    _returnTool = null;
+    if (back != null && ctl.tool == Tool.lasso) ctl.setTool(back);
     if (_selBounds == null && _selStrokes.isEmpty && _selItems.isEmpty) return;
     setState(() {
       _selStrokes = {};
       _selItems = {};
       _selBounds = null;
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scrittura → testo e matematica
+
+  Future<void> _convertSelection() async {
+    final strokes = page.strokes
+        .where((s) => _selStrokes.contains(s.id) && s.type != PenType.highlighter)
+        .toList();
+    if (strokes.isEmpty) {
+      _snack('Seleziona della scrittura a mano');
+      return;
+    }
+    final text = await withProgress(
+        context, 'Leggo la scrittura…', () => SmartInk.readHandwriting(strokes, page, widget.media));
+    if (text == null || !mounted) return;
+    if (text.trim().isEmpty) {
+      _snack('Non sono riuscito a leggere la scrittura');
+      return;
+    }
+    final res = await showTextResult(context,
+        title: 'Scrittura convertita',
+        text: text,
+        note: 'Correggi se serve, poi scegli.',
+        actions: {'below': 'Aggiungi sotto', 'replace': 'Sostituisci'});
+    if (res == null || !mounted) return;
+    final b = SmartInk.boundsOf(strokes);
+    final lines = math.max(1, res.$2.split('\n').length);
+    final fs = (b.height / lines * 0.62).clamp(9.0, 36.0);
+    final w = math.max(b.width, 160.0).clamp(40.0, page.w - b.left - 8);
+    final tp = TextPainter(
+      text: TextSpan(text: res.$2, style: TextStyle(fontSize: fs)),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: w);
+    final replace = res.$1 == 'replace';
+    final item = PageItem(
+      id: newId(),
+      kind: 'text',
+      x: b.left,
+      y: replace ? b.top : b.bottom + 8,
+      w: w,
+      h: tp.height + 4,
+      text: res.$2,
+      fontSize: fs,
+      color: strokes.first.color,
+    );
+    final before = ctl.snap(page);
+    if (replace) {
+      final ids = strokes.map((s) => s.id).toSet();
+      page.strokes = page.strokes.where((s) => !ids.contains(s.id)).toList();
+    }
+    page.items = [...page.items, item];
+    ctl.commit(page, before);
+    _clearSelection();
+  }
+
+  Future<void> _mathSelection() async {
+    final b = _selBounds;
+    if (b == null) return;
+    final ids = Set<String>.from(_selStrokes);
+    final out = await withProgress(context, 'Risolvo con l\'AI…', () async {
+      final png = await SmartInk.renderRegion(page, widget.media, b, onlyStrokes: ids.isEmpty ? null : ids);
+      if (png == null) return '';
+      return AiQuick.ask(
+        'Sei un tutor di matematica, fisica e chimica. Rispondi in italiano, in modo conciso.',
+        'Riconosci l\'espressione o il problema scritto a mano nell\'immagine. Rispondi esattamente così:\n'
+            'LaTeX: <formula in LaTeX>\n'
+            'Risultato: <risultato o soluzione>\n'
+            'Passaggi:\n<passaggi brevi e numerati>',
+        png: png,
+      );
+    });
+    if (out == null || out.isEmpty || !mounted) return;
+    final res = await showTextResult(context,
+        title: 'Matematica', text: out, actions: {'insert': 'Inserisci sotto'});
+    if (res == null || !mounted) return;
+    final w = math.max(220.0, b.width).clamp(60.0, page.w - b.left - 8);
+    final tp = TextPainter(
+      text: TextSpan(text: res.$2, style: const TextStyle(fontSize: 11)),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: w);
+    ctl.addItem(
+        page,
+        PageItem(
+            id: newId(), kind: 'text', x: b.left, y: b.bottom + 8, w: w, h: tp.height + 4,
+            text: res.$2, fontSize: 11, color: 0xFF1F3A8A));
+    _clearSelection();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Video, foto e note vocali: sposta, ridimensiona, riduci a icona
+
+  void _startMediaEdit(PageItem it) {
+    _clearSelection();
+    setState(() {
+      _mediaEdit = it.id;
+      _mediaBefore = ctl.snap(page);
+    });
+  }
+
+  void _endMediaEdit() {
+    final before = _mediaBefore;
+    setState(() {
+      _mediaEdit = null;
+      _mediaBefore = null;
+    });
+    if (before != null) ctl.commit(page, before);
+  }
+
+  PageItem? get _editingMedia =>
+      _mediaEdit == null ? null : page.items.where((i) => i.id == _mediaEdit).firstOrNull;
+
+  void _mediaUpdate(PageItem it, {Offset delta = Offset.zero, double scale = 1}) {
+    final k = widget.displayWidth / page.w;
+    final d = delta / (k * widget.zoom);
+    var w = it.w * scale, h = it.h * scale;
+    final minW = it.kind == 'audio' ? 90.0 : 30.0;
+    if (w < minW) {
+      h *= minW / w;
+      w = minW;
+    }
+    if (w > page.w) {
+      h *= page.w / w;
+      w = page.w;
+    }
+    final cx = it.x + it.w / 2 + d.dx, cy = it.y + it.h / 2 + d.dy;
+    it
+      ..w = w
+      ..h = h
+      ..x = (cx - w / 2).clamp(-w * 0.5, page.w - w * 0.5)
+      ..y = (cy - h / 2).clamp(-h * 0.5, page.h - h * 0.5);
+    ctl.preview(page);
+    setState(() {});
+  }
+
+  void _toggleCompact(PageItem it) {
+    if (it.compact) {
+      final m = RegExp(r'icon:([\d.]+)x([\d.]+)').firstMatch(it.text);
+      final w = double.tryParse(m?.group(1) ?? '') ?? 240, h = double.tryParse(m?.group(2) ?? '') ?? 135;
+      final cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+      it
+        ..text = ''
+        ..w = w
+        ..h = h
+        ..x = cx - w / 2
+        ..y = cy - h / 2;
+    } else {
+      it
+        ..text = 'icon:${it.w.toStringAsFixed(1)}x${it.h.toStringAsFixed(1)}'
+        ..x = it.x + it.w / 2 - 18
+        ..y = it.y + it.h / 2 - 18
+        ..w = 36
+        ..h = 36;
+    }
+    ctl.preview(page);
+    setState(() {});
+  }
+
+  Widget _mediaEditor(PageItem it, double k) {
+    final cs = Theme.of(context).colorScheme;
+    final r = Rect.fromLTWH(it.x * k, it.y * k, it.w * k, it.h * k);
+    final handle = 30 / widget.zoom;
+    return Positioned.fill(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fromRect(
+            rect: r,
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                EagerScaleRecognizer: GestureRecognizerFactoryWithHandlers<EagerScaleRecognizer>(
+                  () => EagerScaleRecognizer(),
+                  (g) {
+                    g
+                      ..onStart = (_) => _lastScale = 1
+                      ..onUpdate = (d) {
+                        final sc = d.pointerCount > 1 && !it.compact ? d.scale / _lastScale : 1.0;
+                        _lastScale = d.scale;
+                        _mediaUpdate(it, delta: d.focalPointDelta, scale: sc);
+                      };
+                  },
+                ),
+              },
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: cs.primary, width: 2 / widget.zoom),
+                  color: cs.primary.withOpacity(0.06),
+                ),
+              ),
+            ),
+          ),
+          if (!it.compact)
+            Positioned(
+              left: r.right - handle / 2,
+              top: r.bottom - handle / 2,
+              width: handle,
+              height: handle,
+              child: RawGestureDetector(
+                gestures: {
+                  EagerScaleRecognizer: GestureRecognizerFactoryWithHandlers<EagerScaleRecognizer>(
+                    () => EagerScaleRecognizer(),
+                    (g) {
+                      g.onUpdate = (d) {
+                        final grow = (d.focalPointDelta.dx + d.focalPointDelta.dy) / 2;
+                        final f = (it.w * k * widget.zoom + grow) / (it.w * k * widget.zoom);
+                        // ridimensiona tenendo fermo l'angolo in alto a sinistra
+                        final x0 = it.x, y0 = it.y;
+                        _mediaUpdate(it, scale: f);
+                        it
+                          ..x = x0
+                          ..y = y0;
+                      };
+                    },
+                  ),
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2 / widget.zoom),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            left: r.left.clamp(0.0, math.max(0.0, widget.displayWidth - 220 / widget.zoom)),
+            top: math.max(0.0, r.top - 54 / widget.zoom),
+            child: Transform.scale(
+              scale: 1 / widget.zoom,
+              alignment: Alignment.topLeft,
+              child: Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(24),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (it.kind == 'video')
+                      TextButton.icon(
+                        icon: Icon(it.compact ? Icons.crop_landscape_rounded : Icons.play_circle_outline_rounded),
+                        label: Text(it.compact ? 'Anteprima' : 'Solo icona'),
+                        onPressed: () => _toggleCompact(it),
+                      ),
+                    IconButton(
+                      tooltip: 'Elimina',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () {
+                        page.items = page.items.where((i) => i.id != it.id).toList();
+                        _endMediaEdit();
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Fatto',
+                      icon: Icon(Icons.check_rounded, color: cs.primary),
+                      onPressed: _endMediaEdit,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   static bool _inPoly(Offset p, List<Offset> poly) {
@@ -1023,6 +1509,21 @@ class _PageCanvasState extends State<PageCanvas> {
                         ),
                       ),
                     IconButton(
+                      tooltip: 'Scrivi dall\'inizio del foglio',
+                      icon: Icon(Icons.vertical_align_top_rounded,
+                          size: 21, color: ctl.textFlowMode ? cs.primary : null),
+                      onPressed: () {
+                        ctl.textFlowMode = !ctl.textFlowMode;
+                        ctl.settingsChanged();
+                        if (ctl.textFlowMode && !it.id.startsWith('body_')) {
+                          _commitInline();
+                          _textTap(Offset.zero);
+                        } else {
+                          setState(() {});
+                        }
+                      },
+                    ),
+                    IconButton(
                       tooltip: 'Elimina',
                       icon: const Icon(Icons.delete_outline_rounded, size: 20),
                       onPressed: () {
@@ -1115,10 +1616,12 @@ class _PageCanvasState extends State<PageCanvas> {
                   eraserRadiusPx: ctl.eraserSize / 2 / widget.zoom,
                   selection: sel,
                   handleR: 16 / widget.zoom,
+                  laser: _laser,
+                  tape: _tapeLive,
                 ),
               ),
               for (final it in page.items)
-                if (it.kind == 'video' || it.kind == 'audio')
+                if ((it.kind == 'video' || it.kind == 'audio' || it.kind == 'image') && it.id != _mediaEdit)
                   Positioned(
                     left: it.x * k,
                     top: it.y * k,
@@ -1126,9 +1629,19 @@ class _PageCanvasState extends State<PageCanvas> {
                     height: it.h * k,
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
-                      onTap: () => widget.onOpenItem(page, it),
+                      onTap: it.kind == 'image' ? null : () => widget.onOpenItem(page, it),
+                      onLongPress: () => _startMediaEdit(it),
+                    ),
+                  )
+                else if (it.kind == 'tape')
+                  Positioned.fromRect(
+                    rect: Rect.fromLTRB(it.rect.left * k, it.rect.top * k, it.rect.right * k, it.rect.bottom * k),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => _toggleTapeAt(it.rect.center),
                     ),
                   ),
+              if (_editingMedia != null) _mediaEditor(_editingMedia!, k),
               if (_editing != null) _inlineEditor(k),
               if (sel != null)
                 Positioned(
@@ -1156,6 +1669,16 @@ class _PageCanvasState extends State<PageCanvas> {
                               tooltip: 'Colore',
                               icon: const Icon(Icons.palette_outlined),
                               onPressed: _recolorSelection),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Converti in testo',
+                                icon: const Icon(Icons.text_snippet_outlined),
+                                onPressed: _convertSelection),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Matematica: riconosci e risolvi',
+                                icon: const Icon(Icons.functions_rounded),
+                                onPressed: _mathSelection),
                           IconButton(
                               tooltip: 'Deseleziona',
                               icon: const Icon(Icons.close),
@@ -1363,6 +1886,9 @@ class PagePainter extends CustomPainter {
       case 'redact':
         canvas.drawRect(r, Paint()..color = const Color(0xFF000000));
         break;
+      case 'tape':
+        paintTape(canvas, it);
+        break;
       case 'textedit':
         canvas.drawRect(r, Paint()..color = const Color(0xFFFFFFFF));
         final tp2 = TextPainter(
@@ -1387,6 +1913,18 @@ class PagePainter extends CustomPainter {
         }
         break;
       case 'video':
+        if (it.compact) {
+          canvas.drawCircle(r.center, r.width / 2, Paint()..color = const Color(0xFF1B2A4A));
+          canvas.drawCircle(
+              r.center,
+              r.width / 2,
+              Paint()
+                ..color = const Color(0xFFD4B47E)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.5);
+          _playBadge(canvas, r.center, r.width * 0.3);
+          break;
+        }
         final rr = RRect.fromRectAndRadius(r, const Radius.circular(8));
         canvas.drawRRect(rr, Paint()..color = const Color(0xFF1F2328));
         _playBadge(canvas, r.center, math.min(r.width, r.height) * 0.18);
@@ -1457,7 +1995,12 @@ class _LivePainter extends CustomPainter {
     required this.eraserRadiusPx,
     required this.selection,
     required this.handleR,
-  }) : super(repaint: Listenable.merge([live, cursor, lasso, redact]));
+    required this.laser,
+    required this.tape,
+  }) : super(repaint: Listenable.merge([live, cursor, lasso, redact, laser, tape]));
+
+  final ValueNotifier<List<(Offset, int)>> laser;
+  final ValueNotifier<PageItem?> tape;
 
   final ValueNotifier<Rect?> redact;
 
@@ -1481,6 +2024,38 @@ class _LivePainter extends CustomPainter {
       canvas.scale(k);
       InkRenderer.paintStroke(canvas, s);
       canvas.restore();
+    }
+    final tp = tape.value;
+    if (tp != null) {
+      canvas.save();
+      canvas.scale(k);
+      paintTape(canvas, tp);
+      canvas.restore();
+    }
+    final lz = laser.value;
+    if (lz.length > 1) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (var i = 1; i < lz.length; i++) {
+        final a = (1 - (now - lz[i].$2) / 900).clamp(0.0, 1.0);
+        final p0 = lz[i - 1].$1 * k, p1 = lz[i].$1 * k;
+        canvas.drawLine(
+            p0,
+            p1,
+            Paint()
+              ..color = const Color(0xFFFF2D2D).withOpacity(a * 0.45)
+              ..strokeWidth = 12
+              ..strokeCap = StrokeCap.round
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+        canvas.drawLine(
+            p0,
+            p1,
+            Paint()
+              ..color = const Color(0xFFFF5A5A).withOpacity(a)
+              ..strokeWidth = 4
+              ..strokeCap = StrokeCap.round);
+      }
+    } else if (lz.length == 1) {
+      canvas.drawCircle(lz.first.$1 * k, 5, Paint()..color = const Color(0xFFFF3B3B));
     }
     final l = lasso.value;
     if (l.length > 1) {
