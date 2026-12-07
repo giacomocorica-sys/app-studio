@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -92,7 +93,8 @@ class _DocScreenState extends State<DocScreen> {
     await _saveNow();
     final safe = _nb!.title.replaceAll(RegExp(r'[^A-Za-z0-9 _\-àèéìòù]'), '').trim();
     final out = '${(await getTemporaryDirectory()).path}/${safe.isEmpty ? 'Documento' : safe}.docx';
-    await WordDoc.write(_c!.document.toDelta().toJson(), _dir, out);
+    await WordDoc.write(_c!.document.toDelta().toJson(), _dir, out,
+        header: _nb!.docHeader, footer: _nb!.docFooter);
     return out;
   }
 
@@ -154,6 +156,44 @@ class _DocScreenState extends State<DocScreen> {
     }
   }
 
+  Future<void> _insertTable() async {
+    var rows = 3, cols = 3;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Nuova tabella'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const Expanded(child: Text('Righe')),
+              IconButton(onPressed: () => setS(() => rows = (rows - 1).clamp(1, 50)), icon: const Icon(Icons.remove)),
+              Text('$rows'),
+              IconButton(onPressed: () => setS(() => rows = (rows + 1).clamp(1, 50)), icon: const Icon(Icons.add)),
+            ]),
+            Row(children: [
+              const Expanded(child: Text('Colonne')),
+              IconButton(onPressed: () => setS(() => cols = (cols - 1).clamp(1, 10)), icon: const Icon(Icons.remove)),
+              Text('$cols'),
+              IconButton(onPressed: () => setS(() => cols = (cols + 1).clamp(1, 10)), icon: const Icon(Icons.add)),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Inserisci')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final data = jsonEncode({
+      'rows': List.generate(rows, (_) => List.filled(cols, '')),
+      'header': true,
+    });
+    final c = _c!;
+    final i = c.selection.baseOffset < 0 ? c.document.length - 1 : c.selection.baseOffset;
+    c.replaceText(i, 0, BlockEmbed.custom(CustomBlockEmbed('table', data)), TextSelection.collapsed(offset: i + 1));
+  }
+
   Future<void> _insertImage(ImageSource src) async {
     final x = await ImagePicker().pickImage(source: src, maxWidth: 2000, imageQuality: 88);
     if (x == null) return;
@@ -195,6 +235,11 @@ class _DocScreenState extends State<DocScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Inserisci tabella',
+            icon: const Icon(Icons.table_chart_outlined),
+            onPressed: _insertTable,
+          ),
           IconButton(
             tooltip: 'Inserisci immagine',
             icon: const Icon(Icons.add_photo_alternate_outlined),
@@ -282,14 +327,41 @@ class _DocScreenState extends State<DocScreen> {
                           textTheme: Theme.of(context).textTheme.apply(
                               bodyColor: const Color(0xFF1A1F2B), displayColor: const Color(0xFF1A1F2B)),
                         ),
-                        child: QuillEditor.basic(
-                          controller: c,
-                          configurations: QuillEditorConfigurations(
-                            placeholder: 'Inizia a scrivere…',
-                            scrollable: false,
-                            expands: false,
-                            embedBuilders: [_ImageEmbed(_dir)],
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _HeaderFooterField(
+                              hint: 'Intestazione (facoltativa)',
+                              value: nb.docHeader,
+                              onChanged: (v) {
+                                nb.docHeader = v;
+                                _dirty = true;
+                                _save?.cancel();
+                                _save = Timer(const Duration(milliseconds: 800), _saveNow);
+                              },
+                            ),
+                            const SizedBox(height: 18),
+                            QuillEditor.basic(
+                              controller: c,
+                              configurations: QuillEditorConfigurations(
+                                placeholder: 'Inizia a scrivere…',
+                                scrollable: false,
+                                expands: false,
+                                embedBuilders: [_ImageEmbed(_dir), _TableEmbed()],
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            _HeaderFooterField(
+                              hint: 'Piè di pagina (facoltativo)',
+                              value: nb.docFooter,
+                              onChanged: (v) {
+                                nb.docFooter = v;
+                                _dirty = true;
+                                _save?.cancel();
+                                _save = Timer(const Duration(milliseconds: 800), _saveNow);
+                              },
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -324,6 +396,27 @@ class _ImageEmbed extends EmbedBuilder {
   ) {
     final name = '${node.value.data}';
     final f = File(name.contains('/') ? name : '$dir/$name');
+    final ext = name.split('.').last.toLowerCase();
+    if (['emf', 'wmf', 'svg', 'tif', 'tiff'].contains(ext)) {
+      // Formato non visualizzabile: resta nel documento e torna intatto nell'esportazione Word.
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF3F1EC),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xFFDDD6C8)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.image_outlined, color: Color(0xFF6B6F78)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Immagine ${ext.toUpperCase()} conservata (visibile in Word dopo l\'esportazione)',
+                style: const TextStyle(color: Color(0xFF6B6F78))),
+          ),
+        ]),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ClipRRect(
@@ -336,6 +429,237 @@ class _ImageEmbed extends EmbedBuilder {
                 alignment: Alignment.center,
                 child: const Icon(Icons.image_outlined),
               ),
+      ),
+    );
+  }
+}
+
+
+class _HeaderFooterField extends StatelessWidget {
+  const _HeaderFooterField({required this.hint, required this.value, required this.onChanged});
+  final String hint;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      initialValue: value,
+      maxLines: null,
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 12, color: Color(0xFF6B6F78)),
+      decoration: InputDecoration(
+        isDense: true,
+        filled: false,
+        hintText: hint,
+        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFFB9B3A8)),
+        border: InputBorder.none,
+        enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEDE8DF))),
+        focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF2B579A))),
+      ),
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Tabella nel documento: si vede come in Word, si tocca per modificarla.
+class _TableEmbed extends EmbedBuilder {
+  @override
+  String get key => 'table';
+
+  @override
+  Widget build(
+    BuildContext context,
+    QuillController controller,
+    Embed node,
+    bool readOnly,
+    bool inline,
+    TextStyle textStyle,
+  ) {
+    Map<String, dynamic> t;
+    try {
+      t = jsonDecode('${node.value.data}') as Map<String, dynamic>;
+    } catch (_) {
+      t = {'rows': <dynamic>[]};
+    }
+    final rows = ((t['rows'] as List?) ?? []).map((r) => (r as List).map((x) => '$x').toList()).toList();
+    final hdr = t['header'] == true;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: GestureDetector(
+        onTap: readOnly
+            ? null
+            : () async {
+                final res = await Navigator.of(context).push<Map<String, dynamic>>(
+                  MaterialPageRoute(builder: (_) => _TableEditor(rows: rows, header: hdr)),
+                );
+                if (res == null) return;
+                final offset = node.documentOffset;
+                if (res['delete'] == true) {
+                  controller.replaceText(offset, 1, '', TextSelection.collapsed(offset: offset));
+                } else {
+                  controller.replaceText(offset, 1, BlockEmbed.custom(CustomBlockEmbed('table', jsonEncode(res))),
+                      TextSelection.collapsed(offset: offset + 1));
+                }
+              },
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Table(
+            defaultColumnWidth: const IntrinsicColumnWidth(),
+            border: TableBorder.all(color: const Color(0xFFB8B2A7), width: 0.8),
+            children: [
+              for (var r = 0; r < rows.length; r++)
+                TableRow(
+                  decoration: BoxDecoration(color: r == 0 && hdr ? const Color(0xFFEDEDED) : null),
+                  children: [
+                    for (final cell in rows[r])
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 70, maxWidth: 260),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          child: Text(cell,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: const Color(0xFF1A1F2B),
+                                fontWeight: r == 0 && hdr ? FontWeight.w700 : FontWeight.w400,
+                              )),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TableEditor extends StatefulWidget {
+  const _TableEditor({required this.rows, required this.header});
+  final List<List<String>> rows;
+  final bool header;
+
+  @override
+  State<_TableEditor> createState() => _TableEditorState();
+}
+
+class _TableEditorState extends State<_TableEditor> {
+  late List<List<String>> rows = widget.rows.map((r) => List<String>.from(r)).toList();
+  late bool header = widget.header;
+  int _gen = 0;
+
+  int get cols => rows.isEmpty ? 0 : rows.first.length;
+
+  void _addRow() => setState(() {
+        rows.add(List.filled(cols == 0 ? 1 : cols, ''));
+        _gen++;
+      });
+  void _addCol() => setState(() {
+        if (rows.isEmpty) rows.add(['']);
+        for (final r in rows) {
+          r.add('');
+        }
+        _gen++;
+      });
+  void _delRow(int i) => setState(() {
+        if (rows.length > 1) rows.removeAt(i);
+        _gen++;
+      });
+  void _delCol(int i) => setState(() {
+        if (cols > 1) {
+          for (final r in rows) {
+            r.removeAt(i);
+          }
+        }
+        _gen++;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Modifica tabella'),
+        actions: [
+          IconButton(
+            tooltip: 'Elimina tabella',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => Navigator.pop(context, {'delete': true}),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, {'rows': rows, 'header': header}),
+              child: const Text('Fatto'),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              OutlinedButton.icon(onPressed: _addRow, icon: const Icon(Icons.add), label: const Text('Riga')),
+              OutlinedButton.icon(onPressed: _addCol, icon: const Icon(Icons.add), label: const Text('Colonna')),
+              FilterChip(
+                label: const Text('Prima riga come intestazione'),
+                selected: header,
+                onSelected: (v) => setState(() => header = v),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      const SizedBox(width: 40),
+                      for (var c = 0; c < cols; c++)
+                        SizedBox(
+                          width: 160,
+                          child: IconButton(
+                            tooltip: 'Elimina colonna',
+                            icon: const Icon(Icons.remove_circle_outline, size: 18),
+                            onPressed: () => _delCol(c),
+                          ),
+                        ),
+                    ]),
+                    for (var r = 0; r < rows.length; r++)
+                      Row(children: [
+                        SizedBox(
+                          width: 40,
+                          child: IconButton(
+                            tooltip: 'Elimina riga',
+                            icon: const Icon(Icons.remove_circle_outline, size: 18),
+                            onPressed: () => _delRow(r),
+                          ),
+                        ),
+                        for (var c = 0; c < cols; c++)
+                          Container(
+                            width: 160,
+                            margin: const EdgeInsets.all(2),
+                            child: TextFormField(
+                              key: ValueKey('$_gen-$r-$c'),
+                              initialValue: rows[r][c],
+                              maxLines: null,
+                              style: TextStyle(fontWeight: r == 0 && header ? FontWeight.w700 : FontWeight.w400),
+                              decoration: const InputDecoration(isDense: true),
+                              onChanged: (v) => rows[r][c] = v,
+                            ),
+                          ),
+                      ]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

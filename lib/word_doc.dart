@@ -11,7 +11,8 @@ class WordDoc {
   // ---------------------------------------------------------------------------
   // Lettura .docx → Delta
 
-  static Future<List<Map<String, dynamic>>> read(String docxPath, String saveMediaDir) async {
+  /// Restituisce (contenuto, intestazione, piè di pagina).
+  static Future<(List<Map<String, dynamic>>, String, String)> read(String docxPath, String saveMediaDir) async {
     final zip = ZipDecoder().decodeBytes(await File(docxPath).readAsBytes());
     final docFile = zip.findFile('word/document.xml');
     if (docFile == null) throw Exception('Il file non sembra un documento Word valido');
@@ -25,6 +26,16 @@ class WordDoc {
         if (id != null && t != null) rels[id] = t.startsWith('/') ? t.substring(1) : 'word/$t';
       }
     }
+    String partText(String kind) {
+      // Primo file di intestazione/piè di pagina collegato al corpo.
+      final ref = xml.findAllElements('w:${kind}Reference').firstOrNull;
+      final path = ref == null ? null : rels[ref.getAttribute('r:id') ?? ''];
+      final f = path == null ? null : zip.findFile(path);
+      if (f == null) return '';
+      final x = XmlDocument.parse(utf8.decode(f.content as List<int>, allowMalformed: true));
+      return x.findAllElements('w:p').map((p) => p.findAllElements('w:t').map((t) => t.innerText).join()).where((t) => t.trim().isNotEmpty).join('\n');
+    }
+    final header = partText('header'), footer = partText('footer');
     final numFmt = _numberingFormats(zip);
     final ops = <Map<String, dynamic>>[];
     var imgN = 0;
@@ -51,7 +62,14 @@ class WordDoc {
       if (jc == 'right' || jc == 'end') block['align'] = 'right';
       if (jc == 'both') block['align'] = 'justify';
 
-      for (final r in p.findAllElements('w:r')) {
+      bool nested(XmlElement e) {
+        for (XmlNode? a = e.parent; a != null && a != p; a = a.parent) {
+          if (a is XmlElement && (a.name.qualified == 'w:txbxContent' || a.name.qualified == 'mc:Fallback')) return true;
+        }
+        return false;
+      }
+
+      for (final r in p.findAllElements('w:r').where((r) => !nested(r))) {
         final rPr = r.getElement('w:rPr');
         final a = <String, dynamic>{};
         bool on(String tag) {
@@ -93,7 +111,7 @@ class WordDoc {
               final f = path == null ? null : zip.findFile(path);
               if (f != null) {
                 final ext = path!.split('.').last.toLowerCase();
-                if (['png', 'jpg', 'jpeg', 'gif', 'webp'].contains(ext)) {
+                if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'emf', 'wmf', 'svg', 'bmp', 'tif', 'tiff'].contains(ext)) {
                   final name = 'img_doc_${DateTime.now().microsecondsSinceEpoch}_${imgN++}.$ext';
                   await File('$saveMediaDir/$name').writeAsBytes(f.content as List<int>);
                   ops.add({'insert': '\n'});
@@ -108,6 +126,13 @@ class WordDoc {
         }
       }
       ops.add({'insert': '\n', if (block.isNotEmpty) 'attributes': block});
+      // Caselle di testo: il loro contenuto diventa paragrafi normali.
+      final boxes = p.findAllElements('w:txbxContent').where((b) => !nested(b)).toList();
+      for (final b in boxes) {
+        for (final bp in b.findElements('w:p')) {
+          await paragraph(bp);
+        }
+      }
     }
 
     final body = xml.findAllElements('w:body').first;
@@ -115,19 +140,44 @@ class WordDoc {
       if (node.name.qualified == 'w:p') {
         await paragraph(node);
       } else if (node.name.qualified == 'w:tbl') {
-        // Tabelle: una riga per riga della tabella, celle separate da tabulazioni.
-        for (final tr in node.findElements('w:tr')) {
-          final cells = tr.findElements('w:tc').map((tc) => tc.findAllElements('w:t').map((t) => t.innerText).join()).toList();
-          ops.add({'insert': cells.join('\t')});
-          ops.add({'insert': '\n'});
-        }
+        ops.add({
+          'insert': {'custom': jsonEncode({'table': jsonEncode(tableFromXml(node))})}
+        });
         ops.add({'insert': '\n'});
       }
     }
     if (ops.isEmpty || !(ops.last['insert'] is String && (ops.last['insert'] as String).endsWith('\n'))) {
       ops.add({'insert': '\n'});
     }
-    return ops;
+    return (ops, header, footer);
+  }
+
+  /// Tabella Word → {rows: [[testo cella]], header: bool}
+  static Map<String, dynamic> tableFromXml(XmlElement tbl) {
+    final rows = <List<String>>[];
+    for (final tr in tbl.findElements('w:tr')) {
+      final row = <String>[];
+      for (final tc in tr.findElements('w:tc')) {
+        final text = tc
+            .findElements('w:p')
+            .map((p) => p.findAllElements('w:t').map((t) => t.innerText).join())
+            .join('\n');
+        final span = int.tryParse(tc.getElement('w:tcPr')?.getElement('w:gridSpan')?.getAttribute('w:val') ?? '1') ?? 1;
+        row.add(text);
+        for (var k = 1; k < span; k++) {
+          row.add('');
+        }
+      }
+      rows.add(row);
+    }
+    final cols = rows.fold<int>(0, (a, r) => r.length > a ? r.length : a);
+    for (final r in rows) {
+      while (r.length < cols) {
+        r.add('');
+      }
+    }
+    final firstBold = tbl.findElements('w:tr').firstOrNull?.findAllElements('w:b').isNotEmpty ?? false;
+    return {'rows': rows, 'header': firstBold};
   }
 
   static Map<String, String> _numberingFormats(Archive zip) {
@@ -152,7 +202,8 @@ class WordDoc {
   // ---------------------------------------------------------------------------
   // Scrittura Delta → .docx
 
-  static Future<void> write(List<dynamic> ops, String mediaDir, String outPath) async {
+  static Future<void> write(List<dynamic> ops, String mediaDir, String outPath,
+      {String header = '', String footer = ''}) async {
     final body = StringBuffer();
     final rels = StringBuffer();
     final media = <String, List<int>>{};
@@ -213,6 +264,35 @@ class WordDoc {
       final op = Map<String, dynamic>.from(raw as Map);
       final ins = op['insert'];
       final attrs = op['attributes'] == null ? null : Map<String, dynamic>.from(op['attributes'] as Map);
+      if (ins is Map && ins['custom'] != null) {
+        try {
+          final c = jsonDecode('${ins['custom']}') as Map;
+          if (c['table'] != null) {
+            if (runs.isNotEmpty) endParagraph(null);
+            final t = jsonDecode('${c['table']}') as Map;
+            final rows = ((t['rows'] as List?) ?? []).map((r) => (r as List).map((x) => '$x').toList()).toList();
+            final hdr = t['header'] == true;
+            final cols = rows.isEmpty ? 0 : rows.first.length;
+            final w = cols == 0 ? 0 : 9638 ~/ cols;
+            body.write('<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/>'
+                '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="999999"/><w:left w:val="single" w:sz="4" w:color="999999"/>'
+                '<w:bottom w:val="single" w:sz="4" w:color="999999"/><w:right w:val="single" w:sz="4" w:color="999999"/>'
+                '<w:insideH w:val="single" w:sz="4" w:color="999999"/><w:insideV w:val="single" w:sz="4" w:color="999999"/></w:tblBorders>'
+                '</w:tblPr><w:tblGrid>${List.filled(cols, '<w:gridCol w:w="$w"/>').join()}</w:tblGrid>');
+            for (var ri = 0; ri < rows.length; ri++) {
+              body.write('<w:tr>');
+              for (final cell in rows[ri]) {
+                final paras = cell.split('\n').map((line) =>
+                    '<w:p><w:r>${ri == 0 && hdr ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${esc(line)}</w:t></w:r></w:p>').join();
+                body.write('<w:tc><w:tcPr><w:tcW w:w="$w" w:type="dxa"/>${ri == 0 && hdr ? '<w:shd w:val="clear" w:color="auto" w:fill="EDEDED"/>' : ''}</w:tcPr>$paras</w:tc>');
+              }
+              body.write('</w:tr>');
+            }
+            body.write('</w:tbl>');
+          }
+        } catch (_) {}
+        continue;
+      }
       if (ins is Map && ins['image'] != null) {
         final name = '${ins['image']}';
         final f = File('$mediaDir/$name');
@@ -253,7 +333,10 @@ class WordDoc {
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
         'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
     final documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document $ns><w:body>$body<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:document $ns><w:body>$body<w:sectPr>'
+        '${header.isNotEmpty ? '<w:headerReference w:type="default" r:id="rIdH1"/>' : ''}'
+        '${footer.isNotEmpty ? '<w:footerReference w:type="default" r:id="rIdF1"/>' : ''}'
+        '<w:pgSz w:w="11906" w:h="16838"/>'
         '<w:pgMar w:top="1417" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
 
     String heading(int n, int size) =>
@@ -281,14 +364,24 @@ class WordDoc {
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
+        '${header.isNotEmpty ? '<Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}'
+        '${footer.isNotEmpty ? '<Relationship Id="rIdF1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}'
         '$rels</Relationships>';
-    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    String hf(String tag, String text) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:$tag xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '${text.split('\n').map((l) => '<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="666666"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${esc(l)}</w:t></w:r></w:p>').join()}'
+        '</w:$tag>';
+    final contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>'
         '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/>'
-        '<Default Extension="webp" ContentType="image/webp"/>'
+        '<Default Extension="webp" ContentType="image/webp"/><Default Extension="emf" ContentType="image/x-emf"/>'
+        '<Default Extension="wmf" ContentType="image/x-wmf"/><Default Extension="svg" ContentType="image/svg+xml"/>'
+        '<Default Extension="bmp" ContentType="image/bmp"/><Default Extension="tif" ContentType="image/tiff"/><Default Extension="tiff" ContentType="image/tiff"/>'
+        '${header.isNotEmpty ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}'
+        '${footer.isNotEmpty ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}'
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
         '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
         '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
@@ -306,6 +399,8 @@ class WordDoc {
     add('word/styles.xml', utf8.encode(stylesXml));
     add('word/numbering.xml', utf8.encode(numberingXml));
     add('word/_rels/document.xml.rels', utf8.encode(docRels));
+    if (header.isNotEmpty) add('word/header1.xml', utf8.encode(hf('hdr', header)));
+    if (footer.isNotEmpty) add('word/footer1.xml', utf8.encode(hf('ftr', footer)));
     media.forEach(add);
     final bytes = ZipEncoder().encode(arc)!;
     await File(outPath).writeAsBytes(bytes, flush: true);

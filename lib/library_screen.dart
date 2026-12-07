@@ -77,8 +77,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final id = newId();
         final dir = await Storage.instance.dirOf(id);
         await dir.create(recursive: true);
-        final ops = await WordDoc.read(path, dir.path);
-        final nb = await Storage.instance.createDoc(name, ops, folder: _folderId, id: id, sourceDocx: path);
+        final (ops, header, footer) = await WordDoc.read(path, dir.path);
+        final nb = await Storage.instance.createDoc(name, ops,
+            folder: _folderId, id: id, sourceDocx: path, header: header, footer: footer);
         if (!mounted) return;
         setState(() => _busy = false);
         await _open(nb.id);

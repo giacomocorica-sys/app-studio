@@ -468,7 +468,13 @@ class Notebook {
     this.folder = '',
     this.cover = 0xFF233D9C,
     this.kind = 'notebook',
+    this.docHeader = '',
+    this.docFooter = '',
   });
+
+  /// Intestazione e piè di pagina dei documenti Word.
+  String docHeader;
+  String docFooter;
 
   final String id;
   String title;
@@ -492,6 +498,8 @@ class Notebook {
         'folder': folder,
         'cover': cover,
         'kind': kind,
+        'dh': docHeader,
+        'df': docFooter,
         'pages': pages.map((p) => p.toJson()).toList(),
         'v': 1,
       };
@@ -505,6 +513,8 @@ class Notebook {
         folder: j['folder'] as String? ?? '',
         cover: (j['cover'] as num?)?.toInt() ?? 0xFF233D9C,
         kind: j['kind'] as String? ?? 'notebook',
+        docHeader: j['dh'] as String? ?? '',
+        docFooter: j['df'] as String? ?? '',
         pages: ((j['pages'] as List?) ?? [])
             .map((e) => PageModel.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

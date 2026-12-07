@@ -232,7 +232,7 @@ class Storage {
   // Documenti Word modificabili (contenuto in formato Delta)
 
   Future<Notebook> createDoc(String title, List<dynamic> ops,
-      {String folder = '', String? id, String? sourceDocx}) async {
+      {String folder = '', String? id, String? sourceDocx, String header = '', String footer = ''}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final nb = Notebook(
       id: id ?? newId(),
@@ -244,6 +244,8 @@ class Storage {
       folder: folder,
       cover: 0xFF2B579A,
       kind: 'doc',
+      docHeader: header,
+      docFooter: footer,
     );
     final dir = await dirOf(nb.id);
     await dir.create(recursive: true);
