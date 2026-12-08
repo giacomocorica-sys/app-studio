@@ -5,4 +5,5 @@
   <string name="sc_ce">Cerca</string>
   <string name="sc_ai">Assistente</string>
   <string name="sc_fa">Farmaci</string>
+  <string name="w_desc">Emergenze, farmaci, ricerca e assistente</string>
 </resources>

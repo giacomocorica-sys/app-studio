@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:background="@drawable/w_bg" android:padding="6dp">
+  <TextView android:id="@+id/w_em" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+      android:gravity="center" android:text="Emergenze" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp"
+      android:background="@drawable/w_red" android:layout_margin="3dp"/>
+  <TextView android:id="@+id/w_fa" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+      android:gravity="center" android:text="Farmaci" android:textColor="#111111" android:textStyle="bold" android:textSize="13sp"
+      android:background="@drawable/w_yel" android:layout_margin="3dp"/>
+  <TextView android:id="@+id/w_ce" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+      android:gravity="center" android:text="Cerca" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp"
+      android:background="@drawable/w_btn" android:layout_margin="3dp"/>
+  <TextView android:id="@+id/w_ai" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+      android:gravity="center" android:text="Assistente" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp"
+      android:background="@drawable/w_btn" android:layout_margin="3dp"/>
+</LinearLayout>

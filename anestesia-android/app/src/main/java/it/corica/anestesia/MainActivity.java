@@ -364,6 +364,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void remind(int id, double at, String title, String text) {
+            Reminders.channel(MainActivity.this);
+            Reminders.add(MainActivity.this, id, (long) at, title, text);
+        }
+
+        @JavascriptInterface
+        public void cancelRemind(int id) { Reminders.cancel(MainActivity.this, id); }
+
+        @JavascriptInterface
         public void reload() { runOnUiThread(() -> { reloadPage(); toast("Contenuti aggiornati"); }); }
     }
 }
