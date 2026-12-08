@@ -57,6 +57,8 @@ public class MainActivity extends Activity {
     static MainActivity live;
     private android.speech.tts.TextToSpeech tts;
     private boolean ttsOk;
+    private android.speech.SpeechRecognizer sr;
+    private static final int RQ_MIC = 16;
     AppUpdate updater;
     private SharedPreferences prefs;
     private long pausedAt = 0;
@@ -252,9 +254,60 @@ public class MainActivity extends Activity {
         pausedAt = System.currentTimeMillis();
     }
 
+    /** Ascolto in background, senza la finestra di Google: il risultato va a onVoice, il silenzio a onVoiceNone. */
+    private void listenBg() {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, RQ_MIC);
+            return;
+        }
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { js("window.onVoiceEnd&&onVoiceEnd()"); toast("Riconoscimento vocale non disponibile"); return; }
+        if (sr == null) {
+            sr = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            sr.setRecognitionListener(new android.speech.RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) { js("window.onListening&&onListening(true)"); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { js("window.onListening&&onListening(false)"); }
+                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onEvent(int t, Bundle b) { }
+                @Override public void onResults(Bundle b) {
+                    ArrayList<String> r = b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (r != null && !r.isEmpty()) js("window.onVoice&&onVoice(" + JSONObject.quote(r.get(0)) + ")");
+                    else js("window.onVoiceNone&&onVoiceNone()");
+                }
+                @Override public void onError(int e) {
+                    js("window.onListening&&onListening(false)");
+                    if (e == android.speech.SpeechRecognizer.ERROR_NO_MATCH || e == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        js("window.onVoiceNone&&onVoiceNone()");
+                    else if (e == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == android.speech.SpeechRecognizer.ERROR_CLIENT)
+                        web.postDelayed(() -> js("window.onVoiceNone&&onVoiceNone()"), 400);
+                    else { js("window.onVoiceEnd&&onVoiceEnd()"); if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) toast("Serve il permesso del microfono"); else if (e == android.speech.SpeechRecognizer.ERROR_NETWORK || e == android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT) toast("Riconoscimento vocale: serve internet o la lingua italiana offline"); }
+                }
+            });
+        }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        try { sr.cancel(); sr.startListening(i); } catch (Exception e) { js("window.onVoiceEnd&&onVoiceEnd()"); }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int rq, String[] p, int[] g) {
+        super.onRequestPermissionsResult(rq, p, g);
+        if (rq == RQ_MIC) {
+            if (g.length > 0 && g[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) listenBg();
+            else { js("window.onVoiceEnd&&onVoiceEnd()"); toast("Senza il microfono la voce non può funzionare"); }
+        }
+    }
+
     @Override
     protected void onDestroy() {
         if (live == this) live = null;
+        if (sr != null) sr.destroy();
         if (tts != null) tts.shutdown();
         super.onDestroy();
     }
@@ -493,6 +546,12 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void speak(String text) { runOnUiThread(() -> say(text)); }
+
+        @JavascriptInterface
+        public void listen() { runOnUiThread(MainActivity.this::listenBg); }
+
+        @JavascriptInterface
+        public void stopListen() { runOnUiThread(() -> { if (sr != null) sr.cancel(); if (tts != null) tts.stop(); }); }
 
         /** Checklist delle emergenze e loro stato verso l'orologio. */
         @JavascriptInterface
