@@ -29,6 +29,8 @@ public class MainActivity extends Activity {
     private boolean fineArmed = false;
     private boolean wasOn = false;
     private Boolean roscUi = null;
+    private TextView bUpd, tUpd;
+    private String updUi = null;
 
     private final Runnable loop = new Runnable() {
         @Override public void run() { render(); h.postDelayed(this, 250); }
@@ -70,6 +72,13 @@ public class MainActivity extends Activity {
         idle.addView(tUltimo, Ui.wide(this, 10));
         tPaz = Ui.text(this, "", 13, Ui.TENUE, false);
         idle.addView(tPaz, Ui.wide(this, 6));
+        bUpd = Ui.button(this, "Aggiornamenti", Ui.GRIGIO, Ui.TESTO, v -> {
+            if (Update.disponibile != null) Update.install(this, this::render);
+            else Update.check(this, false, this::render);
+        });
+        idle.addView(bUpd, Ui.wide(this, 6));
+        tUpd = Ui.text(this, "", 12, Ui.GIALLO, false);
+        idle.addView(tUpd, Ui.wide(this, 4));
         idle.addView(Ui.text(this, "Vibrazioni: controllo del ritmo ogni 2 min = 3 lunghe; adrenalina dopo 3 min = 4 brevi.",
                 12, Ui.TENUE, false), Ui.wide(this, 10));
         col.addView(idle, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -247,6 +256,14 @@ public class MainActivity extends Activity {
                     + ("ricevuto".equals(st) ? "ricevuto dal telefono ✓" : "inviato".equals(st) ? "in arrivo al telefono" : "da inviare"));
         }
         tPaz.setText(Sync.pazienteBreve(this));
+        String u = (Update.disponibile != null ? "1" : "0") + Update.stato;
+        if (!u.equals(updUi)) {
+            updUi = u;
+            bUpd.setText(Update.disponibile != null ? "Installa aggiornamento" : "Aggiornamenti · v" + Update.myName(this));
+            bUpd.setBackground(Ui.round(Update.disponibile != null ? Ui.VERDE : Ui.GRIGIO, Ui.dp(this, 26)));
+            tUpd.setText(Update.stato);
+            tUpd.setVisibility(Update.stato.isEmpty() ? View.GONE : View.VISIBLE);
+        }
     }
 
     @Override
@@ -254,6 +271,8 @@ public class MainActivity extends Activity {
         super.onResume();
         h.post(loop);
         sv.requestFocus();
+        // Controllo silenzioso degli aggiornamenti, mai durante un arresto.
+        if (!Rcp.get(this).on) Update.check(this, true, null);
     }
 
     @Override
