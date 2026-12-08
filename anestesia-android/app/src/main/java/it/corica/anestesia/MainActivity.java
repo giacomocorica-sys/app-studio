@@ -35,8 +35,9 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START = "https://" + HOST + "/app/index.html";
+    // API dei contenuti di GitHub: risponde con il file aggiornato, senza la cache di 5 minuti di raw.githubusercontent.
     static final String PAGE_URL =
-            "https://raw.githubusercontent.com/giacomocorica-sys/maple-english/main/anestesia/index.html";
+            "https://api.github.com/repos/giacomocorica-sys/maple-english/contents/anestesia/index.html";
     private static final String MARK = "Calcolatore anestesia";
 
     WebView web;
@@ -144,12 +145,14 @@ public class MainActivity extends Activity {
                 c.setReadTimeout(20000);
                 c.setUseCaches(false);
                 c.setRequestProperty("Cache-Control", "no-cache");
+                c.setRequestProperty("Accept", "application/vnd.github.raw");
                 if (c.getResponseCode() != 200) throw new Exception();
                 byte[] data = readAll(c.getInputStream());
                 c.disconnect();
                 String html = new String(data, StandardCharsets.UTF_8);
                 if (data.length < 10_000 || !html.contains(MARK) || !html.contains("</html>")) throw new Exception();
-                if (java.util.Arrays.equals(data, currentPage())) {
+                String cur = new String(currentPage(), StandardCharsets.UTF_8);
+                if (pageVersion(html).equals(pageVersion(cur)) || java.util.Arrays.equals(data, currentPage())) {
                     if (manual) toast("Contenuti già aggiornati");
                     return;
                 }
@@ -159,7 +162,7 @@ public class MainActivity extends Activity {
                 try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(data); }
                 if (!tmp.renameTo(f)) throw new Exception();
                 runOnUiThread(() -> {
-                    if (manual) web.reload();
+                    if (manual) reloadPage();
                     else web.evaluateJavascript("window.appUpdateReady&&appUpdateReady()", null);
                 });
                 if (manual) toast("Contenuti aggiornati");
@@ -167,6 +170,18 @@ public class MainActivity extends Activity {
                 if (manual) toast("Non riesco a scaricare gli aggiornamenti: serve internet");
             }
         }).start();
+    }
+
+    /** Numero di versione dei contenuti scritto nella pagina (const PAGE='...'). */
+    static String pageVersion(String html) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("const PAGE='([^']*)'").matcher(html);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** Ricarica forzata dalla copia salvata, senza cache della WebView. */
+    void reloadPage() {
+        web.clearCache(false);
+        web.loadUrl(START + "?v=" + System.currentTimeMillis());
     }
 
     private void toast(String m) { runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_SHORT).show()); }
@@ -196,6 +211,6 @@ public class MainActivity extends Activity {
         public void checkUpdate() { fetchPage(true); runOnUiThread(() -> updater.check(false)); }
 
         @JavascriptInterface
-        public void reload() { runOnUiThread(() -> web.reload()); }
+        public void reload() { runOnUiThread(() -> { reloadPage(); toast("Contenuti aggiornati"); }); }
     }
 }
