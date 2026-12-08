@@ -273,4 +273,11 @@ public class Bridge {
 
     @JavascriptInterface
     public String widgetInstalled() { try { return Widgets.installed(a); } catch (Exception e) { return ""; } }
+
+    // ---------- sincronizzazione tra dispositivi ----------
+    @JavascriptInterface public String syncInfo() { return a.sync.info(); }
+    @JavascriptInterface public void syncSignIn() { a.sync.signIn(); }
+    @JavascriptInterface public void syncSignOut() { a.runOnUiThread(() -> a.sync.signOut()); }
+    @JavascriptInterface public void syncNow() { a.sync.syncNow(); }
+    @JavascriptInterface public void syncChanged(String json) { a.runOnUiThread(() -> a.sync.changed(json)); }
 }

@@ -22,6 +22,8 @@ jobs:
       - name: Compila
         env: { SERVUS_BUILD: '${{ github.run_number }}' }
         run: |
+          export OAUTH_DESKTOP_SECRET=$(grep -oP "desktopSecret = '\\K[^']+" lib/sync.dart)
+          test -n "$OAUTH_DESKTOP_SECRET"
           cd servus-android
           gradle assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../Servus-Deutsch-${{ github.run_number }}.apk

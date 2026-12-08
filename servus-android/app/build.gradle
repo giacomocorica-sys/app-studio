@@ -7,6 +7,7 @@ android {
         minSdk 24
         targetSdk 29
         versionCode 100 + Integer.parseInt(System.getenv('SERVUS_BUILD') ?: '1')
+        buildConfigField 'String', 'OAUTH_DESKTOP_SECRET', '"' + (System.getenv('OAUTH_DESKTOP_SECRET') ?: '') + '"'
         versionName '2.2.' + (System.getenv('SERVUS_BUILD') ?: '1')
     }
     signingConfigs {
@@ -16,6 +17,7 @@ android {
         }
     }
     buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
+    buildFeatures { buildConfig true }
     lint { checkReleaseBuilds false; abortOnError false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

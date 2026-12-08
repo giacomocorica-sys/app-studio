@@ -49,6 +49,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     volatile TextToSpeech tts;
     volatile int state = 0; // 0 init, 1 ok, 2 voce mancante, 3 errore
     volatile String pendingAction;
+    Sync sync;
     private SharedPreferences prefs;
     private volatile boolean updatePending = false;
     private long pausedAt = 0;
@@ -122,6 +123,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 return true;
             }
         });
+        sync = new Sync(this);
         web.addJavascriptInterface(new Bridge(this), "AndroidTTS");
         web.loadUrl(START);
 
@@ -248,11 +250,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         super.onPause();
         pausedAt = SystemClock.elapsedRealtime();
         js("window.__widgetSync&&window.__widgetSync(true)");
+        if (sync != null) sync.onStop();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (sync != null) sync.onStart();
         if (pausedAt > 0 && SystemClock.elapsedRealtime() - pausedAt > 10 * 60_000L) {
             if (updatePending) { updatePending = false; web.reload(); }
             checkUpdate();
