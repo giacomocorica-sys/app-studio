@@ -164,7 +164,8 @@ public class MainActivity extends Activity {
         if (isOrologio(i)) WearPhone.show(this, true);
     }
 
-    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14;
+    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14, RQ_PDF = 15;
+    private String pdfKey = "";
     private String pendingSave;
 
     private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
@@ -188,9 +189,38 @@ public class MainActivity extends Activity {
                 String t = new String(readAll(in), StandardCharsets.UTF_8);
                 js("window.onBackupLoaded&&onBackupLoaded(" + JSONObject.quote(t) + ")");
             } catch (Exception e) { toast("File non leggibile"); }
+        } else if (rq == RQ_PDF) {
+            org.json.JSONArray out = new org.json.JSONArray();
+            if (res == RESULT_OK && data != null) {
+                ArrayList<Uri> uris = new ArrayList<>();
+                if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+                else if (data.getData() != null) uris.add(data.getData());
+                File dir = new File(getFilesDir(), "pdf"); dir.mkdirs();
+                for (Uri u : uris) {
+                    try {
+                        String name = displayName(u);
+                        String safe = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+                        if (!safe.toLowerCase().endsWith(".pdf")) safe += ".pdf";
+                        File f = new File(dir, safe);
+                        try (InputStream in = getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(f)) {
+                            byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                        }
+                        out.put(new JSONObject().put("name", name).put("file", safe).put("size", f.length()));
+                    } catch (Exception e) { toast("Un PDF non è stato copiato"); }
+                }
+            }
+            js("window.onPdfs&&onPdfs(" + JSONObject.quote(pdfKey) + "," + out + ")");
         } else if (rq == RQ_AUTH) {
             js("window.onAuth&&onAuth(" + (res == RESULT_OK) + ")");
         }
+    }
+
+    private String displayName(Uri u) {
+        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) { }
+        String l = u.getLastPathSegment();
+        return l == null ? "documento.pdf" : l;
     }
 
     @SuppressWarnings("deprecation")
@@ -391,6 +421,42 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void cancelRemind(int id) { Reminders.cancel(MainActivity.this, id); }
+
+        /** Sceglie uno o più PDF e li copia nella memoria privata dell'app (key vuota = importazione multipla). */
+        @JavascriptInterface
+        public void pickPdf(String key) {
+            pdfKey = key == null ? "" : key;
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf");
+                if (pdfKey.isEmpty()) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try { startActivityForResult(i, RQ_PDF); } catch (Exception e) { toast("Selezione dei file non disponibile"); }
+            });
+        }
+
+        /** Apre un PDF salvato con il lettore PDF del telefono, anche offline. */
+        @JavascriptInterface
+        public void openPdf(String file) {
+            runOnUiThread(() -> {
+                try {
+                    File f = new File(new File(getFilesDir(), "pdf"), new File(file).getName());
+                    if (!f.exists()) { toast("PDF non trovato: allegalo di nuovo"); return; }
+                    Uri u = androidx.core.content.FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", f);
+                    Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Apri il PDF"));
+                } catch (Exception e) { toast("Nessuna app per aprire i PDF"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void deletePdf(String file) { new File(new File(getFilesDir(), "pdf"), new File(file).getName()).delete(); }
+
+        @JavascriptInterface
+        public String listPdfs() {
+            org.json.JSONArray a = new org.json.JSONArray();
+            File[] fs = new File(getFilesDir(), "pdf").listFiles();
+            if (fs != null) for (File f : fs) a.put(f.getName());
+            return a.toString();
+        }
 
         @JavascriptInterface
         public void reload() { runOnUiThread(() -> { reloadPage(); toast("Contenuti aggiornati"); }); }
