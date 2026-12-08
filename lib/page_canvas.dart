@@ -8,6 +8,7 @@ import 'editor_controller.dart';
 import 'ink_renderer.dart';
 import 'media_cache.dart';
 import 'models.dart';
+import 'layers.dart';
 import 'pdf_cache.dart';
 import 'extras.dart';
 import 'office_extras.dart' show WordHelp, ocrWordAt, rowsToSheet;
@@ -34,7 +35,11 @@ class PageCanvas extends StatefulWidget {
     required this.zoom,
     required this.media,
     required this.onOpenItem,
+    this.splitDrag = false,
   });
+
+  /// Schermo diviso: la selezione si può trascinare nell'altro quaderno.
+  final bool splitDrag;
 
   final PageModel page;
   final EditorController controller;
@@ -1476,6 +1481,7 @@ class _PageCanvasState extends State<PageCanvas> {
       opacity: s.opacity,
       pts: pts,
       st: s.st,
+      by: s.by,
     );
   }
 
@@ -1558,7 +1564,8 @@ class _PageCanvasState extends State<PageCanvas> {
                 width: s.width,
                 opacity: s.opacity,
                 pts: s.pts,
-                st: s.st)
+                st: s.st,
+                by: s.by)
             : s
     ];
     page.items = [
@@ -1965,6 +1972,30 @@ class _PageCanvasState extends State<PageCanvas> {
                               tooltip: 'Collega a una pagina',
                               icon: const Icon(Icons.link_rounded),
                               onPressed: _linkSelection),
+                          if (widget.splitDrag && _selBounds != null)
+                            Draggable<InkPayload>(
+                              data: InkPayload(
+                                ctl.notebook.id,
+                                page.strokes.where((s) => _selStrokes.contains(s.id)).toList(),
+                                page.items.where((i) => _selItems.contains(i.id)).toList(),
+                                _selBounds!,
+                              ),
+                              dragAnchorStrategy: pointerDragAnchorStrategy,
+                              feedback: Material(
+                                elevation: 6,
+                                borderRadius: BorderRadius.circular(20),
+                                color: const Color(0xFF2B5FD9),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  child: Text('${_selStrokes.length + _selItems.length} elementi',
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                                ),
+                              ),
+                              child: const Tooltip(
+                                message: 'Trascina nell\'altro quaderno',
+                                child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.open_with_rounded, color: Color(0xFF2B5FD9))),
+                              ),
+                            ),
                           if (_selStrokes.isNotEmpty)
                             IconButton(
                                 tooltip: 'Tabella disegnata a mano → Excel',
@@ -2156,9 +2187,12 @@ class PagePainter extends CustomPainter {
       PaperFeel.paintGrain(canvas, pageRect);
     }
     for (final it in page.items) {
+      if (!Layers.showItem(it)) continue;
       _paintItem(canvas, it, media);
     }
-    for (final st in page.strokes) {
+    for (final st0 in page.strokes) {
+      if (!Layers.showStroke(st0)) continue;
+      final st = Layers.recolor(st0);
       if (playback != null && playback.isFuture(st.st)) {
         // Durante l'ascolto, i tratti non ancora "scritti" appaiono sbiaditi.
         final b = st.bounds();
@@ -2324,7 +2358,10 @@ class PagePainter extends CustomPainter {
       old.page != page ||
       old.version != version ||
       old.visible != visible ||
-      old.wantPx != wantPx;
+      old.wantPx != wantPx ||
+      old._layers != Layers.version.value;
+
+  final int _layers = Layers.version.value;
 }
 
 class _LivePainter extends CustomPainter {

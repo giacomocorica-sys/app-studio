@@ -39,6 +39,7 @@ import 'more_features.dart' show Doubts, QuickCalc, ReadOnlyLink, PenSettings;
 import 'more_features2.dart' show ConceptMap, NotebookToWord, OcrLayer;
 import 'research.dart' show GuidelineReader;
 import 'study_hospital.dart';
+import 'layers.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 
@@ -154,6 +155,7 @@ class _EditorScreenState extends State<EditorScreen> {
       });
       if (Platform.isAndroid && !widget.restricted) _fillCalendar(quiet: true);
       StudyStats.start(nb.id);
+      Layers.version.addListener(_onLayers);
       if (widget.autoRecord) WidgetsBinding.instance.addPostFrameCallback((_) => _startRecording());
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
         if (id != nb.id || !mounted) return;
@@ -194,8 +196,13 @@ class _EditorScreenState extends State<EditorScreen> {
     if (mounted) setState(() {});
   }
 
+  void _onLayers() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    Layers.version.removeListener(_onLayers);
     StudyStats.stop();
     if (_focus) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _tc.removeListener(_onTransform);
@@ -331,6 +338,11 @@ class _EditorScreenState extends State<EditorScreen> {
               icon: const Icon(Icons.bookmark_add_outlined, color: Colors.red),
               onPressed: _voiceBookmark,
             ),
+          IconButton(
+            tooltip: 'Livelli',
+            icon: Icon(Icons.layers_outlined, color: Layers.active ? const Color(0xFFC43E1C) : null),
+            onPressed: () => Layers.show(context, nb, loadNames: nb.isShared ? () async => (await SyncService.instance.members(nb.share)).$2 : null),
+          ),
           if (nb.isShared)
             IconButton(
               tooltip: 'Chat del quaderno',
@@ -509,6 +521,53 @@ class _EditorScreenState extends State<EditorScreen> {
     return all;
   }
 
+  Future<void> _dropPayload(EditorController ctl, DragTargetDetails<InkPayload> d, List<PageModel> pages, List<double> tops, List<double> heights,
+      List<double> widths, double baseW, double left) async {
+    final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final scene = _tc.toScene(box.globalToLocal(d.offset));
+    var i = 0;
+    for (var k = 0; k < tops.length; k++) {
+      if (scene.dy >= tops[k] - _gap / 2) i = k;
+    }
+    final page = pages[i];
+    final pl = widths[i] > baseW ? 12.0 : left;
+    final k = page.w / widths[i];
+    final b = d.data.bounds;
+    var x = (scene.dx - pl) * k - b.width / 2, y = (scene.dy - tops[i]) * k - b.height / 2;
+    x = x.clamp(0, math.max(0, page.w - b.width)).toDouble();
+    y = y.clamp(0, math.max(0, page.h - b.height)).toDouble();
+    final dx = x - b.left, dy = y - b.top;
+    final srcDir = (await Storage.instance.dirOf(d.data.srcNb)).path;
+    final before = ctl.snap(page);
+    final newStrokes = <Stroke>[];
+    for (final s in d.data.strokes) {
+      final pts = List<double>.from(s.pts);
+      for (var j = 0; j < s.length; j++) {
+        pts[j * Stroke.stride] += dx;
+        pts[j * Stroke.stride + 1] += dy;
+      }
+      var ns = Stroke(id: newId(), type: s.type, color: s.color, width: s.width, opacity: s.opacity, pts: pts, st: s.st, by: s.by);
+      if (ctl.notebook.isShared && ns.by.isEmpty && Layers.me.isNotEmpty) ns = ns.withAuthor(Layers.me);
+      newStrokes.add(ns);
+    }
+    final newItems = <PageItem>[];
+    for (final it in d.data.items) {
+      final c = it.copyWith(id: newId())
+        ..x = it.x + dx
+        ..y = it.y + dy;
+      if (c.file.isNotEmpty && File('$srcDir/${c.file}').existsSync()) {
+        final prefix = c.file.contains('_') ? c.file.split('_').first : 'img';
+        c.file = await Storage.instance.addMedia(ctl.notebook.id, '$srcDir/${c.file}', prefix);
+      }
+      newItems.add(c);
+    }
+    page.strokes = [...page.strokes, ...newStrokes];
+    page.items = [...page.items, ...newItems];
+    ctl.commit(page, before);
+    _snack('Copiati ${newStrokes.length + newItems.length} elementi nella pagina ${ctl.notebook.pages.indexOf(page) + 1}');
+  }
+
   Widget _viewer(EditorController ctl) {
     final pages = _pagesOf(ctl);
     final isBoard = pages.any((p) => p.kind == 'board');
@@ -563,6 +622,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         zoom: _zoom,
                         media: _media!,
                         onOpenItem: _openItem,
+                        splitDrag: widget.inSplit,
                       ),
                     ),
                 ],
@@ -570,6 +630,23 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           ),
           ),
+          if (widget.inSplit)
+            Positioned.fill(
+              child: DragTarget<InkPayload>(
+                onWillAcceptWithDetails: (d) => d.data.srcNb != ctl.notebook.id,
+                onAcceptWithDetails: (d) => _dropPayload(ctl, d, pages, tops, heights, widths, baseW, left),
+                builder: (_, cand, __) => IgnorePointer(
+                  child: cand.isEmpty
+                      ? const SizedBox.expand()
+                      : Container(
+                          decoration: BoxDecoration(border: Border.all(color: const Color(0xFF2B5FD9), width: 4), color: const Color(0x142B5FD9)),
+                          alignment: Alignment.topCenter,
+                          padding: const EdgeInsets.only(top: 12),
+                          child: const Chip(label: Text('Rilascia qui per copiare')),
+                        ),
+                ),
+              ),
+            ),
           if (_zoomWin) _zoomBoxOverlay(ctl, pages, tops, widths, baseW, left),
           _RulerOverlay(ctl: ctl),
           if (_studyEnd != null)

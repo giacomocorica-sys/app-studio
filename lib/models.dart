@@ -99,7 +99,11 @@ class Stroke {
     required this.opacity,
     required this.pts,
     this.st = 0,
+    this.by = '',
   });
+
+  /// Chi ha scritto il tratto (quaderni condivisi).
+  final String by;
 
   static const int stride = 5;
 
@@ -143,11 +147,15 @@ class Stroke {
         opacity: opacity,
         pts: newPts,
         st: st,
+        by: by,
       );
+
+  Stroke withAuthor(String uid) => Stroke(id: id, type: type, color: color, width: width, opacity: opacity, pts: pts, st: st, by: uid);
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'st': st,
+        if (by.isNotEmpty) 'by': by,
         'ty': type.name,
         'c': color,
         'w': width,
@@ -163,6 +171,7 @@ class Stroke {
         opacity: (j['o'] as num?)?.toDouble() ?? 1.0,
         pts: (j['p'] as List).map((e) => (e as num).toDouble()).toList(),
         st: (j['st'] as num?)?.toInt() ?? 0,
+        by: j['by'] as String? ?? '',
       );
 }
 

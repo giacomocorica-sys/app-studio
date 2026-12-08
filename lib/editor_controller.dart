@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
+import 'layers.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 
@@ -236,6 +237,7 @@ class EditorController extends ChangeNotifier {
 
   void addStroke(PageModel page, Stroke s) {
     final before = snap(page);
+    if (notebook.isShared && s.by.isEmpty && Layers.me.isNotEmpty) s = s.withAuthor(Layers.me);
     page.strokes = [...page.strokes, s];
     commit(page, before);
   }

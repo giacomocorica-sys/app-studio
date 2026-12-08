@@ -19,6 +19,7 @@ import 'dart:typed_data';
 
 import 'extras.dart' show BackupService;
 import 'models.dart';
+import 'layers.dart';
 import 'storage.dart';
 
 /// Configurazione del progetto Firebase "App Studio" (piano gratuito Spark).
@@ -222,6 +223,7 @@ class SyncService extends ChangeNotifier {
 
   Future<void> _startCommon(String? mail, http.Client? client) async {
     _uid = FirebaseAuth.instance.currentUser!.uid;
+    Layers.me = _uid ?? '';
     email = mail;
     if (client != null) _drive = drive.DriveApi(client);
     _device = (_state['device'] as String?) ?? newId();
