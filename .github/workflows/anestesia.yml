@@ -1,0 +1,32 @@
+name: Anestesia APK
+on:
+  push:
+    paths: ['anestesia-android/**', '.github/workflows/anestesia.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Pagina dell'app
+        run: |
+          mkdir -p anestesia-android/app/src/main/assets
+          curl -fsSL -H "Accept: application/vnd.github.raw" https://api.github.com/repos/giacomocorica-sys/maple-english/contents/anestesia/index.html -o anestesia-android/app/src/main/assets/index.html
+          grep -q "Calcolatore anestesia" anestesia-android/app/src/main/assets/index.html
+      - name: Compila
+        env: { ANEST_BUILD: '${{ github.run_number }}' }
+        run: |
+          cd anestesia-android
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../Anestesia-${{ github.run_number }}.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: anestesia-${{ github.run_number }}
+          name: Anestesia ${{ github.run_number }}
+          files: Anestesia-${{ github.run_number }}.apk
