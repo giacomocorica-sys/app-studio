@@ -8,3 +8,7 @@ android/
 ios/
 *.iml
 .idea/
+servus-android/.gradle/
+servus-android/app/build/
+servus-android/build/
+servus-android/app/src/main/assets/
