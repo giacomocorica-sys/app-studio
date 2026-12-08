@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", null,
                             new ByteArrayInputStream(new byte[0]));
                 })
+                .addPathHandler("/userimg/", new WebViewAssetLoader.InternalStoragePathHandler(this, userImgDir()))
                 .build();
 
         web.setWebViewClient(new WebViewClient() {
@@ -171,7 +172,8 @@ public class MainActivity extends Activity {
         if (isOrologio(i)) WearPhone.show(this, true);
     }
 
-    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14, RQ_PDF = 15;
+    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14, RQ_PDF = 15, RQ_IMG = 17;
+    private String imgKey = "";
     private String pdfKey = "";
     private String pendingSave;
 
@@ -197,6 +199,19 @@ public class MainActivity extends Activity {
                 String t = new String(readAll(in), StandardCharsets.UTF_8);
                 js("window.onBackupLoaded&&onBackupLoaded(" + JSONObject.quote(t) + ")");
             } catch (Exception e) { toast("File non leggibile"); }
+        } else if (rq == RQ_IMG) {
+            String file = "";
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    String safe = imgKey.replaceAll("[^A-Za-z0-9_-]", "_") + "_" + System.currentTimeMillis() + ".jpg";
+                    File f = new File(userImgDir(), safe);
+                    try (InputStream in = getContentResolver().openInputStream(data.getData()); FileOutputStream o = new FileOutputStream(f)) {
+                        byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    }
+                    file = safe;
+                } catch (Exception e) { toast("Immagine non copiata"); }
+            }
+            js("window.onImg&&onImg(" + JSONObject.quote(imgKey) + "," + JSONObject.quote(file) + ")");
         } else if (rq == RQ_PDF) {
             org.json.JSONArray out = new org.json.JSONArray();
             if (res == RESULT_OK && data != null) {
@@ -220,6 +235,21 @@ public class MainActivity extends Activity {
             js("window.onPdfs&&onPdfs(" + JSONObject.quote(pdfKey) + "," + out + ")");
         } else if (rq == RQ_AUTH) {
             js("window.onAuth&&onAuth(" + (res == RESULT_OK) + ")");
+        }
+    }
+
+    private File userImgDir() { File d = new File(getFilesDir(), "img"); d.mkdirs(); return d; }
+
+    /** Schermo intero: nasconde barra di stato e di navigazione (si riaprono con uno scorrimento dal bordo). */
+    private void immersive(boolean on) {
+        androidx.core.view.WindowInsetsControllerCompat c = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (on) {
+            c.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
     }
 
@@ -530,7 +560,14 @@ public class MainActivity extends Activity {
                     InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
                     text = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
                     c.disconnect();
-                } catch (Exception e) { code = 0; text = "{\"error\":{\"message\":\"Serve internet\"}}"; }
+                } catch (Exception e) {
+                    code = 0;
+                    String why = e instanceof java.net.UnknownHostException ? "il telefono non riesce a raggiungere " + url.replaceAll("https://([^/]+).*", "$1") + " (rete senza internet o che blocca il sito: prova con i dati mobili)"
+                            : e instanceof java.net.SocketTimeoutException ? "la risposta non è arrivata in tempo: riprova"
+                            : e instanceof javax.net.ssl.SSLException ? "connessione sicura rifiutata dalla rete (spesso il WiFi dell'ospedale): prova con i dati mobili"
+                            : e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                    try { text = new JSONObject().put("error", new JSONObject().put("message", "Collegamento non riuscito: " + why)).toString(); } catch (Exception x) { text = "{}"; }
+                }
                 js("window.onHttp&&onHttp(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(text) + ")");
             }).start();
         }
@@ -583,6 +620,21 @@ public class MainActivity extends Activity {
             if (fs != null) for (File f : fs) a.put(f.getName());
             return a.toString();
         }
+
+        @JavascriptInterface
+        public void fullscreen(boolean on) { runOnUiThread(() -> immersive(on)); }
+
+        @JavascriptInterface
+        public void pickImg(String key) {
+            imgKey = key == null ? "" : key;
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                try { startActivityForResult(i, RQ_IMG); } catch (Exception e) { toast("Selezione delle immagini non disponibile"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteImg(String file) { new File(userImgDir(), new File(file).getName()).delete(); }
 
         @JavascriptInterface
         public void speak(String text) { runOnUiThread(() -> say(text)); }
