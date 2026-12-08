@@ -1,0 +1,82 @@
+Danke|grazie||Danke schön!|Grazie mille!
+Kaffee|caffè|m|Einen Kaffee, bitte.|Un caffè, per favore.
+Milch|latte|f
+Wasser|acqua|n|Ein Glas Wasser, bitte.|Un bicchiere d'acqua, per favore.
+Woche|settimana|f
+Uhr|ora / orologio|f|Es ist acht Uhr.|Sono le otto.
+Montag|lunedì|m
+Arzt|medico|m
+Ärztin|medica|f
+Krankenhaus|ospedale|n|Ich arbeite im Krankenhaus.|Lavoro in ospedale.
+Arbeit|lavoro|f
+Kollege|collega (uomo)|m
+Kollegin|collega (donna)|f
+Familie|famiglia|f
+Mutter|madre|f
+Vater|padre|m
+Bruder|fratello|m
+Schwester|sorella / infermiera|f
+Kind|bambino, figlio|n
+Brot|pane|n
+Semmel|panino (Austria)|f|Zwei Semmeln, bitte.|Due panini, per favore.
+Paradeiser|pomodoro (Austria)|m
+Erdäpfel|patate (Austria)|p
+Fleisch|carne|n
+Käse|formaggio|m
+Obst|frutta|n
+Gemüse|verdura|n
+Topfen|formaggio fresco (Austria)|m
+Sackerl|sacchetto (Austria)|n|Brauchen Sie ein Sackerl?|Le serve un sacchetto?
+Kassa|cassa (Austria)|f
+Wohnung|appartamento|f
+Straße|strada|f
+U-Bahn|metropolitana|f
+Straßenbahn|tram|f
+Bim|tram (Vienna, colloquiale)|f
+Bahnhof|stazione|m
+Haltestelle|fermata|f
+Fahrkarte|biglietto|f
+Wochenende|fine settimana|n
+Weihnachten|Natale|n
+Christkindlmarkt|mercatino di Natale (Austria)|m
+Punsch|punch caldo|m
+Geschenk|regalo|n
+Film|film|m
+Buch|libro|n
+Termin|appuntamento|m
+Zeit|tempo|f
+Jänner|gennaio (Austria)|m
+Februar|febbraio|m
+Kopf|testa|m
+Bauch|pancia|m
+Brust|torace|f
+Rücken|schiena|m
+Arm|braccio|m
+Bein|gamba|n
+Hals|collo / gola|m
+Schmerzen|dolori|p
+Fieber|febbre|n
+Tablette|compressa|f
+Dienst|turno|m
+Nachtdienst|turno di notte|m
+Feierabend|fine della giornata lavorativa|m
+Amt|ufficio pubblico|n
+Meldezettel|modulo di residenza (Austria)|m
+Formular|modulo|n
+Unterschrift|firma|f
+Ausweis|documento d'identità|m
+Reisepass|passaporto|m
+Adresse|indirizzo|f
+Geburtsdatum|data di nascita|n
+Versicherung|assicurazione|f
+Narkose|anestesia|f
+Allergie|allergia|f
+Medikament|farmaco|n
+Infusion|flebo, infusione|f
+Blutdruck|pressione arteriosa|m
+Patient|paziente (uomo)|m
+Patientin|paziente (donna)|f
+Station|reparto|f
+Visite|giro visita|f
+Pflegekraft|infermiere/a|f
+Aufwachraum|sala risveglio|m

@@ -5,9 +5,9 @@ android {
     defaultConfig {
         applicationId 'it.corica.servus.app'
         minSdk 24
-        targetSdk 34
-        versionCode Integer.parseInt(System.getenv('SERVUS_BUILD') ?: '1')
-        versionName '1.' + (System.getenv('SERVUS_BUILD') ?: '1')
+        targetSdk 29
+        versionCode 100 + Integer.parseInt(System.getenv('SERVUS_BUILD') ?: '1')
+        versionName '2.2.' + (System.getenv('SERVUS_BUILD') ?: '1')
     }
     signingConfigs {
         rel {

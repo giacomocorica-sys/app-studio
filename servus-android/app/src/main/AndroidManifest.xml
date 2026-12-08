@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <queries>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
   </queries>
-  <application android:label="Servus Deutsch" android:icon="@mipmap/ic_launcher" android:theme="@style/Servus" android:allowBackup="true">
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Servus"
+      android:allowBackup="true" android:hardwareAccelerated="true">
     <activity android:name=".MainActivity" android:exported="true"
         android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|uiMode|density"
         android:windowSoftInputMode="adjustResize" android:launchMode="singleTask">
@@ -14,5 +18,29 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <receiver android:name=".Notif" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+        <action android:name="android.intent.action.TIME_SET"/>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".WidgetToday" android:label="@string/w_today" android:exported="true">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today_info"/>
+    </receiver>
+    <receiver android:name=".WidgetWide" android:label="@string/w_wide" android:exported="true">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wide_info"/>
+    </receiver>
+    <receiver android:name=".WidgetWord" android:label="@string/w_word" android:exported="true">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_word_info"/>
+    </receiver>
+    <receiver android:name=".WidgetMini" android:label="@string/w_mini" android:exported="true">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mini_info"/>
+    </receiver>
   </application>
 </manifest>

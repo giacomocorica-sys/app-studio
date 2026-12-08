@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+<string name="app_name">Servus Deutsch</string>
+<string name="w_today">Servus · Oggi</string>
+<string name="w_word">Servus · Parola del giorno</string>
+<string name="w_wide">Servus · Oggi (4×2)</string>
+<string name="w_mini">Servus · Compatto</string>
+</resources>

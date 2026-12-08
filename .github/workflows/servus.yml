@@ -17,7 +17,7 @@ jobs:
       - name: Pagina dell'app
         run: |
           mkdir -p servus-android/app/src/main/assets
-          curl -fsSL https://raw.githubusercontent.com/giacomocorica-sys/maple-english/main/servus/index.html -o servus-android/app/src/main/assets/index.html
+          curl -fsSL -H "Accept: application/vnd.github.raw" https://api.github.com/repos/giacomocorica-sys/maple-english/contents/servus/index.html -o servus-android/app/src/main/assets/index.html
           ls -la servus-android/app/src/main/assets
       - name: Compila
         env: { SERVUS_BUILD: '${{ github.run_number }}' }

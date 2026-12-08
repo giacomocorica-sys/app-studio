@@ -11,4 +11,4 @@ ios/
 servus-android/.gradle/
 servus-android/app/build/
 servus-android/build/
-servus-android/app/src/main/assets/
+servus-android/app/src/main/assets/index.html

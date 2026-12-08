@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="w_bg">#ffffffff</color>
+  <color name="w_ink">#ff1d1b1c</color>
+  <color name="w_mute">#ff66706d</color>
+  <color name="w_pri">#ffc8102e</color>
+  <color name="w_pri_soft">#1fc8102e</color>
+  <color name="w_on_pri">#ffffffff</color>
+  <color name="w_acc">#ffd9a400</color>
+  <color name="w_track">#ffe6eae8</color>
+  <color name="w_der">#ff2563eb</color>
+  <color name="w_die">#ffdb2777</color>
+  <color name="w_das">#ff16a34a</color>
+</resources>

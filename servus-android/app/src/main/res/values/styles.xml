@@ -1,7 +1,7 @@
 <resources>
   <style name="Servus" parent="@android:style/Theme.Material.Light.NoActionBar">
     <item name="android:windowBackground">@android:color/white</item>
-    <item name="android:statusBarColor">#0f766e</item>
+    <item name="android:statusBarColor">#c8102e</item>
     <item name="android:navigationBarColor">#000000</item>
     <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
   </style>
