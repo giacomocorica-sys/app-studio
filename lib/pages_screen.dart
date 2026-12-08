@@ -37,6 +37,7 @@ class _PagesScreenState extends State<PagesScreen> {
     try {
       final newPages = await Storage.instance.addPdf(ctl.notebook.id, path);
       ctl.insertPages(pages.length - 1, newPages);
+      ctl.notebook.toc = null; // rilegge i segnalibri anche del PDF aggiunto
       _snack('Aggiunte ${newPages.length} pagine in fondo');
     } catch (e) {
       _snack('Non riesco ad aggiungere il PDF: $e');

@@ -23,6 +23,7 @@ import 'more_features2.dart' show QrImage2;
 import 'search_index.dart';
 import 'slides_model.dart';
 import 'smart_ink.dart';
+import 'prefs.dart';
 import 'storage.dart';
 import 'sync.dart';
 
@@ -1216,7 +1217,7 @@ class _PresentScreenState extends State<PresentScreen> {
 
   @override
   void dispose() {
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    AppPrefs.applySystemUi();
     _laserTimer?.cancel();
     _clock?.cancel();
     _remote?.cancel();

@@ -42,7 +42,8 @@ void main(List<String> args) {
     return l.endsWith('.pdf') || l.endsWith('.docx') || l.endsWith('.xlsx') || l.endsWith('.xlsm') || l.endsWith('.pptx') || l.endsWith('.csv');
   }).toList();
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setEnabledSystemUIMode(Platform.isAndroid ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  AppLifecycleListener(onResume: AppPrefs.applySystemUi);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,

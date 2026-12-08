@@ -1,7 +1,10 @@
 // Preferenze dell'aspetto: tema (anche automatico la sera), dimensione del
 // testo, carattere ad alta leggibilità, modalità turno di notte.
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
@@ -12,6 +15,13 @@ class AppPrefs {
   static bool readableFont = false;
   static bool nightRed = false;
   static bool nightRedAuto = false;
+  static bool fullscreen = true;
+
+  /// Schermo intero su Android: le barre di sistema compaiono trascinando dal bordo.
+  static void applySystemUi() {
+    if (!Platform.isAndroid) return;
+    SystemChrome.setEnabledSystemUIMode(fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  }
 
   static Future<void> load() async {
     final s = await Storage.instance.loadSettings();
@@ -20,6 +30,8 @@ class AppPrefs {
     readableFont = s['uiReadable'] == true;
     nightRed = s['uiNightRed'] == true;
     nightRedAuto = s['uiNightRedAuto'] == true;
+    fullscreen = s['uiFullscreen'] != false;
+    applySystemUi();
     version.value++;
   }
 
@@ -30,7 +42,9 @@ class AppPrefs {
       'uiReadable': readableFont,
       'uiNightRed': nightRed,
       'uiNightRedAuto': nightRedAuto,
+      'uiFullscreen': fullscreen,
     });
+    applySystemUi();
     version.value++;
   }
 
@@ -93,6 +107,14 @@ class AppPrefs {
                 value: readableFont,
                 onChanged: (v) => set(() => readableFont = v),
               ),
+              if (Platform.isAndroid)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Schermo intero'),
+                  subtitle: const Text('Nasconde la barra in alto e quella in basso: trascina dal bordo per farle comparire'),
+                  value: fullscreen,
+                  onChanged: (v) => set(() => fullscreen = v),
+                ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Modalità turno di notte'),

@@ -447,8 +447,41 @@ class Storage {
       pages: pages,
       folder: folder,
     );
+    nb.toc = await readPdfToc(nb);
     await save(nb);
     return nb;
+  }
+
+  /// Legge i segnalibri (struttura) dei PDF del quaderno e li collega alle pagine.
+  Future<List<Map<String, dynamic>>> readPdfToc(Notebook nb) async {
+    final out = <Map<String, dynamic>>[];
+    final dir = await dirOf(nb.id);
+    final files = <String>{for (final p in nb.pages) if (p.kind == 'pdf') p.src};
+    for (final src in files) {
+      final path = '${dir.path}/${src.isEmpty ? 'source.pdf' : src}';
+      if (!await File(path).exists()) continue;
+      PdfDocument? doc;
+      try {
+        doc = await PdfDocument.openFile(path);
+        final roots = await doc.loadOutline();
+        void walk(List<PdfOutlineNode> nodes, int level) {
+          for (final n in nodes) {
+            final pn = n.dest?.pageNumber;
+            if (pn != null && n.title.trim().isNotEmpty) {
+              final idx = nb.pages.indexWhere((p) => p.kind == 'pdf' && p.src == src && p.pdfIndex == pn - 1);
+              if (idx >= 0) out.add({'t': n.title.trim(), 'p': nb.pages[idx].id, 'l': level});
+            }
+            walk(n.children, level + 1);
+          }
+        }
+        walk(roots, 0);
+      } catch (_) {
+        // PDF senza segnalibri leggibili
+      } finally {
+        await doc?.dispose();
+      }
+    }
+    return out;
   }
 
   /// Copia un altro PDF nel quaderno e restituisce le sue pagine (per unire file).

@@ -27,6 +27,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'page_canvas.dart';
 import 'pages_screen.dart';
+import 'prefs.dart';
 import 'storage.dart';
 import 'search_index.dart';
 import 'smart_ink.dart';
@@ -204,7 +205,7 @@ class _EditorScreenState extends State<EditorScreen> {
   void dispose() {
     Layers.version.removeListener(_onLayers);
     StudyStats.stop();
-    if (_focus) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_focus) AppPrefs.applySystemUi();
     _tc.removeListener(_onTransform);
     _tc.dispose();
     _recTimer?.cancel();
@@ -213,7 +214,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _budgetTimer?.cancel();
     _keys.dispose();
     ReadAloud.stop();
-    if (_present) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_present) AppPrefs.applySystemUi();
     if (_recStart != null) _recorder.stop();
     _recorder.dispose();
     _posSub?.cancel();
@@ -1557,7 +1558,7 @@ class _EditorScreenState extends State<EditorScreen> {
   void _setPresent(bool on) {
     final ctl = _ctl!;
     setState(() => _present = on);
-    SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    on ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky) : AppPrefs.applySystemUi();
     if (on) {
       ctl.setTool(Tool.laser);
       _snack('Presentazione: puntatore laser attivo. Collega uno schermo o usa DeX per proiettare.');
@@ -2073,6 +2074,18 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _indexSheet() async {
     final ctl = _ctl!;
     final pages = ctl.notebook.pages;
+    if (ctl.notebook.toc == null && pages.any((p) => p.kind == 'pdf')) {
+      try {
+        ctl.notebook.toc = await Storage.instance.readPdfToc(ctl.notebook);
+        await ctl.saveNow();
+      } catch (_) {}
+      if (!mounted) return;
+    }
+    final pos = {for (var i = 0; i < pages.length; i++) pages[i].id: i};
+    final toc = [
+      for (final e in ctl.notebook.toc ?? const <Map<String, dynamic>>[])
+        if (pos[e['p']] != null) (t: '${e['t']}', i: pos[e['p']]!, l: ((e['l'] as num?)?.toInt() ?? 0).clamp(0, 5)),
+    ];
     final marked = [for (var i = 0; i < pages.length; i++) if (pages[i].bookmark.isNotEmpty) i];
     final dated = [for (var i = 0; i < pages.length; i++) if (pages[i].date != 0 && pages[i].bookmark.isEmpty) i];
     final go = await showModalBottomSheet<int>(
@@ -2084,7 +2097,22 @@ class _EditorScreenState extends State<EditorScreen> {
         builder: (ctx, sc) => ListView(
           controller: sc,
           children: [
-            const ListTile(title: Text('Indice'), subtitle: Text('Segna le pagine dal menu ⋮ → "Segna questa pagina"')),
+            if (toc.isNotEmpty) ...[
+              ListTile(title: const Text('Segnalibri del file'), subtitle: Text('${toc.length} voci dall\'indice del PDF')),
+              for (final e in toc)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.only(left: 16.0 + e.l * 18, right: 16),
+                  leading: Icon(e.l == 0 ? Icons.bookmark_rounded : Icons.subdirectory_arrow_right_rounded,
+                      size: 20, color: e.l == 0 ? AppColors.brass : null),
+                  title: Text(e.t, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: e.l == 0 ? FontWeight.w600 : FontWeight.normal)),
+                  trailing: Text('pag. ${e.i + 1}'),
+                  onTap: () => Navigator.pop(ctx, e.i),
+                ),
+              const Divider(),
+            ],
+            const ListTile(title: Text('I miei segnalibri'), subtitle: Text('Segna le pagine dal menu ⋮ → "Segna questa pagina"')),
             if (marked.isEmpty)
               const ListTile(leading: Icon(Icons.bookmark_border), title: Text('Nessun segnalibro per ora')),
             for (final i in marked)
@@ -2262,7 +2290,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _setFocus(bool on) {
     setState(() => _focus = on);
-    SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    on ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky) : AppPrefs.applySystemUi();
   }
 
   Future<String> _allText({int max = 40000}) async {
