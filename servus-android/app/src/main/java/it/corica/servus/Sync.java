@@ -178,21 +178,10 @@ final class Sync {
     /** All'accesso: se ci sono progressi sia qui sia nel cloud, si sceglie quali tenere. */
     private void firstSync() throws Exception {
         JSONObject remote = fetchRemote();
-        boolean localHas = p.getLong("localTs", 0) > 0;
         if (remote == null) { pushJson(currentLocal()); toast("Sincronizzazione attiva"); onStart(); return; }
-        if (!localHas) { applyRemote(remote); toast("Progressi scaricati dall'altro dispositivo"); onStart(); return; }
-        long rts = remote.optLong("ts");
-        String when = new SimpleDateFormat("d/M 'alle' HH:mm", Locale.ITALY).format(new Date(rts));
-        ui.post(() -> new AlertDialog.Builder(a)
-                .setTitle("Quali progressi tengo?")
-                .setMessage("Nel tuo account ci sono già progressi salvati il " + when
-                        + ". Vuoi usare quelli o quelli di questo dispositivo?")
-                .setPositiveButton("Quelli salvati", (d, w) -> new Thread(() -> { applyRemote(remote); onStart(); }).start())
-                .setNegativeButton("Questo dispositivo", (d, w) -> new Thread(() -> {
-                    try { pushJson(currentLocal()); } catch (Exception ignored) { }
-                    onStart();
-                }).start())
-                .setCancelable(false).show());
+        applyRemote(remote); // unisce i progressi del cloud con quelli di questo dispositivo
+        toast("Sincronizzazione attiva: progressi uniti");
+        onStart();
     }
 
     void syncNow() {
@@ -259,7 +248,8 @@ final class Sync {
     private void applyRemote(JSONObject r) {
         p.edit().putLong("remoteTs", r.optLong("ts")).putLong("localTs", System.currentTimeMillis()).apply();
         lastJson = r.optString("data");
-        String js = "try{localStorage.setItem(" + JSONObject.quote(Sync.KEY) + "," + JSONObject.quote(r.optString("data")) + ");}catch(e){}location.reload();";
+        String data = JSONObject.quote(r.optString("data"));
+        String js = "if(!(window.__syncMerge&&window.__syncMerge(" + data + "))){try{localStorage.setItem(" + JSONObject.quote(Sync.KEY) + "," + data + ");}catch(e){}location.reload();}";
         a.js(js);
     }
 

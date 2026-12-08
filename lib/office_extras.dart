@@ -1490,11 +1490,33 @@ class _WordSheet extends StatefulWidget {
 class _WordSheetState extends State<_WordSheet> {
   Map<String, dynamic>? _r;
   String? _err;
+  bool _servus = false;
+  static const _servusCh = MethodChannel('folio/servus');
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (Platform.isAndroid) {
+      _servusCh.invokeMethod<bool>('installed').then((v) {
+        if (mounted && v == true) setState(() => _servus = true);
+      }).catchError((_) {});
+    }
+  }
+
+  /// Manda la parola (con la frase in cui l'hai trovata) al ripasso di Servus Deutsch.
+  Future<void> _toServus() async {
+    final r = _r;
+    final word = '${r?['lemma'] ?? widget.word}';
+    final ex = widget.sentence.isNotEmpty ? widget.sentence : '${r?['esempio'] ?? ''}';
+    bool ok = false;
+    try {
+      ok = await _servusCh.invokeMethod<bool>('addWord', {'de': word, 'it': '${r?['traduzione'] ?? ''}', 'ex': ex}) ?? false;
+    } catch (_) {}
+    if (mounted) {
+      Navigator.pop(context);
+      _snack(context, ok ? '«$word» salvata in Servus Deutsch' : 'Non riesco a raggiungere Servus Deutsch');
+    }
   }
 
   Future<void> _load() async {
@@ -1567,6 +1589,8 @@ class _WordSheetState extends State<_WordSheet> {
           const SizedBox(height: 16),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(onPressed: r == null ? null : _saveCard, icon: const Icon(Icons.style_outlined), label: const Text('Salva nel vocabolario')),
+            if (Platform.isAndroid && _servus)
+              FilledButton.tonalIcon(onPressed: _toServus, icon: const Icon(Icons.school_outlined), label: const Text('Salva in Servus')),
             OutlinedButton.icon(
               onPressed: () => launchUrl(Uri.parse('https://www.dict.cc/?s=${Uri.encodeComponent(widget.word)}'), mode: LaunchMode.externalApplication),
               icon: const Icon(Icons.open_in_new),

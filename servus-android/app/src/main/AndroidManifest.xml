@@ -5,8 +5,11 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <queries>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+    <intent><action android:name="android.speech.RecognitionService"/></intent>
+    <intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>
     <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
   </queries>
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Servus"
@@ -26,6 +29,9 @@
         <action android:name="android.intent.action.TIME_SET"/>
         <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
       </intent-filter>
+    </receiver>
+    <receiver android:name=".WordReceiver" android:exported="true">
+      <intent-filter><action android:name="it.corica.servus.ADD_WORD"/></intent-filter>
     </receiver>
     <receiver android:name=".WidgetToday" android:label="@string/w_today" android:exported="true">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>

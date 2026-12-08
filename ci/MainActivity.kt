@@ -74,6 +74,22 @@ class MainActivity : FlutterFragmentActivity() {
                 result.error("widget", e.toString(), null)
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/servus").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "installed" -> result.success(try { packageManager.getPackageInfo("it.corica.servus.app", 0); true } catch (e: Exception) { false })
+                "addWord" -> try {
+                    val i = Intent("it.corica.servus.ADD_WORD").apply {
+                        component = ComponentName("it.corica.servus.app", "it.corica.servus.WordReceiver")
+                        putExtra("de", call.argument<String>("de") ?: "")
+                        putExtra("it", call.argument<String>("it") ?: "")
+                        putExtra("ex", call.argument<String>("ex") ?: "")
+                    }
+                    sendBroadcast(i)
+                    result.success(true)
+                } catch (e: Exception) { result.success(false) }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/print").setMethodCallHandler { call, result ->
             try {
                 val path = call.argument<String>("path")!!

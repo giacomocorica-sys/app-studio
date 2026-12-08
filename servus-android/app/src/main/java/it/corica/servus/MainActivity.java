@@ -51,6 +51,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     volatile String pendingAction;
     Sync sync;
     AppUpdate updater;
+    Native nat;
     private SharedPreferences prefs;
     private volatile boolean updatePending = false;
     private long pausedAt = 0;
@@ -126,6 +127,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });
         sync = new Sync(this);
         updater = new AppUpdate(this);
+        nat = new Native(this);
         web.addJavascriptInterface(new Bridge(this), "AndroidTTS");
         web.loadUrl(START);
 
@@ -260,6 +262,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onResume() {
         super.onResume();
         if (sync != null) sync.onStart();
+        js("window.__inbox&&window.__inbox()");
         if (pausedAt > 0 && SystemClock.elapsedRealtime() - pausedAt > 10 * 60_000L) {
             if (updatePending) { updatePending = false; web.reload(); }
             checkUpdate();
@@ -276,7 +279,21 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (nat != null) nat.onPermission(req, res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int req, int res, Intent data) {
+        if (nat != null && nat.onResult(req, res, data)) return;
+        super.onActivityResult(req, res, data);
+    }
+
+    @Override
     protected void onDestroy() {
+        if (nat != null) nat.destroy();
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) { }
         try { if (web != null) web.destroy(); } catch (Exception ignored) { }
         super.onDestroy();

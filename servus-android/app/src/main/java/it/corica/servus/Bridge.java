@@ -284,4 +284,9 @@ public class Bridge {
     // ---------- aggiornamento dell'app ----------
     @JavascriptInterface public String appVersion() { return AppUpdate.myName(a); }
     @JavascriptInterface public void appCheckUpdate() { a.updater.check(false); }
+
+    // ---------- microfono, foto, parole da Folio ----------
+    @JavascriptInterface public void listen(String lang, String id) { a.nat.listen(lang, id); }
+    @JavascriptInterface public void ocrPhoto(String src, String id) { a.nat.ocrPhoto(src, id); }
+    @JavascriptInterface public String inboxTake() { return WordReceiver.take(a); }
 }
