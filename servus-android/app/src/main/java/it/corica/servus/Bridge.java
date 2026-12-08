@@ -280,4 +280,8 @@ public class Bridge {
     @JavascriptInterface public void syncSignOut() { a.runOnUiThread(() -> a.sync.signOut()); }
     @JavascriptInterface public void syncNow() { a.sync.syncNow(); }
     @JavascriptInterface public void syncChanged(String json) { a.runOnUiThread(() -> a.sync.changed(json)); }
+
+    // ---------- aggiornamento dell'app ----------
+    @JavascriptInterface public String appVersion() { return AppUpdate.myName(a); }
+    @JavascriptInterface public void appCheckUpdate() { a.updater.check(false); }
 }

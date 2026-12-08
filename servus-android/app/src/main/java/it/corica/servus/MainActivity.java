@@ -50,6 +50,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     volatile int state = 0; // 0 init, 1 ok, 2 voce mancante, 3 errore
     volatile String pendingAction;
     Sync sync;
+    AppUpdate updater;
     private SharedPreferences prefs;
     private volatile boolean updatePending = false;
     private long pausedAt = 0;
@@ -124,12 +125,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
         });
         sync = new Sync(this);
+        updater = new AppUpdate(this);
         web.addJavascriptInterface(new Bridge(this), "AndroidTTS");
         web.loadUrl(START);
 
         try { Notif.channel(this); Notif.schedule(this); } catch (Exception ignored) { }
         createTts();
         checkUpdate();
+        web.postDelayed(() -> updater.check(true), 4000);
     }
 
     void askNotifPermission() {
