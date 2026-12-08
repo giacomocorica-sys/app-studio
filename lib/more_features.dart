@@ -44,6 +44,19 @@ class AppUpdater {
   static const _ch = MethodChannel('folio/install');
 
   static Future<({int build, String version, String url, String notes})?> latest() async {
+    // 1) file "version.json" nel repository pubblico (scaricabile senza accesso)
+    try {
+      const raw = 'https://raw.githubusercontent.com/$repo/main';
+      final r = await http.get(Uri.parse('$raw/version.json?t=${DateTime.now().millisecondsSinceEpoch}'));
+      if (r.statusCode == 200) {
+        final j = jsonDecode(r.body) as Map;
+        final file = '${j[Platform.isWindows ? 'exe' : 'apk'] ?? ''}';
+        if (file.isNotEmpty) {
+          return (build: (j['build'] as num).toInt(), version: '${j['version']}', url: '$raw/$file', notes: '${j['notes'] ?? ''}');
+        }
+      }
+    } catch (_) {}
+    // 2) in alternativa le "release" di GitHub
     try {
       final r = await http.get(Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
           headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'Folio'});
