@@ -1,0 +1,29 @@
+package it.corica.anestesia.wear;
+
+import com.google.android.gms.wearable.DataEvent;
+import com.google.android.gms.wearable.DataEventBuffer;
+import com.google.android.gms.wearable.MessageEvent;
+import com.google.android.gms.wearable.WearableListenerService;
+
+import java.nio.charset.StandardCharsets;
+
+/** Riceve il paziente dal telefono e la conferma che il registro è arrivato. */
+public class WearListener extends WearableListenerService {
+    @Override
+    public void onDataChanged(DataEventBuffer events) {
+        for (DataEvent e : events) {
+            if (e.getType() == DataEvent.TYPE_CHANGED && "/paziente".equals(e.getDataItem().getUri().getPath()))
+                Sync.savePaziente(this, e.getDataItem());
+        }
+    }
+
+    @Override
+    public void onMessageReceived(MessageEvent m) {
+        if ("/ricevuto".equals(m.getPath())) {
+            try {
+                long t0 = Long.parseLong(new String(m.getData(), StandardCharsets.UTF_8).trim());
+                Rcp.setStato(this, t0, "ricevuto");
+            } catch (Exception ignored) { }
+        }
+    }
+}

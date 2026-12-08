@@ -1,0 +1,32 @@
+name: Anestesia Orologio APK
+on:
+  push:
+    paths: ['anestesia-wear/**', '.github/workflows/anestesia-wear.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Compila
+        env: { WEAR_BUILD: '${{ github.run_number }}' }
+        run: |
+          cd anestesia-wear
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../Anestesia-Orologio-${{ github.run_number }}.apk
+      - name: Controlla la firma (deve essere la stessa dell'app del telefono)
+        run: |
+          S=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $S verify --print-certs Anestesia-Orologio-${{ github.run_number }}.apk | tee certs.txt
+          grep -qi "0ef7ea8b1b2b701dd49a7de08916e485ae7625f9\|0e:f7:ea:8b:1b:2b:70:1d:d4:9a:7d:e0:89:16:e4:85:ae:76:25:f9" certs.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: anestesia-orologio-${{ github.run_number }}
+          name: Anestesia Orologio ${{ github.run_number }}
+          files: Anestesia-Orologio-${{ github.run_number }}.apk

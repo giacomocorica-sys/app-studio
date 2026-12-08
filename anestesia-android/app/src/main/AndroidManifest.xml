@@ -21,6 +21,11 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:scheme="anestesia" android:host="tab"/>
       </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="anestesia" android:host="orologio"/>
+      </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
     </activity>
     <receiver android:name=".Reminders" android:exported="false">
@@ -37,5 +42,12 @@
         android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/files"/>
     </provider>
+    <!-- Registri dell'arresto in arrivo dall'orologio -->
+    <service android:name=".WearService" android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/registro"/>
+      </intent-filter>
+    </service>
   </application>
 </manifest>

@@ -16,3 +16,6 @@ anestesia-android/.gradle/
 anestesia-android/app/build/
 anestesia-android/build/
 anestesia-android/app/src/main/assets/index.html
+anestesia-wear/.gradle/
+anestesia-wear/app/build/
+anestesia-wear/build/

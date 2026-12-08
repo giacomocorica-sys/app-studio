@@ -1,0 +1,11 @@
+<resources>
+  <style name="Orologio" parent="@android:style/Theme.DeviceDefault">
+    <item name="android:windowBackground">@android:color/black</item>
+    <item name="android:windowActionBar">false</item>
+    <item name="android:windowNoTitle">true</item>
+  </style>
+  <!-- La schermata del cronometro non si chiude con uno scorrimento accidentale: si esce col tasto. -->
+  <style name="Orologio.Principale">
+    <item name="android:windowSwipeToDismiss">false</item>
+  </style>
+</resources>

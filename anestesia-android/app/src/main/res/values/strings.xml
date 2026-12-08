@@ -6,4 +6,5 @@
   <string name="sc_ai">Assistente</string>
   <string name="sc_fa">Farmaci</string>
   <string name="w_desc">Emergenze, farmaci, ricerca e assistente</string>
+  <string name="sc_or">Registri orologio</string>
 </resources>

@@ -12,4 +12,7 @@
   <shortcut android:shortcutId="fa" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_fa">
     <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://tab/fa"/>
   </shortcut>
+  <shortcut android:shortcutId="or" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_or">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://orologio"/>
+  </shortcut>
 </shortcuts>

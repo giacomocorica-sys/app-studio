@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.type.watch"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Orologio"
+      android:allowBackup="true">
+    <uses-library android:name="com.google.android.wearable" android:required="false"/>
+    <!-- Funziona anche senza telefono vicino: il cronometro è tutto sull'orologio. -->
+    <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
+
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        android:theme="@style/Orologio.Principale">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <activity android:name=".AvviaActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+        android:taskAffinity="" android:excludeFromRecents="true"/>
+    <activity android:name=".DosiActivity" android:exported="false"/>
+    <activity android:name=".RegistriActivity" android:exported="false"/>
+
+    <service android:name=".RcpService" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Cronometro dell'arresto cardiaco con promemoria a vibrazione"/>
+    </service>
+
+    <service android:name=".RcpTile" android:exported="true" android:label="@string/tile"
+        android:icon="@drawable/ic_cuore"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter><action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER"/></intent-filter>
+      <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/tile_preview"/>
+    </service>
+
+    <service android:name=".WearListener" android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
+        <data android:scheme="wear" android:host="*" android:path="/paziente"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
+        <data android:scheme="wear" android:host="*" android:path="/ricevuto"/>
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

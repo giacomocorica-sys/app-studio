@@ -113,6 +113,13 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageFinished(WebView v, String url) {
+                // Collegamento con l'orologio: la pagina manda paziente e dosi via AndroidApp.wearData.
+                try { v.evaluateJavascript(new String(readAll(getAssets().open("wear.js")), StandardCharsets.UTF_8), null); }
+                catch (Exception ignored) { }
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (HOST.equals(u.getHost())) return false;
@@ -129,6 +136,12 @@ public class MainActivity extends Activity {
 
         fetchPage(false);
         web.postDelayed(() -> updater.check(true), 4000);
+        if (isOrologio(getIntent())) WearPhone.show(this, true);
+    }
+
+    private static boolean isOrologio(Intent i) {
+        Uri d = i == null ? null : i.getData();
+        return d != null && "anestesia".equals(d.getScheme()) && "orologio".equals(d.getHost());
     }
 
     /** Scorciatoie: anestesia://tab/em apre la sezione Emergenze. */
@@ -148,6 +161,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(i);
         String h = hashFrom(i);
         if (!h.isEmpty() && web != null) web.evaluateJavascript("location.hash=" + JSONObject.quote(h), null);
+        if (isOrologio(i)) WearPhone.show(this, true);
     }
 
     private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14;
@@ -208,6 +222,8 @@ public class MainActivity extends Activity {
         super.onResume();
         // Al ritorno nell'app controlla se ci sono contenuti nuovi.
         if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 60_000L) fetchPage(false);
+        // Registro dell'arresto arrivato dall'orologio e non ancora visto.
+        WearPhone.show(this, false);
     }
 
     /** Pagina attualmente in uso: quella scaricata, altrimenti quella inclusa nell'APK. */
@@ -362,6 +378,10 @@ public class MainActivity extends Activity {
                 js("window.onHttp&&onHttp(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(text) + ")");
             }).start();
         }
+
+        /** Paziente, pesi e dosi d'emergenza per l'orologio (da wear.js). */
+        @JavascriptInterface
+        public void wearData(String json) { WearPhone.sendPatient(MainActivity.this, json); }
 
         @JavascriptInterface
         public void remind(int id, double at, String title, String text) {
