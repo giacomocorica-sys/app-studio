@@ -49,6 +49,15 @@ final class WearPhone {
         } catch (Throwable ignored) { } // senza Google Play services l'app funziona lo stesso
     }
 
+    /** Chiave privata degli aggiornamenti anche all'orologio. */
+    static void sendDist(Context c, String t) {
+        try {
+            PutDataMapRequest r = PutDataMapRequest.create("/dist");
+            r.getDataMap().putString("t", t);
+            Wearable.getDataClient(c.getApplicationContext()).putDataItem(r.asPutDataRequest().setUrgent());
+        } catch (Throwable ignored) { }
+    }
+
     // ---------- checklist delle emergenze ----------
 
     static void sendChecklist(Context c, String json) {

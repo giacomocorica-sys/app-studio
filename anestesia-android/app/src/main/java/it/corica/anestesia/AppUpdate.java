@@ -46,7 +46,7 @@ final class AppUpdate {
         if (quiet && System.currentTimeMillis() - p.getLong("apkCheck", 0) < 6 * 3600_000L) return;
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(BASE + "anestesia.json?t=" + System.currentTimeMillis()).openConnection();
+                HttpURLConnection c = Dist.open(a, "anestesia.json");
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
                 if (c.getResponseCode() != 200) throw new Exception();
@@ -96,7 +96,7 @@ final class AppUpdate {
                 File dir = new File(a.getCacheDir(), "updates");
                 dir.mkdirs();
                 File f = new File(dir, "anestesia.apk");
-                HttpURLConnection c = (HttpURLConnection) new URL(BASE + apk).openConnection();
+                HttpURLConnection c = Dist.open(a, apk);
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(60000);
                 int len = c.getContentLength();

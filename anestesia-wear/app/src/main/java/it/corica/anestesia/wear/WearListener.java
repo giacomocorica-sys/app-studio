@@ -16,6 +16,7 @@ public class WearListener extends WearableListenerService {
             String p = e.getDataItem().getUri().getPath();
             if ("/paziente".equals(p)) Sync.savePaziente(this, e.getDataItem());
             else if ("/checklist".equals(p)) Sync.saveChecklist(this, e.getDataItem());
+            else if ("/dist".equals(p)) Rcp.prefs(this).edit().putString("dist", com.google.android.gms.wearable.DataMapItem.fromDataItem(e.getDataItem()).getDataMap().getString("t", "")).apply();
         }
     }
 

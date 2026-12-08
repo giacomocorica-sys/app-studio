@@ -200,18 +200,39 @@ public class MainActivity extends Activity {
                 js("window.onBackupLoaded&&onBackupLoaded(" + JSONObject.quote(t) + ")");
             } catch (Exception e) { toast("File non leggibile"); }
         } else if (rq == RQ_IMG) {
-            String file = "";
-            if (res == RESULT_OK && data != null && data.getData() != null) {
-                try {
-                    String safe = imgKey.replaceAll("[^A-Za-z0-9_-]", "_") + "_" + System.currentTimeMillis() + ".jpg";
-                    File f = new File(userImgDir(), safe);
-                    try (InputStream in = getContentResolver().openInputStream(data.getData()); FileOutputStream o = new FileOutputStream(f)) {
-                        byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
-                    }
-                    file = safe;
-                } catch (Exception e) { toast("Immagine non copiata"); }
+            org.json.JSONArray out = new org.json.JSONArray();
+            if (res == RESULT_OK && data != null) {
+                ArrayList<Uri> uris = new ArrayList<>();
+                if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+                else if (data.getData() != null) uris.add(data.getData());
+                for (Uri u : uris) {
+                    String name = displayName(u);
+                    try {
+                        if (name.toLowerCase().endsWith(".zip")) {
+                            try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(getContentResolver().openInputStream(u))) {
+                                java.util.zip.ZipEntry e;
+                                while ((e = z.getNextEntry()) != null) {
+                                    String en = new File(e.getName()).getName();
+                                    if (e.isDirectory() || !en.toLowerCase().matches(".*\\.(jpe?g|png|webp)")) continue;
+                                    String safe = "z_" + System.nanoTime() + "_" + en.replaceAll("[^A-Za-z0-9._-]", "_");
+                                    try (FileOutputStream o = new FileOutputStream(new File(userImgDir(), safe))) {
+                                        byte[] b = new byte[65536]; int n; while ((n = z.read(b)) > 0) o.write(b, 0, n);
+                                    }
+                                    out.put(new JSONObject().put("name", en).put("file", safe));
+                                }
+                            }
+                        } else {
+                            String safe = (imgKey.isEmpty() ? "i" : imgKey.replaceAll("[^A-Za-z0-9_-]", "_")) + "_" + System.nanoTime() + "_" + name.replaceAll("[^A-Za-z0-9._-]", "_");
+                            try (InputStream in = getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(new File(userImgDir(), safe))) {
+                                byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                            }
+                            out.put(new JSONObject().put("name", name).put("file", safe));
+                        }
+                    } catch (Exception e) { toast("Un file non è stato copiato"); }
+                }
             }
-            js("window.onImg&&onImg(" + JSONObject.quote(imgKey) + "," + JSONObject.quote(file) + ")");
+            if (imgKey.isEmpty()) js("window.onImgs&&onImgs(" + out + ")");
+            else js("window.onImg&&onImg(" + JSONObject.quote(imgKey) + "," + JSONObject.quote(out.length() > 0 ? out.optJSONObject(0).optString("file") : "") + ")");
         } else if (rq == RQ_PDF) {
             org.json.JSONArray out = new org.json.JSONArray();
             if (res == RESULT_OK && data != null) {
@@ -427,12 +448,9 @@ public class MainActivity extends Activity {
     void fetchPage(boolean manual) {
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(PAGE_URL + "?t=" + System.currentTimeMillis()).openConnection();
+                HttpURLConnection c = Dist.open(MainActivity.this, "index.html");
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(20000);
-                c.setUseCaches(false);
-                c.setRequestProperty("Cache-Control", "no-cache");
-                c.setRequestProperty("Accept", "application/vnd.github.raw");
                 if (c.getResponseCode() != 200) throw new Exception();
                 byte[] data = readAll(c.getInputStream());
                 c.disconnect();
@@ -621,6 +639,23 @@ public class MainActivity extends Activity {
             return a.toString();
         }
 
+        /** Chiave privata per gli aggiornamenti: la prova subito e risponde con onDist(codice HTTP). */
+        @JavascriptInterface
+        public void setDistToken(String t) {
+            new Thread(() -> {
+                String old = Dist.token(MainActivity.this);
+                Dist.setToken(MainActivity.this, t);
+                int code = 0;
+                try { java.net.HttpURLConnection c = Dist.open(MainActivity.this, "anestesia.json"); c.setConnectTimeout(10000); code = c.getResponseCode(); c.disconnect(); } catch (Exception ignored) { }
+                if (code != 200 && t != null && !t.trim().isEmpty()) Dist.setToken(MainActivity.this, old);
+                if (code == 200) WearPhone.sendDist(MainActivity.this, Dist.token(MainActivity.this));
+                js("window.onDist&&onDist(" + code + ")");
+            }).start();
+        }
+
+        @JavascriptInterface
+        public boolean distPrivate() { return !Dist.token(MainActivity.this).isEmpty(); }
+
         @JavascriptInterface
         public void fullscreen(boolean on) { runOnUiThread(() -> immersive(on)); }
 
@@ -628,7 +663,9 @@ public class MainActivity extends Activity {
         public void pickImg(String key) {
             imgKey = key == null ? "" : key;
             runOnUiThread(() -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                if (imgKey.isEmpty()) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 try { startActivityForResult(i, RQ_IMG); } catch (Exception e) { toast("Selezione delle immagini non disponibile"); }
             });
         }

@@ -38,6 +38,19 @@ final class Update {
 
     interface Cb { void done(); }
 
+    /** Con la chiave privata ricevuta dal telefono scarica dall'archivio privato, altrimenti dall'indirizzo pubblico. */
+    static HttpURLConnection open(Context c, String path) throws Exception {
+        String t = Rcp.prefs(c).getString("dist", "");
+        HttpURLConnection h;
+        if (!t.isEmpty()) {
+            h = (HttpURLConnection) new URL("https://api.github.com/repos/giacomocorica-sys/app-studio/contents/" + path + "?ref=anestesia-dist&t=" + System.currentTimeMillis()).openConnection();
+            h.setRequestProperty("Authorization", "Bearer " + t);
+            h.setRequestProperty("Accept", "application/vnd.github.raw");
+        } else h = (HttpURLConnection) new URL(BASE + path + "?t=" + System.currentTimeMillis()).openConnection();
+        h.setUseCaches(false);
+        return h;
+    }
+
     static long myCode(Context c) {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode(); } catch (Exception e) { return 0; }
     }
@@ -55,7 +68,7 @@ final class Update {
         if (!quiet) stato = "Controllo…";
         new Thread(() -> {
             try {
-                HttpURLConnection h = (HttpURLConnection) new URL(BASE + "anestesia-orologio.json?t=" + System.currentTimeMillis()).openConnection();
+                HttpURLConnection h = open(c, "anestesia-orologio.json");
                 h.setConnectTimeout(15000); h.setReadTimeout(20000); h.setUseCaches(false);
                 if (h.getResponseCode() != 200) throw new Exception();
                 JSONObject j = new JSONObject(new String(readAll(h.getInputStream()), StandardCharsets.UTF_8));
@@ -96,8 +109,7 @@ final class Update {
         new Thread(() -> {
             try {
                 File f = new File(c.getCacheDir(), "orologio.apk");
-                HttpURLConnection h = (HttpURLConnection) new URL(BASE + j.optString("apk", "Anestesia-Orologio.apk")
-                        + "?t=" + System.currentTimeMillis()).openConnection();
+                HttpURLConnection h = open(c, j.optString("apk", "Anestesia-Orologio.apk"));
                 h.setConnectTimeout(15000); h.setReadTimeout(60000);
                 int len = h.getContentLength();
                 try (InputStream in = h.getInputStream(); FileOutputStream o = new FileOutputStream(f)) {
