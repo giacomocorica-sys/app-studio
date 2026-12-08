@@ -113,6 +113,10 @@ final class Sync {
                 String url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + enc(CLIENT_ID)
                         + "&redirect_uri=" + enc(redirect) + "&response_type=code&scope=" + enc("openid email")
                         + "&code_challenge=" + challenge + "&code_challenge_method=S256&prompt=select_account";
+                try {
+                    Intent svc = new Intent(a, SignInService.class);
+                    if (android.os.Build.VERSION.SDK_INT >= 26) a.startForegroundService(svc); else a.startService(svc);
+                } catch (Exception ignored) { }
                 ui.post(() -> {
                     try { a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                     catch (Exception e) { toast("Non trovo un browser per l'accesso"); }
@@ -138,6 +142,7 @@ final class Sync {
                     o.flush();
                 } finally {
                     ss.close();
+                    try { a.stopService(new Intent(a, SignInService.class)); } catch (Exception ignored) { }
                 }
                 Intent back = new Intent(a, MainActivity.class);
                 back.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NEW_TASK);
