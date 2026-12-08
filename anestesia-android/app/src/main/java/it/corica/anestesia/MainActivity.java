@@ -142,6 +142,7 @@ public class MainActivity extends Activity {
 
         fetchPage(false);
         web.postDelayed(() -> updater.check(true), 4000);
+        web.postDelayed(() -> { if (ttsState == 0) initTts(false); }, 1500);
         if (isOrologio(getIntent())) WearPhone.show(this, true);
     }
 
@@ -313,24 +314,63 @@ public class MainActivity extends Activity {
     }
 
     /** Lettura ad alta voce delle voci della checklist (sintesi vocale del telefono). */
-    private void say(String text) {
-        if (tts == null) {
-            tts = new android.speech.tts.TextToSpeech(this, st -> {
-                ttsOk = st == android.speech.tts.TextToSpeech.SUCCESS;
-                if (ttsOk) {
-                    tts.setLanguage(java.util.Locale.ITALIAN);
-                    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
-                        @Override public void onStart(String id) { }
-                        @Override public void onDone(String id) { js("window.onSpoken&&onSpoken()"); }
-                        @Override public void onError(String id) { js("window.onSpoken&&onSpoken()"); }
-                    });
-                    tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ck");
-                } else js("window.onSpoken&&onSpoken()");
+    private String pendingSay;
+    private int ttsState; // 0 non avviata, 1 in avvio, 2 pronta, 3 non disponibile
+    private boolean ttsTriedDefault;
+
+    private boolean hasPkg(String p) {
+        try { getPackageManager().getPackageInfo(p, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    private void initTts(boolean useDefault) {
+        android.speech.tts.TextToSpeech.OnInitListener l = st -> {
+            ttsOk = false;
+            if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                int r = tts.setLanguage(java.util.Locale.ITALY);
+                if (r < 0) r = tts.setLanguage(java.util.Locale.ITALIAN);
+                ttsOk = r >= 0;
+            }
+            if (!ttsOk && !ttsTriedDefault) {
+                ttsTriedDefault = true;
+                try { tts.shutdown(); } catch (Exception ignored) { }
+                tts = null;
+                initTts(true);
+                return;
+            }
+            if (!ttsOk) {
+                ttsState = 3;
+                toast("Manca la voce italiana della sintesi vocale: installala dalle impostazioni");
+                try { startActivity(new Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)); } catch (Exception ignored) { }
+                if (pendingSay != null) { pendingSay = null; js("window.onSpoken&&onSpoken()"); }
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 21)
+                tts.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                @Override public void onStart(String id) { }
+                @Override public void onDone(String id) { js("window.onSpoken&&onSpoken()"); }
+                @Override public void onError(String id) { js("window.onSpoken&&onSpoken()"); }
             });
-            return;
-        }
-        if (ttsOk) tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ck");
-        else js("window.onSpoken&&onSpoken()");
+            ttsState = 2;
+            if (pendingSay != null) { String t = pendingSay; pendingSay = null; runOnUiThread(() -> say(t)); }
+        };
+        ttsState = 1;
+        String eng = !useDefault && hasPkg("com.google.android.tts") ? "com.google.android.tts" : null;
+        tts = eng != null ? new android.speech.tts.TextToSpeech(this, l, eng) : new android.speech.tts.TextToSpeech(this, l);
+    }
+
+    private void say(String text) {
+        if (ttsState == 3) { js("window.onSpoken&&onSpoken()"); return; }
+        if (ttsState != 2) { pendingSay = text; if (ttsState == 0) initTts(false); return; }
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0)
+            toast("Il volume multimediale è a zero: alzalo per sentire i passaggi");
+        Bundle pb = new Bundle();
+        pb.putFloat(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f);
+        if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, pb, "ck") != android.speech.tts.TextToSpeech.SUCCESS)
+            js("window.onSpoken&&onSpoken()");
     }
 
     @Override
