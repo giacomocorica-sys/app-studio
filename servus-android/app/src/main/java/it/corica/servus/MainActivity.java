@@ -68,6 +68,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("servus_update", MODE_PRIVATE);
+        // Dopo l'installazione di una nuova versione dell'app si riparte dalla pagina inclusa nell'app:
+        // una copia scaricata prima potrebbe essere più vecchia.
+        try {
+            long vc = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            if (prefs.getLong("app", -1) != vc) {
+                webFile().delete();
+                prefs.edit().putLong("app", vc).putString("etag", "").apply();
+            }
+        } catch (Exception ignored) { }
         pendingAction = actionOf(getIntent());
         web = new WebView(this);
         web.setBackgroundColor(0xFFFAFAFA);
