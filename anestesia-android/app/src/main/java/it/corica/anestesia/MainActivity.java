@@ -12,6 +12,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -106,7 +107,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
         web.loadUrl(START);
 
-        fetchPage();
+        fetchPage(false);
         web.postDelayed(() -> updater.check(true), 4000);
     }
 
@@ -119,41 +120,56 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Dopo una lunga pausa ricarica la pagina se nel frattempo ne è arrivata una nuova.
-        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30 * 60_000L) {
-            if (prefs.getBoolean("fresh", false)) {
-                prefs.edit().putBoolean("fresh", false).apply();
-                web.reload();
-            }
-            fetchPage();
-        }
+        // Al ritorno nell'app controlla se ci sono contenuti nuovi.
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 60_000L) fetchPage(false);
     }
 
-    /** Scarica la versione più recente della pagina; viene usata alla prossima apertura. */
-    private void fetchPage() {
+    /** Pagina attualmente in uso: quella scaricata, altrimenti quella inclusa nell'APK. */
+    private byte[] currentPage() {
+        try {
+            File f = webFile();
+            return readAll(f.length() > 10_000 ? new FileInputStream(f) : getAssets().open("index.html"));
+        } catch (Exception e) { return new byte[0]; }
+    }
+
+    /**
+     * Scarica la versione più recente della pagina. Se è diversa da quella in uso la salva
+     * e avvisa la pagina, che propone «Aggiorna ora». manual = richiesto dal pulsante.
+     */
+    void fetchPage(boolean manual) {
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(PAGE_URL).openConnection();
+                HttpURLConnection c = (HttpURLConnection) new URL(PAGE_URL + "?t=" + System.currentTimeMillis()).openConnection();
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(20000);
-                String etag = prefs.getString("etag", "");
-                if (!etag.isEmpty() && webFile().exists()) c.setRequestProperty("If-None-Match", etag);
-                if (c.getResponseCode() != 200) { c.disconnect(); return; }
+                c.setUseCaches(false);
+                c.setRequestProperty("Cache-Control", "no-cache");
+                if (c.getResponseCode() != 200) throw new Exception();
                 byte[] data = readAll(c.getInputStream());
-                String newTag = c.getHeaderField("ETag");
                 c.disconnect();
                 String html = new String(data, StandardCharsets.UTF_8);
-                if (data.length < 10_000 || !html.contains(MARK) || !html.contains("</html>")) return;
+                if (data.length < 10_000 || !html.contains(MARK) || !html.contains("</html>")) throw new Exception();
+                if (java.util.Arrays.equals(data, currentPage())) {
+                    if (manual) toast("Contenuti già aggiornati");
+                    return;
+                }
                 File f = webFile();
                 f.getParentFile().mkdirs();
                 File tmp = new File(f.getParentFile(), "index.tmp");
                 try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(data); }
-                if (tmp.renameTo(f)) {
-                    prefs.edit().putString("etag", newTag == null ? "" : newTag).putBoolean("fresh", true).apply();
-                }
-            } catch (Exception ignored) { }
+                if (!tmp.renameTo(f)) throw new Exception();
+                runOnUiThread(() -> {
+                    if (manual) web.reload();
+                    else web.evaluateJavascript("window.appUpdateReady&&appUpdateReady()", null);
+                });
+                if (manual) toast("Contenuti aggiornati");
+            } catch (Exception e) {
+                if (manual) toast("Non riesco a scaricare gli aggiornamenti: serve internet");
+            }
         }).start();
     }
+
+    private void toast(String m) { runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_SHORT).show()); }
 
     static byte[] readAll(InputStream in) throws Exception {
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -175,7 +191,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String version() { return AppUpdate.myName(MainActivity.this); }
 
+        /** Pulsante «Aggiornamenti»: contenuti subito, poi eventuale nuova versione dell'APK. */
         @JavascriptInterface
-        public void checkUpdate() { runOnUiThread(() -> updater.check(false)); }
+        public void checkUpdate() { fetchPage(true); runOnUiThread(() -> updater.check(false)); }
+
+        @JavascriptInterface
+        public void reload() { runOnUiThread(() -> web.reload()); }
     }
 }
