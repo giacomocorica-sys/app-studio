@@ -49,6 +49,39 @@ final class WearPhone {
         } catch (Throwable ignored) { } // senza Google Play services l'app funziona lo stesso
     }
 
+    // ---------- checklist delle emergenze ----------
+
+    static void sendChecklist(Context c, String json) {
+        try {
+            PutDataMapRequest r = PutDataMapRequest.create("/checklist");
+            r.getDataMap().putString("json", json);
+            r.getDataMap().putLong("ts", System.currentTimeMillis());
+            Wearable.getDataClient(c.getApplicationContext()).putDataItem(r.asPutDataRequest().setUrgent());
+        } catch (Throwable ignored) { }
+    }
+
+    /** Spunta arrivata dall'orologio: subito nella pagina se aperta, altrimenti in coda. */
+    static synchronized void onCheck(Context c, String json) {
+        MainActivity a = MainActivity.live;
+        try {
+            JSONObject o = new JSONObject(json);
+            if (a != null && a.web != null) {
+                String js = "window.onWearCheck&&onWearCheck(" + JSONObject.quote(o.optString("k")) + "," + o.optInt("i") + "," + o.optBoolean("v") + ")";
+                a.runOnUiThread(() -> a.web.evaluateJavascript(js, null));
+                return;
+            }
+            JSONArray q = new JSONArray(prefs(c).getString("ckPending", "[]"));
+            q.put(o);
+            prefs(c).edit().putString("ckPending", q.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    static synchronized String takePending(Context c) {
+        String s = prefs(c).getString("ckPending", "[]");
+        prefs(c).edit().remove("ckPending").apply();
+        return s;
+    }
+
     // ---------- registri dall'orologio ----------
 
     static JSONArray logs(Context c) {

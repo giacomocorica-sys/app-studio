@@ -66,6 +66,8 @@ public class MainActivity extends Activity {
         idle.addView(start, sp);
         idle.addView(Ui.button(this, "Dosi d'emergenza", Ui.TEAL, Ui.TESTO,
                 v -> startActivity(new Intent(this, DosiActivity.class))), Ui.wide(this, 12));
+        idle.addView(Ui.button(this, "Checklist", Ui.TEAL, Ui.TESTO,
+                v -> startActivity(new Intent(this, ChecklistActivity.class))), Ui.wide(this, 6));
         idle.addView(Ui.button(this, "Registri", Ui.GRIGIO, Ui.TESTO,
                 v -> startActivity(new Intent(this, RegistriActivity.class))), Ui.wide(this, 6));
         tUltimo = Ui.text(this, "", 13, Ui.TENUE, false);

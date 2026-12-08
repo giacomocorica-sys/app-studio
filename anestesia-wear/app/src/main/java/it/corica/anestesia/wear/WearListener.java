@@ -12,8 +12,10 @@ public class WearListener extends WearableListenerService {
     @Override
     public void onDataChanged(DataEventBuffer events) {
         for (DataEvent e : events) {
-            if (e.getType() == DataEvent.TYPE_CHANGED && "/paziente".equals(e.getDataItem().getUri().getPath()))
-                Sync.savePaziente(this, e.getDataItem());
+            if (e.getType() != DataEvent.TYPE_CHANGED) continue;
+            String p = e.getDataItem().getUri().getPath();
+            if ("/paziente".equals(p)) Sync.savePaziente(this, e.getDataItem());
+            else if ("/checklist".equals(p)) Sync.saveChecklist(this, e.getDataItem());
         }
     }
 

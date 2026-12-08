@@ -16,6 +16,8 @@ import org.json.JSONObject;
  * /paziente   telefono → orologio: paziente, pesi e dosi d'emergenza già calcolate dal telefono
  * /registro/… orologio → telefono: registro dell'arresto (resta in coda finché il telefono non è raggiungibile)
  * /ricevuto   telefono → orologio: conferma di ricezione del registro
+ * /checklist  telefono → orologio: checklist delle emergenze con le spunte
+ * /check      orologio → telefono: una spunta fatta sull'orologio
  */
 final class Sync {
     static void sendLog(Context c, JSONObject j) {
@@ -40,6 +42,7 @@ final class Sync {
                     if (t.isSuccessful() && t.getResult() != null) {
                         for (DataItem it : t.getResult()) {
                             if ("/paziente".equals(it.getUri().getPath())) savePaziente(app, it);
+                            else if ("/checklist".equals(it.getUri().getPath())) saveChecklist(app, it);
                         }
                         t.getResult().release();
                     }
@@ -52,6 +55,26 @@ final class Sync {
     static void savePaziente(Context c, DataItem it) {
         String json = DataMapItem.fromDataItem(it).getDataMap().getString("json");
         if (json != null) Rcp.prefs(c).edit().putString("paziente", json).apply();
+    }
+
+    static void saveChecklist(Context c, DataItem it) {
+        String json = DataMapItem.fromDataItem(it).getDataMap().getString("json");
+        if (json != null) Rcp.prefs(c).edit().putString("checklist", json).apply();
+    }
+
+    static JSONObject checklist(Context c) {
+        try { return new JSONObject(Rcp.prefs(c).getString("checklist", "")); } catch (Exception e) { return null; }
+    }
+
+    /** Spunta fatta sull'orologio → telefono (/check). */
+    static void sendCheck(Context c, String k, int i, boolean v) {
+        Context app = c.getApplicationContext();
+        try {
+            byte[] b = new JSONObject().put("k", k).put("i", i).put("v", v).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            Wearable.getNodeClient(app).getConnectedNodes().addOnSuccessListener(ns -> {
+                for (com.google.android.gms.wearable.Node n : ns) Wearable.getMessageClient(app).sendMessage(n.getId(), "/check", b);
+            });
+        } catch (Exception ignored) { }
     }
 
     static JSONObject paziente(Context c) {

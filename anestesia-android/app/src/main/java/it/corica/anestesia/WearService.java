@@ -11,8 +11,13 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 
-/** Riceve i registri dell'arresto dall'orologio anche ad app chiusa. */
+/** Riceve i registri dell'arresto e le spunte delle checklist dall'orologio anche ad app chiusa. */
 public class WearService extends WearableListenerService {
+    @Override
+    public void onMessageReceived(com.google.android.gms.wearable.MessageEvent m) {
+        if ("/check".equals(m.getPath())) WearPhone.onCheck(this, new String(m.getData(), StandardCharsets.UTF_8));
+    }
+
     @Override
     public void onDataChanged(DataEventBuffer events) {
         for (DataEvent e : events) {

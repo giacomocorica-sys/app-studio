@@ -54,6 +54,9 @@ public class MainActivity extends Activity {
     private static final String MARK = "Calcolatore anestesia";
 
     WebView web;
+    static MainActivity live;
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsOk;
     AppUpdate updater;
     private SharedPreferences prefs;
     private long pausedAt = 0;
@@ -131,6 +134,7 @@ public class MainActivity extends Activity {
             }
         });
         updater = new AppUpdate(this);
+        live = this;
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
         web.loadUrl(START + hashFrom(getIntent()));
 
@@ -173,9 +177,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int rq, int res, Intent data) {
         super.onActivityResult(rq, res, data);
-        if (rq == RQ_VOICE && res == RESULT_OK && data != null) {
-            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (rq == RQ_VOICE) {
+            ArrayList<String> r = res == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
             if (r != null && !r.isEmpty()) js("window.onVoice&&onVoice(" + JSONObject.quote(r.get(0)) + ")");
+            else js("window.onVoiceEnd&&onVoiceEnd()");
         } else if (rq == RQ_SAVE) {
             if (res == RESULT_OK && data != null && data.getData() != null && pendingSave != null) {
                 try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
@@ -245,6 +250,34 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         pausedAt = System.currentTimeMillis();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (live == this) live = null;
+        if (tts != null) tts.shutdown();
+        super.onDestroy();
+    }
+
+    /** Lettura ad alta voce delle voci della checklist (sintesi vocale del telefono). */
+    private void say(String text) {
+        if (tts == null) {
+            tts = new android.speech.tts.TextToSpeech(this, st -> {
+                ttsOk = st == android.speech.tts.TextToSpeech.SUCCESS;
+                if (ttsOk) {
+                    tts.setLanguage(java.util.Locale.ITALIAN);
+                    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                        @Override public void onStart(String id) { }
+                        @Override public void onDone(String id) { js("window.onSpoken&&onSpoken()"); }
+                        @Override public void onError(String id) { js("window.onSpoken&&onSpoken()"); }
+                    });
+                    tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ck");
+                } else js("window.onSpoken&&onSpoken()");
+            });
+            return;
+        }
+        if (ttsOk) tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ck");
+        else js("window.onSpoken&&onSpoken()");
     }
 
     @Override
@@ -457,6 +490,17 @@ public class MainActivity extends Activity {
             if (fs != null) for (File f : fs) a.put(f.getName());
             return a.toString();
         }
+
+        @JavascriptInterface
+        public void speak(String text) { runOnUiThread(() -> say(text)); }
+
+        /** Checklist delle emergenze e loro stato verso l'orologio. */
+        @JavascriptInterface
+        public void wearChecklist(String json) { WearPhone.sendChecklist(MainActivity.this, json); }
+
+        /** Spunte fatte sull'orologio mentre l'app era chiusa. */
+        @JavascriptInterface
+        public String wearPending() { return WearPhone.takePending(MainActivity.this); }
 
         @JavascriptInterface
         public void reload() { runOnUiThread(() -> { reloadPage(); toast("Contenuti aggiornati"); }); }
