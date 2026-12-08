@@ -213,7 +213,7 @@ public class MainActivity extends Activity {
                                 java.util.zip.ZipEntry e;
                                 while ((e = z.getNextEntry()) != null) {
                                     String en = new File(e.getName()).getName();
-                                    if (e.isDirectory() || !en.toLowerCase().matches(".*\\.(jpe?g|png|webp)")) continue;
+                                    if (e.isDirectory() || !en.toLowerCase().matches(".*\\.(jpe?g|png|webp|mp4)")) continue;
                                     String safe = "z_" + System.nanoTime() + "_" + en.replaceAll("[^A-Za-z0-9._-]", "_");
                                     try (FileOutputStream o = new FileOutputStream(new File(userImgDir(), safe))) {
                                         byte[] b = new byte[65536]; int n; while ((n = z.read(b)) > 0) o.write(b, 0, n);
