@@ -1,2 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">Anestesia</string></resources>
+<resources>
+  <string name="app_name">Anestesia</string>
+  <string name="sc_em">Emergenze</string>
+  <string name="sc_ce">Cerca</string>
+  <string name="sc_ai">Assistente</string>
+  <string name="sc_fa">Farmaci</string>
+</resources>

@@ -13,6 +13,19 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
+import android.speech.RecognizerIntent;
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewFeature;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.util.ArrayList;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -71,6 +84,12 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
         s.setTextZoom(100);
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY))
+                WebSettingsCompat.setForceDarkStrategy(s, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY);
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK))
+                WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_AUTO);
+        } catch (Throwable ignored) { }
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .setDomain(HOST)
@@ -106,10 +125,76 @@ public class MainActivity extends Activity {
         });
         updater = new AppUpdate(this);
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
-        web.loadUrl(START);
+        web.loadUrl(START + hashFrom(getIntent()));
 
         fetchPage(false);
         web.postDelayed(() -> updater.check(true), 4000);
+    }
+
+    /** Scorciatoie: anestesia://tab/em apre la sezione Emergenze. */
+    private static String hashFrom(Intent i) {
+        try {
+            Uri d = i == null ? null : i.getData();
+            if (d != null && "anestesia".equals(d.getScheme())) {
+                String t = d.getLastPathSegment();
+                if (t != null && t.matches("[a-z]{2,4}")) return "#" + t;
+            }
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String h = hashFrom(i);
+        if (!h.isEmpty() && web != null) web.evaluateJavascript("location.hash=" + JSONObject.quote(h), null);
+    }
+
+    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14;
+    private String pendingSave;
+
+    private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
+
+    @Override
+    protected void onActivityResult(int rq, int res, Intent data) {
+        super.onActivityResult(rq, res, data);
+        if (rq == RQ_VOICE && res == RESULT_OK && data != null) {
+            ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (r != null && !r.isEmpty()) js("window.onVoice&&onVoice(" + JSONObject.quote(r.get(0)) + ")");
+        } else if (rq == RQ_SAVE) {
+            if (res == RESULT_OK && data != null && data.getData() != null && pendingSave != null) {
+                try (OutputStream o = getContentResolver().openOutputStream(data.getData())) {
+                    o.write(pendingSave.getBytes(StandardCharsets.UTF_8));
+                    toast("Backup salvato");
+                } catch (Exception e) { toast("Backup non salvato"); }
+            }
+            pendingSave = null;
+        } else if (rq == RQ_OPEN && res == RESULT_OK && data != null && data.getData() != null) {
+            try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                String t = new String(readAll(in), StandardCharsets.UTF_8);
+                js("window.onBackupLoaded&&onBackupLoaded(" + JSONObject.quote(t) + ")");
+            } catch (Exception e) { toast("File non leggibile"); }
+        } else if (rq == RQ_AUTH) {
+            js("window.onAuth&&onAuth(" + (res == RESULT_OK) + ")");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void authenticate() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            BiometricPrompt bp = new BiometricPrompt.Builder(this)
+                    .setTitle("Sblocca le note")
+                    .setDeviceCredentialAllowed(true)
+                    .build();
+            bp.authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { js("window.onAuth&&onAuth(true)"); }
+                @Override public void onAuthenticationError(int c, CharSequence m) { js("window.onAuth&&onAuth(false)"); }
+            });
+        } else {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            Intent i = km == null ? null : km.createConfirmDeviceCredentialIntent("Sblocca le note", null);
+            if (i != null) startActivityForResult(i, RQ_AUTH); else js("window.onAuth&&onAuth(true)");
+        }
     }
 
     @Override
@@ -209,6 +294,73 @@ public class MainActivity extends Activity {
         /** Pulsante «Aggiornamenti»: contenuti subito, poi eventuale nuova versione dell'APK. */
         @JavascriptInterface
         public void checkUpdate() { fetchPage(true); runOnUiThread(() -> updater.check(false)); }
+
+        @JavascriptInterface
+        public void voice() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT");
+                    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Parla ora");
+                    startActivityForResult(i, RQ_VOICE);
+                } catch (Exception e) { toast("Riconoscimento vocale non disponibile"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void print() {
+            runOnUiThread(() -> {
+                PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                if (pm != null) pm.print("Anestesia", web.createPrintDocumentAdapter("Anestesia"), new PrintAttributes.Builder().build());
+            });
+        }
+
+        @JavascriptInterface
+        public void saveFile(String name, String content) {
+            pendingSave = content;
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/json").putExtra(Intent.EXTRA_TITLE, name);
+                try { startActivityForResult(i, RQ_SAVE); } catch (Exception e) { toast("Salvataggio non disponibile"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void openFile() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                try { startActivityForResult(i, RQ_OPEN); } catch (Exception e) { toast("Apertura non disponibile"); }
+            });
+        }
+
+        @JavascriptInterface
+        public void auth() { runOnUiThread(MainActivity.this::authenticate); }
+
+        /** Richieste all'assistente fatte dall'app (solo verso Gemini). */
+        @JavascriptInterface
+        public void http(String id, String url, String method, String body) {
+            new Thread(() -> {
+                int code = 0; String text = "";
+                try {
+                    URL u = new URL(url);
+                    if (!"generativelanguage.googleapis.com".equals(u.getHost()) || !"https".equals(u.getProtocol())) throw new SecurityException();
+                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(15000); c.setReadTimeout(120000);
+                    c.setRequestMethod("POST".equals(method) ? "POST" : "GET");
+                    if ("POST".equals(method)) {
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json");
+                        try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
+                    }
+                    code = c.getResponseCode();
+                    InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    text = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+                    c.disconnect();
+                } catch (Exception e) { code = 0; text = "{\"error\":{\"message\":\"Serve internet\"}}"; }
+                js("window.onHttp&&onHttp(" + JSONObject.quote(id) + "," + code + "," + JSONObject.quote(text) + ")");
+            }).start();
+        }
 
         @JavascriptInterface
         public void reload() { runOnUiThread(() -> { reloadPage(); toast("Contenuti aggiornati"); }); }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="em" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_em">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://tab/em"/>
+  </shortcut>
+  <shortcut android:shortcutId="ce" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_ce">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://tab/ce"/>
+  </shortcut>
+  <shortcut android:shortcutId="ai" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_ai">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://tab/ai"/>
+  </shortcut>
+  <shortcut android:shortcutId="fa" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/sc_fa">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="it.corica.anestesia.app" android:targetClass="it.corica.anestesia.MainActivity" android:data="anestesia://tab/fa"/>
+  </shortcut>
+</shortcuts>
