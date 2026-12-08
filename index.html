@@ -1284,17 +1284,23 @@ function fsInit(){$("#em").insertAdjacentHTML("afterbegin",`<div id="emfsBar"><b
 const hasImg=()=>window.AndroidApp&&"pickImg" in AndroidApp;
 let teeImg={};try{teeImg=JSON.parse(localStorage.getItem("anest_teeimg"))||{}}catch(e){}
 const teeImgS=()=>{try{localStorage.setItem("anest_teeimg",JSON.stringify(teeImg))}catch(e){}};
-function rTeeImg(){const iw=$("#teeImpW");if(iw)iw.innerHTML=hasImg()?`<button class="bt" data-teeimp>📥 Importa immagini TEE (ZIP o foto)</button>`:"";document.querySelectorAll(".tvx").forEach(d=>{const n=d.dataset.tv,a=teeImg[n]||[];
- d.innerHTML=a.map(f=>`<figure class="tvf${/tee\d{2}\.(jpe?g|png)$/i.test(f)?" tvw":""}"><img src="/userimg/${encodeURIComponent(f)}" alt="Immagine della proiezione ${n}" loading="lazy" data-tvzoom><button class="tvdel" data-tvdel="${n}|${esc(f)}" aria-label="Elimina immagine">×</button></figure>`).join("")+
-  `<span class="tvb"><a href="${VTEE}" target="_blank" rel="noopener">Proiezione reale (Virtual TEE)</a>${hasImg()?` · <button class="lk" data-tvadd="${n}">📷 Aggiungi immagine</button>`:""}</span>`})}
-window.onImgs=arr=>{let ok=0,no=0;for(const x of arr||[]){const m=String(x.name).toLowerCase().match(/tee[\s_-]*0*(\d{1,2})/)||String(x.name).match(/^0*(\d{1,2})[^\d]/);const n=m?+m[1]:0;if(n>=1&&n<=28){(teeImg[n]=teeImg[n]||[]).push(x.file);ok++}else{no++;AndroidApp.deleteImg(x.file)}}
+const TEEK=["mov","mv","av","root","tv","lv","laa","ias","td"];
+const TEEPH=[["mov","#tc_tee figure",1],["mv","Mitrale"],["av","Aortica"],["root","Radice aortica"],["tv","Tricuspide"],["lv","Ventricolo sinistro"],["laa","Auricola sinistra"],["ias","Test con bolle"],["td","Tridimensionale"]];
+function teePh(){for(const [k,lab,fig] of TEEPH){if(document.querySelector(`.tvx[data-tv="${k}"]`))continue;
+ if(fig){const f=document.querySelectorAll(lab)[fig];if(f)f.insertAdjacentHTML("afterend",`<div class="tvx" data-tv="${k}"></div>`);continue}
+ const sp=[...document.querySelectorAll("#tc_tee .ck span")].find(x=>{const b=x.querySelector("b");return b&&b.textContent.trim().startsWith(lab)});if(sp)sp.insertAdjacentHTML("beforeend",`<div class="tvx" data-tv="${k}"></div>`)}}
+function rTeeImg(){teePh();const iw=$("#teeImpW");if(iw)iw.innerHTML=hasImg()?`<button class="bt" data-teeimp>📥 Importa immagini TEE (ZIP o foto)</button>`:"";document.querySelectorAll(".tvx").forEach(d=>{const n=d.dataset.tv,a=teeImg[n]||[];
+ d.innerHTML=a.map(f=>`<figure class="tvf${/tee\d{2}\.(jpe?g|png)$/i.test(f)?" tvw tv3":/tee(-[a-z]+\d*|\d{2}b)\.(jpe?g|png)$/i.test(f)?" tvw":""}"><img src="/userimg/${encodeURIComponent(f)}" alt="Immagine della proiezione ${n}" loading="lazy" data-tvzoom><button class="tvdel" data-tvdel="${n}|${esc(f)}" aria-label="Elimina immagine">×</button></figure>`).join("")+
+  (/^\d+$/.test(n)?`<span class="tvb"><a href="${VTEE}" target="_blank" rel="noopener">Proiezione reale (Virtual TEE)</a>${hasImg()?` · <button class="lk" data-tvadd="${n}">📷 Aggiungi immagine</button>`:""}</span>`:(hasImg()?`<span class="tvb"><button class="lk" data-tvadd="${n}">📷 Aggiungi immagine</button></span>`:""))})}
+window.onImgs=arr=>{let ok=0,no=0;for(const x of arr||[]){const nm=String(x.name).toLowerCase(),a=nm.match(/tee-([a-z]+)\d*\./),m=nm.match(/tee[\s_]*0*(\d{1,2})[a-z]?\./)||nm.match(/^0*(\d{1,2})[^\d]/);const n=a?a[1]:m?+m[1]:0;
+ if(a&&TEEK.includes(n)||n>=1&&n<=28){const L=teeImg[n]=teeImg[n]||[];if(!L.some(f=>f.endsWith("_"+x.name.replace(/[^A-Za-z0-9._-]/g,"_"))))L.push(x.file);else AndroidApp.deleteImg(x.file);ok++}else{no++;AndroidApp.deleteImg(x.file)}}
  teeImgS();rTeeImg();const st=$("#teeImpS");if(st)st.textContent=ok?`${ok} immagini abbinate alle proiezioni${no?`, ${no} non riconosciute (il nome deve contenere tee01…tee28)`:""}.`:"Nessuna immagine riconosciuta: i nomi devono contenere tee01…tee28."};
 window.onImg=(k,f)=>{if(!f||!k.startsWith("tee"))return;const n=k.slice(3);(teeImg[n]=teeImg[n]||[]).push(f);teeImgS();rTeeImg()};
 document.addEventListener("click",e=>{const t=e.target.closest("[data-tvadd],[data-tvdel],[data-tvzoom],[data-teeimp]");if(!t)return;e.preventDefault();e.stopPropagation();
  if(t.hasAttribute("data-teeimp")){AndroidApp.pickImg("");return}
  if(t.dataset.tvadd)AndroidApp.pickImg("tee"+t.dataset.tvadd);
  else if(t.dataset.tvdel){const [n,f]=t.dataset.tvdel.split("|");teeImg[n]=(teeImg[n]||[]).filter(x=>x!==f);teeImgS();AndroidApp.deleteImg(f);rTeeImg()}
- else{const r=t.getBoundingClientRect(),fx=(e.clientX-r.left)/r.width,split=t.closest(".tvw")?(fx<0.35?0:fx<0.67?1:2):-1;tvZoom(t.src,split)}},true);
+ else{const r=t.getBoundingClientRect(),fx=(e.clientX-r.left)/r.width,split=t.closest(".tv3")?(fx<0.35?0:fx<0.67?1:2):-1;tvZoom(t.src,split)}},true);
 // visualizzazione a tutto schermo: per le immagini importate un tocco apre il pannello toccato (schema, modello 3D o ecografia)
 const TVP=[[0,0.345],[0.345,0.665],[0.665,1]],TVN=["Schema","Modello 3D","Ecografia"];
 function tvZoom(src,k){const o=document.createElement("div");o.className="tvzoom";
@@ -1446,7 +1452,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='8 dicembre 2026 · 25';
+const PAGE='8 dicembre 2026 · 26';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
