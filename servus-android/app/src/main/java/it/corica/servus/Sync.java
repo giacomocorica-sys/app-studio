@@ -107,7 +107,7 @@ final class Sync {
                 new SecureRandom().nextBytes(rnd);
                 String verifier = b64(rnd);
                 String challenge = b64(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
-                ServerSocket ss = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+                ServerSocket ss = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
                 ss.setSoTimeout(240_000);
                 String redirect = "http://127.0.0.1:" + ss.getLocalPort();
                 String url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + enc(CLIENT_ID)
@@ -122,24 +122,46 @@ final class Sync {
                     catch (Exception e) { toast("Non trovo un browser per l'accesso"); }
                 });
                 String code = null;
-                try (Socket s = ss.accept()) {
-                    InputStream in = s.getInputStream();
-                    StringBuilder line = new StringBuilder();
-                    int ch;
-                    while ((ch = in.read()) != -1 && ch != '\n') line.append((char) ch);
-                    String req = line.toString();
-                    int q = req.indexOf("code=");
-                    if (q >= 0) {
-                        int end = req.indexOf('&', q);
-                        if (end < 0) end = req.indexOf(' ', q);
-                        code = URLDecoder.decode(req.substring(q + 5, end), "UTF-8");
+                boolean answered = false;
+                long until = System.currentTimeMillis() + 240_000;
+                try {
+                    // Chrome può aprire connessioni "di prova" senza richiesta (preconnessioni) o chiedere la favicon:
+                    // si accettano più connessioni finché non arriva quella con il codice.
+                    while (!answered && System.currentTimeMillis() < until) {
+                        try (Socket s = ss.accept()) {
+                            s.setSoTimeout(8000);
+                            String req;
+                            try {
+                                InputStream in = s.getInputStream();
+                                StringBuilder line = new StringBuilder();
+                                int ch;
+                                while ((ch = in.read()) != -1 && ch != '\n') line.append((char) ch);
+                                req = line.toString();
+                            } catch (Exception e) { continue; }
+                            boolean hasCode = req.contains("code="), hasErr = req.contains("error=");
+                            if (!hasCode && !hasErr) {
+                                OutputStream o = s.getOutputStream();
+                                o.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                                o.flush();
+                                continue;
+                            }
+                            if (hasCode) {
+                                int q = req.indexOf("code=");
+                                int e1 = req.indexOf('&', q), e2 = req.indexOf(' ', q);
+                                int end = e1 < 0 ? e2 : (e2 < 0 ? e1 : Math.min(e1, e2));
+                                code = URLDecoder.decode(req.substring(q + 5, end < 0 ? req.length() : end), "UTF-8");
+                            }
+                            answered = true;
+                            String page = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                                    + "<body style='font-family:sans-serif;text-align:center;padding:40px'><h2>"
+                                    + (code != null ? "Accesso fatto ✓" : "Accesso annullato") + "</h2><p>Torna a Servus Deutsch.</p>";
+                            OutputStream o = s.getOutputStream();
+                            o.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" + page).getBytes(StandardCharsets.UTF_8));
+                            o.flush();
+                        } catch (java.net.SocketTimeoutException te) {
+                            break;
+                        }
                     }
-                    String page = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                            + "<body style='font-family:sans-serif;text-align:center;padding:40px'><h2>"
-                            + (code != null ? "Accesso fatto ✓" : "Accesso annullato") + "</h2><p>Torna a Servus Deutsch.</p>";
-                    OutputStream o = s.getOutputStream();
-                    o.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" + page).getBytes(StandardCharsets.UTF_8));
-                    o.flush();
                 } finally {
                     ss.close();
                     try { a.stopService(new Intent(a, SignInService.class)); } catch (Exception ignored) { }
