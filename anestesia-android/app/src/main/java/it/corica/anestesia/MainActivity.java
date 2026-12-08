@@ -337,14 +337,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void auth() { runOnUiThread(MainActivity.this::authenticate); }
 
-        /** Richieste all'assistente fatte dall'app (solo verso Gemini). */
+        /** Richieste fatte dall'app (solo verso Gemini e PubMed). */
         @JavascriptInterface
         public void http(String id, String url, String method, String body) {
             new Thread(() -> {
                 int code = 0; String text = "";
                 try {
                     URL u = new URL(url);
-                    if (!"generativelanguage.googleapis.com".equals(u.getHost()) || !"https".equals(u.getProtocol())) throw new SecurityException();
+                    String hst = u.getHost();
+                    if (!("generativelanguage.googleapis.com".equals(hst) || "eutils.ncbi.nlm.nih.gov".equals(hst)) || !"https".equals(u.getProtocol())) throw new SecurityException();
                     HttpURLConnection c = (HttpURLConnection) u.openConnection();
                     c.setConnectTimeout(15000); c.setReadTimeout(120000);
                     c.setRequestMethod("POST".equals(method) ? "POST" : "GET");
