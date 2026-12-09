@@ -66,9 +66,9 @@ Future<void> main(List<String> args) async {
   PenSettings.load();
   Timer.periodic(const Duration(minutes: 5), (_) => AppPrefs.version.value++);
   runApp(const AppStudio());
-  if (kIsWeb) return; // sul web niente sincronizzazione, scorciatoie e promemoria (per ora)
-  Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   SyncService.instance.init();
+  if (kIsWeb) return; // sul web niente backup settimanale, scorciatoie e notifiche
+  Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   _setupShortcuts();
   StudyReminder.refresh();
 }

@@ -87,7 +87,7 @@ class SyncService extends ChangeNotifier {
   // Avvio e accesso
 
   Future<void> init() async {
-    if (!(Platform.isAndroid || Platform.isWindows)) {
+    if (!(kIsWeb || Platform.isAndroid || Platform.isWindows)) {
       status = 'Sincronizzazione non disponibile su questo sistema';
       return;
     }
@@ -99,16 +99,25 @@ class SyncService extends ChangeNotifier {
       await Firebase.initializeApp(
         options: FirebaseOptions(
           apiKey: FirebaseConfig.apiKey,
-          appId: Platform.isWindows ? FirebaseConfig.webAppId : FirebaseConfig.appId,
+          appId: (kIsWeb || Platform.isWindows) ? FirebaseConfig.webAppId : FirebaseConfig.appId,
           messagingSenderId: FirebaseConfig.senderId,
           projectId: FirebaseConfig.projectId,
+          authDomain: '${FirebaseConfig.projectId}.firebaseapp.com',
           storageBucket: '${FirebaseConfig.projectId}.firebasestorage.app',
         ),
       );
       _db.settings = const Settings(persistenceEnabled: true, cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED);
       await _loadState();
       ready = true;
-      if (Platform.isWindows) {
+      if (kIsWeb) {
+        // iPhone: l'accesso a Firebase resta salvato; per Drive serve un token nuovo (dura un'ora).
+        final u = FirebaseAuth.instance.currentUser;
+        if (u != null) {
+          await _startCommon(u.email, _webDriveClient());
+        } else {
+          status = 'Accedi per sincronizzare';
+        }
+      } else if (Platform.isWindows) {
         final saved = _state['desktopCreds'];
         if (saved is Map && FirebaseAuth.instance.currentUser != null) {
           final creds = _credsFromJson(Map<String, dynamic>.from(saved));
@@ -140,6 +149,21 @@ class SyncService extends ChangeNotifier {
       busy = true;
       status = 'Accesso in corso…';
       notifyListeners();
+      if (kIsWeb) {
+        final prov = GoogleAuthProvider()
+          ..addScope('email')
+          ..addScope(drive.DriveApi.driveFileScope)
+          ..setCustomParameters({'prompt': 'select_account'});
+        final cred = await FirebaseAuth.instance.signInWithPopup(prov);
+        final tok = cred.credential?.accessToken;
+        if (tok != null) {
+          _state['webDrive'] = {'t': tok, 'exp': DateTime.now().add(const Duration(minutes: 55)).toIso8601String()};
+          await _saveState();
+        }
+        await _startCommon(FirebaseAuth.instance.currentUser?.email, _webDriveClient());
+        await syncAll();
+        return;
+      }
       if (Platform.isWindows) {
         final client = await gauth.clientViaUserConsent(
           gauth.ClientId(FirebaseConfig.desktopClientId, FirebaseConfig.desktopSecret),
@@ -188,7 +212,10 @@ class SyncService extends ChangeNotifier {
     _sharedSubs.clear();
     await _folderSub?.cancel();
     await FirebaseAuth.instance.signOut();
-    if (Platform.isWindows) {
+    if (kIsWeb) {
+      _state.remove('webDrive');
+      await _saveState();
+    } else if (Platform.isWindows) {
       _state.remove('desktopCreds');
       await _saveState();
     } else {
@@ -199,6 +226,17 @@ class SyncService extends ChangeNotifier {
     _drive = null;
     status = 'Disconnesso';
     notifyListeners();
+  }
+
+  /// Client per Google Drive sul web, dal token ottenuto all'accesso (se ancora valido).
+  http.Client? _webDriveClient() {
+    final w = _state['webDrive'];
+    if (w is! Map) return null;
+    final exp = DateTime.tryParse('${w['exp']}');
+    if (exp == null || exp.isBefore(DateTime.now())) return null;
+    return gauth.authenticatedClient(
+        http.Client(),
+        gauth.AccessCredentials(gauth.AccessToken('Bearer', '${w['t']}', exp.toUtc()), null, [drive.DriveApi.driveFileScope]));
   }
 
   Future<void> _start(GoogleSignInAccount acc) async {
