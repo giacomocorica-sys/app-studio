@@ -47,7 +47,7 @@ class EditorController extends ChangeNotifier {
   final Notebook notebook;
 
   Tool tool = Tool.pen;
-  bool fingerDraw = false;
+  bool fingerDraw = kIsWeb; // su iPhone non c'è la S Pen: si scrive col dito
   bool highlighterStraight = false;
   bool shapeRecognition = true;
   bool highlighterSnap = true;
@@ -135,7 +135,7 @@ class EditorController extends ChangeNotifier {
       if (s['recent'] is List) {
         recentColors = (s['recent'] as List).map((e) => (e as num).toInt()).toList();
       }
-      fingerDraw = s['fingerDraw'] as bool? ?? false;
+      fingerDraw = s['fingerDraw'] as bool? ?? kIsWeb;
       highlighterStraight = s['hlStraight'] as bool? ?? false;
       shapeRecognition = s['shapes'] as bool? ?? true;
       highlighterSnap = s['hlSnap'] as bool? ?? true;
