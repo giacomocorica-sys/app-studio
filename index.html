@@ -261,6 +261,7 @@ body.emfs .hd,body.emfs #nv,body.emfs #emgB,body.emfs #em>h2,body.emfs #el,body.
 .h4t{margin:10px 0;border:1px solid var(--line);border-radius:12px;padding:6px 10px;background:var(--card)}.h4t>summary{cursor:pointer;padding:6px 0}.h4r{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line)}.h4r input{width:22px;height:22px;flex:none;margin-top:2px}.h4r span{display:flex;flex-direction:column}.h4r small{color:var(--mut);font-size:13px;margin-top:2px}
 .rvt{font-weight:700;margin:14px 0 4px}.rvw{overflow-x:auto;margin:0 -4px}.rv{border-collapse:collapse;font-size:13px;min-width:100%}.rv th,.rv td{border:1px solid var(--line);padding:5px 6px;vertical-align:top;text-align:left}.rv th{background:var(--card)}.rv td:first-child{font-weight:600}
 .tvx{margin-top:6px}.tvb{font-size:13px}.tvb .lk{background:none;border:0;color:var(--acc);font-size:13px;padding:0;cursor:pointer;text-decoration:underline}.tvf{position:relative;display:inline-block;margin:4px 6px 4px 0}.tvf img{max-width:150px;max-height:120px;border-radius:8px;display:block}.tvdel{position:absolute;top:2px;right:2px;background:#000a;color:#fff;border:0;border-radius:50%;width:24px;height:24px}.tvw{display:block;margin:6px 0}.tvw img{max-width:100%;max-height:none;width:100%}.tvzoom{position:fixed;inset:0;background:#000;z-index:99;display:flex;flex-direction:column}.tvz-c{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:8px;overflow:hidden}.tvz-c canvas,.tvz-c video{width:100%;height:100%;object-fit:contain;transform-origin:center;transition:transform .05s}.tvplay{margin:6px 0 2px;background:#0b4f5c;color:#fff;border:0}.tvx-close{position:absolute;top:10px;right:10px;width:48px;height:48px;border-radius:50%;border:0;background:#fffe;color:#000;font-size:24px;font-weight:700;z-index:2}.tvz-t{display:flex;gap:6px;padding:10px;justify-content:center;flex-wrap:wrap}.tvz-t button{background:#333;color:#fff;border:0;border-radius:18px;padding:10px 14px;font-size:15px}.tvz-t button.on{background:#fff;color:#000;font-weight:700}
+.npc{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px}.npc label{display:flex;gap:8px;align-items:flex-start;font-size:15px}.npc input{width:20px;height:20px;flex:none}.npd{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin:8px 0}.npr{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}.nph{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:4px}.nph span{color:var(--mut);font-size:13px}.npg{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:14px}.npg span{color:var(--mut)}.npg b{text-align:right}.npw{font-weight:500;font-size:13px}.npn{font-size:14px;padding-left:18px}.npn li{margin:6px 0}
 .ck{list-style:none;padding:0;margin:0 0 8px}.ck li{border-bottom:1px solid var(--line)}.ck label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;font-size:15px;cursor:pointer}
 .ck input{width:22px;height:22px;min-height:0;flex:none;margin-top:1px;accent-color:#0b4f5c}.ck input:checked+span{color:var(--mut);text-decoration:line-through}
 .cpr{border:2px solid #e0332b;border-radius:16px;padding:14px;background:var(--card);margin:6px 0 16px}
@@ -1319,6 +1320,68 @@ function tvZoom(src,k,vsrc){const o=document.createElement("div");o.className="t
  box.addEventListener("touchend",ev=>{if(ev.touches.length<2)d0=0;if(sc<=1.02)reset()});
  history.pushState({tvz:1},"");window.addEventListener("popstate",close)}
 
+// ===== piano nutrizionale dei prossimi 7 giorni (ESPEN 2019/2023, ASPEN 2022, NICE refeeding)
+const NP_COND=[["ob","Obesità (BMI ≥ 30)"],["mal","Malnutrizione già presente o alto rischio nutrizionale (NUTRIC ≥ 5)"],["shock","Shock non controllato o vasopressori in aumento"],["sep","Sepsi"],["tr","Trauma maggiore o trauma cranico"],["burn","Ustioni"],["aki","Danno renale acuto senza dialisi"],["crrt","Dialisi continua (CRRT)"],["liv","Insufficienza epatica acuta o cirrosi scompensata"],["panc","Pancreatite acuta grave"],["old","Anziano fragile o sarcopenico"]];
+function npHTML(){return`<div class="mb"><button class="bt" id="npT">📋 Piano dei prossimi 7 giorni</button></div><div id="npP" hidden>
+<p class="note">Usa sesso, altezza e peso del paziente impostati in alto.</p>
+<div class="tf"><label>Giorno di ricovero in terapia intensiva (oggi)<input type="number" id="np_d" value="1" min="1" inputmode="numeric"></label>
+<label>Via<select id="np_via"><option value="en">Enterale</option><option value="pn">Parenterale</option><option value="os">Orale o mista</option></select></label>
+<label>Spesa energetica misurata con calorimetria (kcal/die, se c'è)<input type="number" id="np_ic" placeholder="vuoto se non disponibile" inputmode="numeric"></label>
+<label>Rischio di refeeding<select id="np_ref"><option value="0">Basso</option><option value="1">Alto (criteri NICE)</option><option value="2">Molto alto</option></select></label>
+<label>Propofol 1% (mL/h)<input type="number" id="np_pro" value="0" step="any" inputmode="decimal"></label>
+<label>Altre calorie non nutrizionali (glucosio, citrato; kcal/die)<input type="number" id="np_oth" value="0" inputmode="numeric"></label>
+<label>Formula enterale: densità (kcal/mL)<input type="number" id="np_den" value="1" step="0.1" inputmode="decimal"></label>
+<label>Formula enterale: proteine (g/L)<input type="number" id="np_pg" value="40" inputmode="numeric"></label>
+<label>Ustioni: superficie corporea (%)<input type="number" id="np_tbsa" value="0" inputmode="numeric"></label></div>
+<p class="note" style="margin-top:8px">Condizioni che cambiano i fabbisogni</p><div class="npc">${NP_COND.map(([k,l])=>`<label><input type="checkbox" data-npc="${k}"> ${l}</label>`).join("")}</div>
+<div class="mb"><button class="bt" id="npGo">Calcola il piano</button></div><div id="npOut"></div></div>`}
+function npPlan(){const W=wts();if(!(W.TBW>0)){$("#npOut").innerHTML=`<p class="note">Imposta sesso, altezza e peso del paziente in alto.</p>`;return}
+ const g=id=>$("#"+id),num=id=>parseFloat(g(id).value)||0,C={};document.querySelectorAll("[data-npc]").forEach(x=>C[x.dataset.npc]=x.checked);
+ if(W.bmi>=30)C.ob=true;const day0=Math.max(1,Math.round(num("np_d"))),via=g("np_via").value,ic=num("np_ic"),ref=+g("np_ref").value,tbsa=num("np_tbsa");if(tbsa>0)C.burn=true;
+ const w=C.ob?W.ABW:W.TBW,wl=C.ob?"peso aggiustato":"peso reale";
+ const kcalKg=C.ob?20:(C.old?22:25),full=ic>0?ic:kcalKg*w;
+ let pT=1.3;if(C.crrt)pT=Math.max(pT,1.5);if(C.tr)pT=Math.max(pT,1.5);if(C.burn)pT=Math.max(pT,tbsa>=20?2.0:1.5);if(C.panc||C.liv)pT=Math.max(pT,1.3);
+ const nonNut=num("np_pro")*24*1.1+num("np_oth"),den=num("np_den")||1,pgl=num("np_pg")||40;
+ const pctOf=d=>d<=1?50:d===2?60:d===3?70:d===4?80:d===5?90:100,protOf=d=>Math.min(pT,d<=1?0.8:d===2?1.0:d===3?1.1:d===4?1.2:pT);
+ const rows=[];let prog=0;
+ for(let i=0;i<7;i++){const icu=day0+i;let kcal,pct,ph,pr;
+  if(C.shock&&i===0){if(via==="pn"){kcal=0;pct=0;ph="Nessuna (shock)";pr=0}else{kcal=Math.min(500,full*0.3);pct=Math.round(kcal/full*100);ph="Trofica";pr=0.5}}
+  else{prog++;const dEff=C.shock?prog:icu;
+   pct=pctOf(dEff);kcal=full*pct/100;pr=protOf(dEff);ph=dEff<=2?"Acuta precoce":dEff<=7?"Acuta tardiva":"Recupero";
+   if(ref>0){const st0=(ref===2?5:10)*W.TBW,steps=5,k=Math.min(full,st0+(full-st0)*Math.min(1,(prog-1)/steps));if(k<kcal){kcal=k;pct=Math.round(k/full*100)}}}
+  const nut=Math.max(0,kcal-nonNut),pg=pr*w;let enr="",fromF=0,mod=0,pn="";
+  if(via==="en"||via==="os"){const ml=nut/den;enr=nf(ml/24)+" mL/h";fromF=ml*pgl/1000;mod=Math.max(0,pg-fromF)}
+  if(via==="pn"){const aa=pg*1.2,np_=Math.max(0,nut-aa*4),glu=np_*0.6/3.4,lip=np_*0.4/9,gmk=glu*1000/(W.TBW*1440);pn=`aminoacidi ${nf(aa)} g · glucosio ${nf(glu)} g (${nf(gmk)} mg/kg/min${gmk>5?" ⚠️":""}) · lipidi ${nf(lip)} g (${nf(lip/W.TBW)} g/kg${lip/W.TBW>1.5?" ⚠️":""})`}
+  rows.push({icu,ph,pct,kcal,nut,pg,pr,enr,fromF,mod,pn})}
+ const N=[];
+ N.push(`Fabbisogno pieno: <b>${nf(full)} kcal/die</b> (${ic>0?"misurato con calorimetria indiretta":kcalKg+" kcal/kg di "+wl}), proteine obiettivo <b>${nf(pT*w)} g/die</b> (${nf(pT)} g/kg di ${wl}). Peso usato ${nf(w)} kg.`);
+ if(nonNut>0)N.push(`Calorie non nutrizionali sottratte: ${nf(nonNut)} kcal/die (propofol 1,1 kcal/mL e altre infusioni).`);
+ N.push("Fase acuta precoce (giorni 1–2): non superare il 70% della spesa energetica; dopo il giorno 3 arrivare all'80–100%. Proteine in aumento progressivo fino a 1,3 g/kg (ESPEN 2023).");
+ if(via==="en")N.push("Inizia l'enterale entro 48 ore se non ci sono controindicazioni; se non tollerata, procinetici (eritromicina come prima scelta). Ristagno gastrico oltre 500 mL in 6 ore: sospendi e rivaluta.");
+ if(via==="pn")N.push("Parenterale: glucosio non oltre 5 mg/kg/min e lipidi non oltre 1,5 g/kg/die; aggiungi ogni giorno vitamine e oligoelementi. Le proteine sono espresse come aminoacidi (1 g di proteine ≈ 1,2 g di aminoacidi).");
+ if(C.mal)N.push("Alto rischio nutrizionale: se l'enterale non copre il fabbisogno nei primi giorni, valuta presto la parenterale supplementare (ESPEN: caso per caso entro la prima settimana; ASPEN: il prima possibile se l'enterale è impossibile).");
+ if(ref>0)N.push(`Rischio di refeeding ${ref===2?"molto alto: inizia con 5 kcal/kg":"alto: inizia con al massimo 10 kcal/kg"} e aumenta lentamente in 4–7 giorni (NICE). Tiamina 200–300 mg/die prima di iniziare e per 10 giorni, più complesso vitaminico B. Fosforo, potassio e magnesio prima di iniziare e ogni giorno; se il fosforo scende sotto 0,65 mmol/L (o cala più di 0,16), riduci le calorie per 48 ore e poi riaumenta gradualmente (ESPEN).`);
+ if(C.shock)N.push("Shock non controllato: il primo giorno solo nutrizione trofica (10–20 mL/h) o niente; lo schema riparte dal giorno 1 quando emodinamica, lattati e vasopressori sono stabili. Se lo shock dura più a lungo, prolunga la fase trofica.");
+ if(C.ob)N.push("Obesità: energia meglio con calorimetria; senza, 20 kcal/kg di peso aggiustato e proteine 1,3 g/kg di peso aggiustato (ESPEN). In alternativa ASPEN: 11–14 kcal/kg di peso reale (BMI 30–50) e proteine 2,0–2,5 g/kg di peso ideale.");
+ if(C.crrt)N.push("Dialisi continua: proteine 1,5 g/kg, fino a 1,7 g/kg se ipercatabolico; le perdite di aminoacidi sono circa 10–15 g/die. Conta le calorie da citrato, lattato o glucosio delle soluzioni.");
+ if(C.aki)N.push("Danno renale acuto senza dialisi: non ridurre le proteine per ritardare la dialisi; obiettivo 1,0–1,3 g/kg secondo catabolismo.");
+ if(C.burn)N.push(`Ustioni${tbsa?` (${nf(tbsa)}%)`:""}: energia idealmente con calorimetria ripetuta; proteine 1,5–2,0 g/kg. Sopra il 20% di superficie valuta glutamina enterale 0,3–0,5 g/kg/die per 10–15 giorni e supplementi di rame, selenio e zinco (ESPEN).`);
+ if(C.tr)N.push("Trauma maggiore o trauma cranico: proteine 1,3–1,5 g/kg; nutrizione enterale precoce; attenzione all'ipercatabolismo nelle prime settimane.");
+ if(C.sep)N.push("Sepsi: stesso schema progressivo; nessun beneficio da dosi elevate di proteine o calorie nella prima settimana.");
+ if(C.liv)N.push("Insufficienza epatica: non limitare le proteine nemmeno con encefalopatia (1,2–1,5 g/kg); pasti frequenti e spuntino serale se orale; attenzione a ipoglicemia.");
+ if(C.panc)N.push("Pancreatite acuta grave: enterale precoce entro 24–72 ore, anche gastrica; via digiunale se intolleranza. Parenterale solo se l'enterale non è possibile o insufficiente (ESPEN 2020).");
+ if(C.old)N.push("Anziano fragile: energia 22 kcal/kg; non ridurre le proteine; mobilizzazione precoce e riabilitazione.");
+ if(via!=="pn"&&rows.some(r=>r.mod>30))N.push("L'integrazione proteica richiesta è alta: considera una formula iperproteica (circa 60–75 g/L) o moduli proteici in boli.");
+ N.push("Controlli quotidiani: glicemia (obiettivo 140–180 mg/dL, insulina sopra 180), fosforo, potassio, magnesio, trigliceridi se propofol o lipidi (sopra 400 mg/dL riduci), tolleranza gastrointestinale, bilancio idrico. Ricalcola il piano se cambiano peso, via o condizioni.");
+ const tbl=`<div class="npd">${rows.map(r=>`<div class="npr"><div class="nph"><b>Giorno ${r.icu}</b><span>${r.ph} · ${r.pct}%</span></div><div class="npg"><span>Kcal totali</span><b>${nf(Math.round(r.kcal))}</b><span>Da nutrizione</span><b>${nf(Math.round(r.nut))}</b><span>Proteine</span><b>${nf(Math.round(r.pg))} g <small>(${nf(r.pr)} g/kg)</small></b>${via==="pn"?`<span>Parenterale</span><b class="npw">${r.pn}</b>`:`<span>Velocità formula</span><b>${r.enr}</b><span>Integrazione proteica</span><b>${r.mod>1?"+"+nf(Math.round(r.mod))+" g/die":"no"}</b>`}</div></div>`).join("")}</div>`;
+ window.__npText="PIANO NUTRIZIONALE 7 GIORNI\n"+rows.map(r=>`Giorno ${r.icu} (${r.ph}): ${r.pct}% · ${nf(r.kcal)} kcal (nutrizione ${nf(r.nut)}) · proteine ${nf(r.pg)} g${r.enr?" · formula "+r.enr:""}${r.mod>1?" · +"+nf(r.mod)+" g proteine":""}${r.pn?" · "+r.pn:""}`).join("\n")+"\n\n"+N.map(x=>"• "+x.replace(/<[^>]+>/g,"")).join("\n");
+ $("#npOut").innerHTML=tbl+`<ul class="npn">${N.map(x=>`<li>${x}</li>`).join("")}</ul><div class="mb"><button class="bt" id="npCp">Copia il piano</button></div><p class="note">Fonti: ESPEN 2019 e aggiornamento 2023 sulla nutrizione in terapia intensiva, ESPEN 2021 sul rene e 2020 sulla pancreatite, ASPEN/SCCM 2022, NICE CG32 sul refeeding. Lo schema è un punto di partenza: adattalo a tolleranza, esami e clinica.</p>`}
+{const nut=TU.find(t=>t.id==="nut")||TI2.find(t=>t.id==="nut")||T.find(t=>t.id==="nut");if(nut)nut.h=(nut.h||"")+npHTML()}
+document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
+ if(t.id==="npT"){const p=$("#npP");p.hidden=!p.hidden;t.textContent=p.hidden?"📋 Piano dei prossimi 7 giorni":"✕ Chiudi il piano"}
+ if(t.id==="npGo")npPlan();
+ if(t.id==="npCp")copyText(window.__npText||"",t)});
+
 // ===== preferiti, profili, backup, ponte Android
 function rFav(){const f=(st.fav||[]).filter(id=>ALL[id]);$("#favs").innerHTML=f.length?`<p class="note">Preferiti</p>`+f.map(id=>`<button class="sr" data-gofav="${id}">★ ${ALL[id].t}</button>`).join(""):`<p class="note">Tocca «Aggiungi ai preferiti» dentro uno strumento per vederlo qui.</p>`;
  document.querySelectorAll("[data-fav]").forEach(b=>{b.textContent=(st.fav||[]).includes(b.dataset.fav)?"★ Nei preferiti":"☆ Aggiungi ai preferiti"})}
@@ -1459,7 +1522,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='9 dicembre 2026 · 1';
+const PAGE='9 dicembre 2026 · 3';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
