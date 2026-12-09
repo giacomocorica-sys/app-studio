@@ -1,6 +1,6 @@
 const C="anest-ios-v1";
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(["./","manifest.json","icon-180.png","icon-512.png"])))});
-self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
+self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C&&x.startsWith("anest-ios")).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 const DB=()=>new Promise((res,rej)=>{const r=indexedDB.open("anest_files",1);r.onupgradeneeded=()=>r.result.createObjectStore("f");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const get=async k=>{const d=await DB();return new Promise(res=>{const q=d.transaction("f").objectStore("f").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})};
 async function file(req,name){const b=await get(name);if(!b)return new Response("Non trovato",{status:404});const size=b.size,rg=req.headers.get("range");
