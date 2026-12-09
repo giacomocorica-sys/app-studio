@@ -45,6 +45,7 @@ import 'sync.dart';
 import 'tool_sheets.dart';
 import 'io_helpers.dart';
 import 'picker.dart';
+import 'auto_toc.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
 const String claudeProjectUrl =
@@ -2083,9 +2084,24 @@ class _EditorScreenState extends State<EditorScreen> {
       } catch (_) {}
       if (!mounted) return;
     }
+    // Nessun segnalibro nel PDF: uso quelli trovati automaticamente nei titoli
+    var src = ctl.notebook.toc ?? const <Map<String, dynamic>>[];
+    var auto = false;
+    if (src.isEmpty && pages.any((p) => p.kind == 'pdf')) {
+      var a = await AutoToc.cached(ctl.notebook.id);
+      if (a == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cerco i titoli nel PDF per creare i segnalibri…')));
+        a = await AutoToc.build(ctl.notebook);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+      src = a;
+      auto = true;
+    }
     final pos = {for (var i = 0; i < pages.length; i++) pages[i].id: i};
     final toc = [
-      for (final e in ctl.notebook.toc ?? const <Map<String, dynamic>>[])
+      for (final e in src)
         if (pos[e['p']] != null) (t: '${e['t']}', i: pos[e['p']]!, l: ((e['l'] as num?)?.toInt() ?? 0).clamp(0, 5)),
     ];
     final marked = [for (var i = 0; i < pages.length; i++) if (pages[i].bookmark.isNotEmpty) i];
@@ -2100,7 +2116,9 @@ class _EditorScreenState extends State<EditorScreen> {
           controller: sc,
           children: [
             if (toc.isNotEmpty) ...[
-              ListTile(title: const Text('Segnalibri del file'), subtitle: Text('${toc.length} voci dall\'indice del PDF')),
+              ListTile(
+                  title: Text(auto ? 'Segnalibri automatici' : 'Segnalibri del file'),
+                  subtitle: Text(auto ? '${toc.length} titoli trovati nel testo del PDF' : '${toc.length} voci dall\'indice del PDF')),
               for (final e in toc)
                 ListTile(
                   dense: true,

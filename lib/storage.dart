@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'io.dart';
 import 'dart:ui' as ui;
@@ -11,6 +12,7 @@ import 'models.dart';
 import 'office_extras.dart' show Trash, OfficeHistory;
 import 'sync.dart';
 import 'io_helpers.dart';
+import 'auto_toc.dart';
 
 /// Riassunto di un quaderno per la libreria (senza i tratti).
 class NotebookMeta {
@@ -450,6 +452,8 @@ class Storage {
     );
     nb.toc = await readPdfToc(nb);
     await save(nb);
+    // PDF senza segnalibri: li cerco nei titoli del testo, in sottofondo
+    if (nb.toc!.isEmpty) unawaited(AutoToc.build(nb));
     return nb;
   }
 

@@ -11,6 +11,7 @@ import 'storage.dart';
 import 'tool_sheets.dart';
 import 'io_helpers.dart';
 import 'picker.dart';
+import 'auto_toc.dart';
 
 /// Gestione pagine: riordina, duplica, elimina, inserisci, unisci PDF,
 /// esporta le pagine scelte (dividi).
@@ -39,6 +40,7 @@ class _PagesScreenState extends State<PagesScreen> {
       final newPages = await Storage.instance.addPdf(ctl.notebook.id, path);
       ctl.insertPages(pages.length - 1, newPages);
       ctl.notebook.toc = null; // rilegge i segnalibri anche del PDF aggiunto
+      AutoToc.reset(ctl.notebook.id);
       _snack('Aggiunte ${newPages.length} pagine in fondo');
     } catch (e) {
       _snack('Non riesco ad aggiungere il PDF: $e');
