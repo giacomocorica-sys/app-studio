@@ -38,6 +38,7 @@ import 'sync.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'tool_sheets.dart';
 import 'io_helpers.dart';
+import 'picker.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -397,8 +398,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _importPdf() async {
-    final res = await FilePicker.platform
-        .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'xlsx', 'xlsm', 'csv', 'pptx']);
+    final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'docx', 'xlsx', 'xlsm', 'csv', 'pptx']);
     final f = res?.files.single;
     if (f?.path == null) return;
     await _importPath(f!.path!, f.name);
@@ -457,7 +457,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 subtitle: 'Apri le slide in PDF e registra l\'audio mentre scrivi',
                 onTap: () async {
                   Navigator.pop(ctx);
-                  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+                  final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
                   final f = res?.files.single;
                   if (f?.path == null || !mounted) return;
                   final nb = await Storage.instance.importPdf(f!.path!, 'Lezione · ${f.name.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '')}', folder: _folderId);
@@ -967,7 +967,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await Share.shareXFiles([xFile(path)], subject: 'Backup Folio');
       } else {
         setState(() => _busy = false);
-        final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+        final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
         final f = res?.files.single.path;
         if (f == null) return;
         setState(() => _busy = true);

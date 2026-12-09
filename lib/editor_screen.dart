@@ -44,6 +44,7 @@ import 'layers.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
 import 'io_helpers.dart';
+import 'picker.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
 const String claudeProjectUrl =
@@ -2940,8 +2941,7 @@ class _EditorScreenState extends State<EditorScreen> {
     );
     if (pick == null || !mounted) return;
     if (pick == 'import') {
-      final res = await FilePicker.platform
-          .pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg']);
+      final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg']);
       final path = res?.files.single.path;
       if (path == null || !mounted) return;
       final c = TextEditingController(text: res!.files.single.name.replaceAll(RegExp(r'\.[^.]+$'), ''));

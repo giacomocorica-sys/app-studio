@@ -30,6 +30,7 @@ import 'smart_ink.dart';
 import 'study_hospital.dart' show Pinned;
 import 'storage.dart';
 import 'sync.dart';
+import 'picker.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -149,7 +150,7 @@ class FolioLink {
 
 class SourcesLibrary {
   static Future<int> importFiles(BuildContext context, {String folder = ''}) async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf'], allowMultiple: true);
+    final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf'], allowMultiple: true);
     final files = res?.files.where((f) => f.path != null).toList() ?? [];
     if (files.isEmpty || !context.mounted) return 0;
     final progress = ValueNotifier<String>('');

@@ -33,6 +33,7 @@ import 'smart_ink.dart';
 import 'storage.dart';
 import 'word_doc.dart';
 import 'io_helpers.dart';
+import 'picker.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -141,7 +142,7 @@ class CompareScreen extends StatelessWidget {
     );
     if (choice == null || !context.mounted) return null;
     if (choice == 'file') {
-      final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+      final r = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
       return r?.files.single.path;
     }
     final pdfs = (await Storage.instance.list()).where((m) => m.hasPdf).toList();
@@ -592,7 +593,7 @@ class SheetStats {
 
 class PdfToSlides {
   static Future<String?> run(BuildContext context) async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    final r = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
     final path = r?.files.single.path;
     if (path == null || !context.mounted) return null;
     return withProgress(context, 'Converto le pagine in diapositive…', () async {

@@ -20,6 +20,7 @@ import 'sheet_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'io_helpers.dart';
+import 'picker.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -190,7 +191,7 @@ class Screening {
 
   /// Crea un foglio di screening da un file RIS / PubMed / CSV.
   static Future<String?> create(BuildContext context) async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['ris', 'nbib', 'txt', 'csv', 'tsv']);
+    final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['ris', 'nbib', 'txt', 'csv', 'tsv']);
     final f = res?.files.single;
     if (f?.path == null || !context.mounted) return null;
     final text = await File(f!.path!).readAsString();

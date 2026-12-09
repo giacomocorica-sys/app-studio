@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="Folio: quaderni, PDF, Word, Excel e PowerPoint con la penna">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Folio">
+  <meta name="theme-color" content="#f4f1ea">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>Folio</title>
+  <style>
+    html,body{margin:0;height:100%;background:#f4f1ea;overscroll-behavior:none}
+    #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:-apple-system,system-ui,sans-serif;color:#1c2a4a}
+    #boot img{width:84px;height:84px;border-radius:20px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+    #boot div{margin-top:14px;font-size:15px;opacity:.7}
+  </style>
+</head>
+<body>
+  <div id="boot"><img src="icons/Icon-192.png" alt=""><div>Apro Folio…</div></div>
+  <script>
+    // Chiede al browser di non cancellare i file di Folio quando manca spazio
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    window.addEventListener('flutter-first-frame', function () { var b = document.getElementById('boot'); if (b) b.remove(); });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

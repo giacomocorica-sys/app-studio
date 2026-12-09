@@ -10,6 +10,7 @@ import 'page_canvas.dart';
 import 'storage.dart';
 import 'tool_sheets.dart';
 import 'io_helpers.dart';
+import 'picker.dart';
 
 /// Gestione pagine: riordina, duplica, elimina, inserisci, unisci PDF,
 /// esporta le pagine scelte (dividi).
@@ -30,8 +31,7 @@ class _PagesScreenState extends State<PagesScreen> {
   List<PageModel> get pages => ctl.notebook.pages;
 
   Future<void> _mergePdf() async {
-    final res = await FilePicker.platform
-        .pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
     final path = res?.files.single.path;
     if (path == null) return;
     setState(() => _busy = true);
