@@ -2,7 +2,7 @@
 // calcolo delle formule e conversione da/verso .xlsx e .csv.
 
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 
 import 'package:excel/excel.dart' as xl;

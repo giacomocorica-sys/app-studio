@@ -50,6 +50,8 @@ dependencies:
   speech_to_text: 6.6.2
   flutter_local_notifications: 17.2.4
   timezone: any
+  idb_shim: ^2.6.1
+  cross_file: ^0.3.4
 
 dev_dependencies:
   flutter_test:

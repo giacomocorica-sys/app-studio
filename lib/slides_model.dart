@@ -1,7 +1,7 @@
 // Modello delle presentazioni e conversione da/verso .pptx.
 
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;

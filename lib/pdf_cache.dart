@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'io_helpers.dart';
 
 /// Apre il PDF del quaderno e tiene in memoria le immagini delle pagine
 /// visibili, alla risoluzione adatta allo zoom.
@@ -30,7 +31,7 @@ class PdfPageCache extends ChangeNotifier {
 
   Future<void> open() {
     return _opening ??= () async {
-      _doc = await PdfDocument.openFile(path);
+      _doc = await openPdfFile(path);
     }();
   }
 

@@ -2,7 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -11,7 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'formulas.dart';
@@ -26,6 +26,7 @@ import 'sheet_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'io_helpers.dart';
 
 class SheetScreen extends StatefulWidget {
   const SheetScreen({super.key, required this.notebookId, this.initialCell = ''});
@@ -993,19 +994,19 @@ class _SheetScreenState extends State<SheetScreen> with SingleTickerProviderStat
   Future<void> _menu(String v) async {
     switch (v) {
       case 'xlsx':
-        await Share.shareXFiles([XFile(await _exportXlsxPath())]);
+        await Share.shareXFiles([xFile(await _exportXlsxPath())]);
         break;
       case 'csv':
         final dir = await getTemporaryDirectory();
         final f = File('${dir.path}/${safeName(_nb!.title)} - ${_s.name}.csv');
         await f.writeAsString('﻿${_wb!.toCsv(_s)}');
-        await Share.shareXFiles([XFile(f.path)]);
+        await Share.shareXFiles([xFile(f.path)]);
         break;
       case 'pdf':
         final dir = await getTemporaryDirectory();
         final f = File('${dir.path}/${safeName(_nb!.title)}.pdf');
         await f.writeAsBytes(await _wb!.toPdf(_s));
-        await Share.shareXFiles([XFile(f.path)]);
+        await Share.shareXFiles([xFile(f.path)]);
         break;
       case 'print':
         final dir = await getTemporaryDirectory();
@@ -2264,7 +2265,7 @@ Future<ChartDef?> showChartDialog(BuildContext context, Workbook wb, SheetData s
               final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
               final f = File('${(await getTemporaryDirectory()).path}/grafico.png');
               await f.writeAsBytes(bytes!.buffer.asUint8List());
-              await Share.shareXFiles([XFile(f.path)]);
+              await Share.shareXFiles([xFile(f.path)]);
             },
             child: const Text('Condividi immagine'),
           ),

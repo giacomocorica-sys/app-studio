@@ -5,7 +5,7 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
@@ -18,7 +18,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
@@ -31,6 +31,7 @@ import 'office_extras.dart' show WinNative, TableFromPhoto;
 import 'search_index.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'io_helpers.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -722,7 +723,7 @@ class AnkiExport {
     }
     final f = File('${(await getTemporaryDirectory()).path}/Folio-flashcard-Anki.txt');
     await f.writeAsString(b.toString());
-    await Share.shareXFiles([XFile(f.path)], text: '$n flashcard per Anki (File → Importa)');
+    await Share.shareXFiles([xFile(f.path)], text: '$n flashcard per Anki (File → Importa)');
   }
 }
 

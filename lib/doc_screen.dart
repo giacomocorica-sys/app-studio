@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'docx_import.dart';
@@ -26,6 +26,7 @@ import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
 import 'word_doc.dart';
+import 'io_helpers.dart';
 
 /// Documento Word modificabile: si scrive come in Word e si riesporta in .docx.
 class DocScreen extends StatefulWidget {
@@ -135,14 +136,14 @@ class _DocScreenState extends State<DocScreen> {
       case 'docx':
         await _run(() async {
           final p = await _writeDocx();
-          await Share.shareXFiles([XFile(p)], subject: _nb!.title);
+          await Share.shareXFiles([xFile(p)], subject: _nb!.title);
         });
         break;
       case 'pdf':
         await _run(() async {
           final p = await _writeDocx();
           final pdf = await DocxConverter.toPdf(p, _nb!.title);
-          await Share.shareXFiles([XFile(pdf, mimeType: 'application/pdf')], subject: _nb!.title);
+          await Share.shareXFiles([xFile(pdf, mimeType: 'application/pdf')], subject: _nb!.title);
         });
         break;
       case 'print':
@@ -735,7 +736,7 @@ class _ImageEmbed extends EmbedBuilder {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(4),
         child: f.existsSync()
-            ? (name.startsWith('eq_') ? Center(child: Image.file(f, scale: 3)) : Image.file(f, fit: BoxFit.contain))
+            ? (name.startsWith('eq_') ? Center(child: imageFile(f, scale: 3)) : imageFile(f, fit: BoxFit.contain))
             : Container(
                 height: 120,
                 color: const Color(0x11000000),

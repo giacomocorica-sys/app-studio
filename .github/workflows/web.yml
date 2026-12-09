@@ -1,0 +1,39 @@
+name: Folio Web (iPhone)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lib/**', 'pubspec.yaml', 'web_ci/**', '.github/workflows/web.yml']
+permissions:
+  contents: write
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.24.5
+          cache: true
+      - name: Prepara il web
+        run: |
+          flutter create --org it.corica --project-name app_studio --platforms web --no-pub .
+          rm -rf test
+          if [ -d web_ci ]; then cp -r web_ci/* web/; fi
+      - name: Compila
+        run: |
+          flutter pub get
+          flutter build web --release --base-href /maple-english/folio/ --no-web-resources-cdn 2>&1 | tee build.log
+          test -f build/web/main.dart.js
+      - name: Errori
+        if: failure()
+        run: grep -E "Error:|error:" -A3 build.log | head -150 || true
+      - name: Pacchetto
+        run: cd build/web && zip -qr ../../folio-web-${{ github.run_number }}.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: web-${{ github.run_number }}
+          name: Folio web ${{ github.run_number }}
+          files: folio-web-${{ github.run_number }}.zip

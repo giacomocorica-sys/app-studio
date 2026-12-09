@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 
 import 'dart:typed_data';
 
@@ -14,7 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 
 import 'editor_controller.dart';
 import 'editor_screen.dart';

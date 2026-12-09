@@ -9,6 +9,7 @@ import 'models.dart';
 import 'page_canvas.dart';
 import 'storage.dart';
 import 'tool_sheets.dart';
+import 'io_helpers.dart';
 
 /// Gestione pagine: riordina, duplica, elimina, inserisci, unisci PDF,
 /// esporta le pagine scelte (dividi).
@@ -57,7 +58,7 @@ class _PagesScreenState extends State<PagesScreen> {
       ];
       final path = await PdfExporter.export(ctl.notebook,
           pages: idx, name: '${ctl.notebook.title} - pagine scelte');
-      await Share.shareXFiles([XFile(path)], subject: ctl.notebook.title);
+      await Share.shareXFiles([xFile(path)], subject: ctl.notebook.title);
     } catch (e) {
       _snack('Esportazione non riuscita: $e');
     } finally {

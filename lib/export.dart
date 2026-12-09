@@ -1,8 +1,8 @@
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import 'ai.dart';

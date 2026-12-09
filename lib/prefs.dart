@@ -1,7 +1,7 @@
 // Preferenze dell'aspetto: tema (anche automatico la sera), dimensione del
 // testo, carattere ad alta leggibilità, modalità turno di notte.
 
-import 'dart:io';
+import 'io.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

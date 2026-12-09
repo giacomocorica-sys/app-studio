@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
@@ -43,6 +43,7 @@ import 'study_hospital.dart';
 import 'layers.dart';
 import 'sync.dart';
 import 'tool_sheets.dart';
+import 'io_helpers.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
 const String claudeProjectUrl =
@@ -1004,7 +1005,7 @@ class _EditorScreenState extends State<EditorScreen> {
       if (!mounted) return;
       setState(() => _busy = false);
       await Share.shareXFiles(
-        [XFile(path, mimeType: 'application/pdf')],
+        [xFile(path, mimeType: 'application/pdf')],
         subject: ctl.notebook.title,
         text: forClaude
             ? 'Quaderno "${ctl.notebook.title}" da Folio'
@@ -1160,7 +1161,7 @@ class _EditorScreenState extends State<EditorScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: Image.file(saved, height: 90, key: UniqueKey()),
+                child: imageFile(saved, height: 90, key: UniqueKey()),
               ),
               ListTile(
                   leading: const Icon(Icons.check),
@@ -2462,7 +2463,7 @@ class _EditorScreenState extends State<EditorScreen> {
           final p = await PdfExporter.export(nb, media: _media);
           final out = await OcrLayer.apply(p, nb, _media!, progress: (m) => status.value = 'Riconosco il testo · $m');
           if (mounted) Navigator.of(context).pop();
-          await Share.shareXFiles([XFile(out, mimeType: 'application/pdf')], subject: nb.title);
+          await Share.shareXFiles([xFile(out, mimeType: 'application/pdf')], subject: nb.title);
         } catch (e) {
           if (mounted) {
             Navigator.of(context).pop();
@@ -2849,7 +2850,7 @@ class _EditorScreenState extends State<EditorScreen> {
       return f.path;
     });
     if (path == null) return;
-    await Share.shareXFiles([XFile(path)]);
+    await Share.shareXFiles([xFile(path)]);
   }
 
   Future<void> _exportText() async {

@@ -6,14 +6,14 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -27,6 +27,7 @@ import 'sheet_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'io_helpers.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -210,7 +211,7 @@ class _OccImage extends StatelessWidget {
           aspectRatio: img.width / img.height,
           child: LayoutBuilder(builder: (_, c) {
             return Stack(children: [
-              Positioned.fill(child: Image.file(File(file), fit: BoxFit.fill)),
+              Positioned.fill(child: imageFile(File(file), fit: BoxFit.fill)),
               for (var i = 0; i < masks.length; i++)
                 if (!(revealed && i == target))
                   Positioned(
@@ -288,7 +289,7 @@ class _MaskEditorState extends State<_MaskEditor> {
                         _drag = null;
                       }),
                       child: Stack(children: [
-                        Positioned.fill(child: Image.file(File(widget.file), fit: BoxFit.fill)),
+                        Positioned.fill(child: imageFile(File(widget.file), fit: BoxFit.fill)),
                         for (final r in [..._masks, if (_drag != null) _drag!])
                           Positioned(
                             left: r.left * c.maxWidth,
@@ -606,7 +607,7 @@ class _EcgCaliperState extends State<EcgCaliper> {
                       setState(() => ((x - _a).abs() < (x - _b).abs()) ? _a = x : _b = x);
                     },
                     child: Stack(children: [
-                      Positioned.fill(child: InteractiveViewer(panEnabled: false, scaleEnabled: false, child: Image.file(File(_file!), fit: BoxFit.contain))),
+                      Positioned.fill(child: InteractiveViewer(panEnabled: false, scaleEnabled: false, child: imageFile(File(_file!), fit: BoxFit.contain))),
                       for (final x in _cal) Positioned(left: x - 1, top: 0, bottom: 0, child: Container(width: 2, color: Colors.blue)),
                       if (_pxPerBig != null) ...[
                         Positioned(left: _a * w - 1.5, top: 0, bottom: 0, child: Container(width: 3, color: const Color(0xFFC62828))),
@@ -1940,5 +1941,5 @@ Future<void> searchPubMed(String term) =>
 Future<void> sharePng(Uint8List png, String name) async {
   final f = File('${(await getTemporaryDirectory()).path}/$name.png');
   await f.writeAsBytes(png);
-  await Share.shareXFiles([XFile(f.path)]);
+  await Share.shareXFiles([xFile(f.path)]);
 }

@@ -4,7 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -15,7 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'folio_plus.dart' show VocabStore, SourcesLibrary;

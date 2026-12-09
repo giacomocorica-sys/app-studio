@@ -2,7 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -13,7 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'models.dart';
@@ -26,6 +26,7 @@ import 'smart_ink.dart';
 import 'prefs.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'io_helpers.dart';
 
 class SlidesScreen extends StatefulWidget {
   const SlidesScreen({super.key, required this.notebookId, this.initialSlide = 0});
@@ -455,7 +456,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
     switch (v) {
       case 'pptx':
         final p = await withProgress(context, 'Preparo il file PowerPoint…', _pptxPath);
-        if (p != null) await Share.shareXFiles([XFile(p)]);
+        if (p != null) await Share.shareXFiles([xFile(p)]);
         break;
       case 'pdf':
         var steps = false;
@@ -473,7 +474,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
           await f.writeAsBytes(await deckToPdf(_deck!, _dir, steps: steps));
           return f.path;
         });
-        if (p != null) await Share.shareXFiles([XFile(p)]);
+        if (p != null) await Share.shareXFiles([xFile(p)]);
         break;
       case 'print':
         final p = await withProgress(context, 'Preparo la stampa…', () async {
@@ -500,7 +501,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
         if (png == null) return;
         final f = File('${(await getTemporaryDirectory()).path}/${safeName(_nb!.title)} ${_cur + 1}.png');
         await f.writeAsBytes(png);
-        await Share.shareXFiles([XFile(f.path)]);
+        await Share.shareXFiles([xFile(f.path)]);
         break;
       case 'rename':
         final n = await askText(context, 'Rinomina', _nb!.title);
@@ -671,7 +672,7 @@ class _SlidesScreenState extends State<SlidesScreen> {
     Navigator.of(context).pop();
     final size = (await File(out).length()) / 1048576;
     _snack('Video pronto (${size.toStringAsFixed(1)} MB)');
-    await Share.shareXFiles([XFile(out)]);
+    await Share.shareXFiles([xFile(out)]);
   }
 
   Future<void> _insertQr() async {

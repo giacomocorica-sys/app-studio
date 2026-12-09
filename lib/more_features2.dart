@@ -3,7 +3,7 @@
 // articolo web → documento, mappa concettuale, tabella disegnata a mano.
 
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -13,7 +13,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:pdfrx/pdfrx.dart' as pdfrx;
 import 'package:qr/qr.dart';
 import 'package:share_plus/share_plus.dart';
@@ -32,6 +32,7 @@ import 'slides_model.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'word_doc.dart';
+import 'io_helpers.dart';
 
 void _snack(BuildContext context, String s) =>
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 3)));
@@ -104,7 +105,7 @@ class ExportAll {
       await enc.addDirectory(tmp, includeDirName: false);
       await enc.close();
       if (context.mounted) Navigator.of(context).pop();
-      await Share.shareXFiles([XFile(zip)], text: '${metas.length} file esportati da Folio');
+      await Share.shareXFiles([xFile(zip)], text: '${metas.length} file esportati da Folio');
     } catch (e) {
       if (context.mounted) {
         Navigator.of(context).pop();
@@ -597,7 +598,7 @@ class PdfToSlides {
     final path = r?.files.single.path;
     if (path == null || !context.mounted) return null;
     return withProgress(context, 'Converto le pagine in diapositive…', () async {
-      final doc = await pdfrx.PdfDocument.openFile(path);
+      final doc = await openPdfFile(path);
       try {
         final first = doc.pages.first;
         final deck = Deck(w: 960, h: 960 * first.height / first.width);

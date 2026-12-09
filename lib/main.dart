@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:ui' show FontVariation;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/translations.dart' show FlutterQuillLocalizations;
 
-import 'dart:io' show Platform;
+import 'io.dart' show Platform;
+import 'web_init.dart';
 
 import 'package:quick_actions/quick_actions.dart';
 
@@ -26,7 +28,7 @@ import 'sync.dart';
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
 List<String> startupFiles = [];
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   // Finestra del pubblico sul secondo schermo (presentazione su Windows)
   if (args.contains('--folio-present')) {
     WidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +44,7 @@ void main(List<String> args) {
     return l.endsWith('.pdf') || l.endsWith('.docx') || l.endsWith('.xlsx') || l.endsWith('.xlsm') || l.endsWith('.pptx') || l.endsWith('.csv');
   }).toList();
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) await initWebFs(); // iPhone/Safari: file salvati nel browser
   SystemChrome.setEnabledSystemUIMode(Platform.isAndroid ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
   AppLifecycleListener(onResume: AppPrefs.applySystemUi);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -52,6 +55,7 @@ void main(List<String> args) {
   PenSettings.load();
   Timer.periodic(const Duration(minutes: 5), (_) => AppPrefs.version.value++);
   runApp(const AppStudio());
+  if (kIsWeb) return; // sul web niente sincronizzazione, scorciatoie e promemoria (per ora)
   Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   SyncService.instance.init();
   _setupShortcuts();

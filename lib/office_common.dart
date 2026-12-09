@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart';
-import 'dart:io';
+import 'io.dart';
 // Elementi comuni a Word, Excel e PowerPoint.
 
 import 'package:flutter/material.dart';
@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'editor_screen.dart' show claudeProjectUrl;
+import 'io_helpers.dart';
 
 String safeName(String s) {
   final t = s.replaceAll(RegExp(r'[^\p{L}\p{N} ._-]', unicode: true), '').trim();
@@ -53,7 +54,7 @@ class ClaudeButton extends StatelessWidget {
         );
         if (v == 'send') {
           final path = await fileFor();
-          await Share.shareXFiles([XFile(path)], text: 'Modifica questo file: ');
+          await Share.shareXFiles([xFile(path)], text: 'Modifica questo file: ');
         } else if (v == 'project') {
           await launchUrl(Uri.parse(claudeProjectUrl), mode: LaunchMode.externalApplication);
         }

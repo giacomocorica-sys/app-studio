@@ -1,15 +1,16 @@
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart' show Color;
 
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'models.dart';
 import 'office_extras.dart' show Trash, OfficeHistory;
 import 'sync.dart';
+import 'io_helpers.dart';
 
 /// Riassunto di un quaderno per la libreria (senza i tratti).
 class NotebookMeta {
@@ -421,7 +422,7 @@ class Storage {
     await dir.create(recursive: true);
     final dest = '${dir.path}/source.pdf';
     await File(sourcePath).copy(dest);
-    final doc = await PdfDocument.openFile(dest);
+    final doc = await openPdfFile(dest);
     final pages = <PageModel>[];
     try {
       await _writeThumb(doc, '${dir.path}/thumb.png');
@@ -462,7 +463,7 @@ class Storage {
       if (!await File(path).exists()) continue;
       PdfDocument? doc;
       try {
-        doc = await PdfDocument.openFile(path);
+        doc = await openPdfFile(path);
         final roots = await doc.loadOutline();
         void walk(List<PdfOutlineNode> nodes, int level) {
           for (final n in nodes) {
@@ -490,7 +491,7 @@ class Storage {
     final name = 'src_${newId()}.pdf';
     final dest = '${dir.path}/$name';
     await File(sourcePath).copy(dest);
-    final doc = await PdfDocument.openFile(dest);
+    final doc = await openPdfFile(dest);
     try {
       return [
         for (var i = 0; i < doc.pages.length; i++)

@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
+import 'io.dart';
 import 'media_cache.dart';
 import 'export.dart';
 import 'docx_import.dart' show DocxConverter;
-import 'package:path_provider/path_provider.dart';
+import 'paths.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:file_picker/file_picker.dart';
@@ -37,6 +37,7 @@ import 'search_index.dart';
 import 'sync.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'tool_sheets.dart';
+import 'io_helpers.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -708,7 +709,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           await ReadOnlyLink.share(context, path, m.title);
         } else {
           final signed = await CertSign.sign(context, path, m.title);
-          if (signed != null) await Share.shareXFiles([XFile(signed)]);
+          if (signed != null) await Share.shareXFiles([xFile(signed)]);
         }
         break;
       case 'lock':
@@ -963,7 +964,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final path = await BackupService.create();
         if (!mounted) return;
         setState(() => _busy = false);
-        await Share.shareXFiles([XFile(path)], subject: 'Backup Folio');
+        await Share.shareXFiles([xFile(path)], subject: 'Backup Folio');
       } else {
         setState(() => _busy = false);
         final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
@@ -1892,7 +1893,7 @@ class _NotebookCard extends StatelessWidget {
     final coverFile = rp == null || meta.isOffice ? null : File('$rp/${meta.id}/copertina.jpg');
     if (coverFile != null && coverFile.existsSync()) {
       cover = Stack(fit: StackFit.expand, children: [
-        Image.file(coverFile, fit: BoxFit.cover, key: ValueKey(meta.updated)),
+        imageFile(coverFile, fit: BoxFit.cover, key: ValueKey(meta.updated)),
         Align(
           alignment: Alignment.bottomLeft,
           child: Container(
@@ -1977,7 +1978,7 @@ class _NotebookCard extends StatelessWidget {
       cover = Stack(
         fit: StackFit.expand,
         children: [
-          Image.file(thumb, fit: BoxFit.cover, gaplessPlayback: true),
+          imageFile(thumb, fit: BoxFit.cover, gaplessPlayback: true),
           Positioned(
             right: 8,
             bottom: 8,

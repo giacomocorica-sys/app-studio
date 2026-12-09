@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'io.dart';
 
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
