@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show GZipEncoder, GZipDecoder;
 import 'package:idb_shim/idb_browser.dart';
 
 String _norm(String p) {
@@ -500,12 +501,11 @@ class ServerSocket extends Stream<Socket> {
 
 const GZipCodec gzip = GZipCodec();
 
-class GZipCodec extends Codec<List<int>, List<int>> {
+/// gzip compatibile con dart:io, fatto con il pacchetto archive (funziona nel browser).
+class GZipCodec {
   const GZipCodec();
-  @override
-  Converter<List<int>, List<int>> get decoder => throw UnsupportedError('gzip non disponibile sul web');
-  @override
-  Converter<List<int>, List<int>> get encoder => throw UnsupportedError('gzip non disponibile sul web');
+  List<int> encode(List<int> data) => GZipEncoder().encode(data) ?? const <int>[];
+  List<int> decode(List<int> data) => GZipDecoder().decodeBytes(data);
 }
 
 final stdout = _Out();

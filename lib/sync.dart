@@ -47,6 +47,7 @@ class SyncService extends ChangeNotifier {
   static final SyncService instance = SyncService._();
 
   final GoogleSignIn _google = GoogleSignIn(
+    clientId: kIsWeb ? FirebaseConfig.webClientId : null, // sul web non si usa, ma senza clientId il plugin va in errore
     scopes: const ['email', drive.DriveApi.driveFileScope],
     serverClientId: FirebaseConfig.webClientId.isEmpty ? null : FirebaseConfig.webClientId,
   );
