@@ -1,0 +1,17 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Anestesia</title><meta name="robots" content="noindex,nofollow"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Anestesia"><meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0f6e74">
+<style>body{margin:0;font:16px -apple-system,system-ui,sans-serif;background:#f4f6f7;color:#14232a;display:flex;min-height:100vh;align-items:center;justify-content:center}@media(prefers-color-scheme:dark){body{background:#0e1518;color:#e6eef0}input{background:#1a2428;color:#e6eef0;border-color:#33444a}}
+.b{width:min(340px,88vw);text-align:center}img{width:84px;height:84px;border-radius:20px}h1{font-size:22px;margin:14px 0 4px}p{color:#6b7c82;font-size:14px;margin:0 0 18px}input{width:100%;box-sizing:border-box;font-size:17px;padding:13px 14px;border:1px solid #cfd8db;border-radius:12px;margin-bottom:10px}button{width:100%;font:600 17px -apple-system,system-ui;padding:13px;border:0;border-radius:12px;background:#0f6e74;color:#fff}#m{min-height:20px;color:#c0392b;font-size:14px;margin-top:10px}</style></head>
+<body><div class="b" id="g" hidden><img src="icon-180.png" alt=""><h1>Anestesia</h1><p>Accesso riservato</p><form id="f"><input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus><button>Apri</button></form><div id="m"></div></div>
+<script>
+const D={salt:"__SALT__",iv:"__IV__",ct:"__CT__",it:600000};
+const u8=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)),b64=a=>btoa(String.fromCharCode(...new Uint8Array(a)));
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+async function open_(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:u8(D.iv)},key,u8(D.ct));const h=new TextDecoder().decode(pt);document.open();document.write(h);document.close()}
+async function fromPw(pw){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt:u8(D.salt),iterations:D.it,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["decrypt"])}
+(async()=>{let s=null;try{s=localStorage.getItem("anest_ios_k")}catch(e){}
+ if(s){try{const k=await crypto.subtle.importKey("raw",u8(s),"AES-GCM",false,["decrypt"]);await open_(k);return}catch(e){try{localStorage.removeItem("anest_ios_k")}catch(_){}}}
+ document.getElementById("g").hidden=false;
+ document.getElementById("f").onsubmit=async e=>{e.preventDefault();const m=document.getElementById("m");m.textContent="Verifica…";
+  try{const k=await fromPw(document.getElementById("pw").value);const raw=await crypto.subtle.exportKey("raw",k);await crypto.subtle.decrypt({name:"AES-GCM",iv:u8(D.iv)},k,u8(D.ct));try{localStorage.setItem("anest_ios_k",b64(raw))}catch(_){}await open_(k)}catch(err){m.textContent="Password errata"}}})();
+</script></body></html>
