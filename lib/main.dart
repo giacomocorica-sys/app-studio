@@ -9,6 +9,7 @@ import 'package:flutter_quill/translations.dart' show FlutterQuillLocalizations;
 
 import 'io.dart' show Platform;
 import 'web_init.dart';
+import 'package:pdfrx/src/web/pdf_js_configuration.dart';
 
 import 'package:quick_actions/quick_actions.dart';
 
@@ -44,7 +45,17 @@ Future<void> main(List<String> args) async {
     return l.endsWith('.pdf') || l.endsWith('.docx') || l.endsWith('.xlsx') || l.endsWith('.xlsm') || l.endsWith('.pptx') || l.endsWith('.csv');
   }).toList();
   WidgetsFlutterBinding.ensureInitialized();
-  if (kIsWeb) await initWebFs(); // iPhone/Safari: file salvati nel browser
+  if (kIsWeb) {
+    await initWebFs(); // iPhone/Safari: file salvati nel browser
+    final b = Uri.base.resolve('pdfjs/');
+    PdfJsConfiguration.configuration = PdfJsConfiguration(
+      pdfJsSrc: b.resolve('pdf.min.mjs').toString(),
+      workerSrc: b.resolve('pdf.worker.min.mjs').toString(),
+      cMapUrl: b.resolve('cmaps/').toString(),
+      cMapPacked: true,
+      standardFontDataUrl: b.resolve('standard_fonts/').toString(),
+    );
+  }
   SystemChrome.setEnabledSystemUIMode(Platform.isAndroid ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
   AppLifecycleListener(onResume: AppPrefs.applySystemUi);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(

@@ -22,19 +22,24 @@ jobs:
           flutter create --org it.corica --project-name app_studio --platforms web --no-pub .
           rm -rf test
           if [ -d web_ci ]; then cp -r web_ci/* web/; fi
-      - name: Compila
+      - name: PDF.js in locale (funziona anche offline)
         run: |
           flutter pub get
+          P=$(ls -d ~/.pub-cache/hosted/pub.dev/pdfrx-* | head -1)
+          V=$(grep -oP "_pdfjsVersion\s*=\s*'\K[^']+" $P/lib/src/web/pdf.js.dart)
+          echo "pdf.js $V"
+          mkdir -p /tmp/pdfjs && cd /tmp/pdfjs && npm pack pdfjs-dist@$V >/dev/null && tar xzf pdfjs-dist-*.tgz
+          mkdir -p $GITHUB_WORKSPACE/web/pdfjs
+          cp package/build/pdf.min.mjs package/build/pdf.worker.min.mjs $GITHUB_WORKSPACE/web/pdfjs/
+          cp -r package/cmaps package/standard_fonts $GITHUB_WORKSPACE/web/pdfjs/
+          ls $GITHUB_WORKSPACE/web/pdfjs
+      - name: Compila
+        run: |
           flutter build web --release --base-href /maple-english/folio/ --no-web-resources-cdn 2>&1 | tee build.log
           test -f build/web/main.dart.js
       - name: Errori
         if: failure()
         run: grep -E "Error:|error:" -A3 build.log | head -150 || true
-      - name: Info pdfrx
-        run: |
-          P=$(ls -d ~/.pub-cache/hosted/pub.dev/pdfrx-* | head -1)
-          cat $P/lib/src/web/pdf_js_configuration.dart || true
-          grep -n "http\|Url\|url" $P/lib/src/web/pdf.js.dart | head -40 || true
       - name: Pacchetto
         run: cd build/web && zip -qr ../../folio-web-${{ github.run_number }}.zip .
       - uses: softprops/action-gh-release@v2
