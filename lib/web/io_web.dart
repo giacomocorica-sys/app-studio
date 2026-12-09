@@ -455,6 +455,9 @@ class ProcessResult {
 enum ProcessStartMode { normal, inheritStdio, detached, detachedWithStdio }
 
 class Process {
+  bool kill([dynamic signal]) => false;
+  int get pid => 0;
+  Future<int> get exitCode async => 0;
   static Future<ProcessResult> run(String executable, List<String> arguments,
           {String? workingDirectory, Map<String, String>? environment, bool includeParentEnvironment = true, bool runInShell = false, Encoding? stdoutEncoding, Encoding? stderrEncoding}) async =>
       throw UnsupportedError('Process non disponibile sul web');
@@ -472,12 +475,24 @@ class InternetAddress {
   static final InternetAddress anyIPv4 = InternetAddress('0.0.0.0');
 }
 
-class Socket {
+class Socket extends Stream<Uint8List> {
+  @override
+  StreamSubscription<Uint8List> listen(void Function(Uint8List event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      const Stream<Uint8List>.empty().listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  void write(Object? o) {}
+  void add(List<int> d) {}
+  void destroy() {}
+  Future close() async {}
   static Future<Socket> connect(dynamic host, int port, {dynamic sourceAddress, int sourcePort = 0, Duration? timeout}) async =>
       throw UnsupportedError('Socket non disponibile sul web');
 }
 
-class ServerSocket {
+class ServerSocket extends Stream<Socket> {
+  int get port => 0;
+  @override
+  StreamSubscription<Socket> listen(void Function(Socket event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      const Stream<Socket>.empty().listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  Future<ServerSocket> close() async => this;
   static Future<ServerSocket> bind(dynamic address, int port, {int backlog = 0, bool v6Only = false, bool shared = false}) async =>
       throw UnsupportedError('ServerSocket non disponibile sul web');
 }

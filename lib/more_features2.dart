@@ -8,7 +8,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:archive/archive_io.dart';
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -101,9 +101,7 @@ class ExportAll {
       }
       final d = DateTime.now();
       final zip = '${(await getTemporaryDirectory()).path}/Folio-tutti-i-file-${d.year}-${d.month}-${d.day}.zip';
-      final enc = ZipFileEncoder()..create(zip);
-      await enc.addDirectory(tmp, includeDirName: false);
-      await enc.close();
+      await zipDirectory(tmp, zip);
       if (context.mounted) Navigator.of(context).pop();
       await Share.shareXFiles([xFile(zip)], text: '${metas.length} file esportati da Folio');
     } catch (e) {

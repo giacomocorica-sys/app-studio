@@ -1,46 +1,30 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/widgets.dart';
-import 'package:cross_file/cross_file.dart';
-import 'package:pdfrx/pdfrx.dart';
+import 'package:archive/archive.dart';
 
 import 'io.dart';
 
-String _base(String p) => p.split(RegExp(r'[\\/]')).last;
+export 'helpers_native.dart' if (dart.library.html) 'web/helpers_web.dart';
 
-/// XFile da un percorso: sul web legge i byte dal file system del browser.
-XFile xFile(String path, {String? mimeType, String? name, int? length, DateTime? lastModified}) {
-  if (!kIsWeb) return XFile(path, mimeType: mimeType, name: name, length: length, lastModified: lastModified);
-  return XFile.fromData(File(path).readAsBytesSync(), name: name ?? _base(path), mimeType: mimeType, path: path);
+/// Comprime una cartella in un file .zip (funziona anche sul web).
+Future<void> zipDirectory(Directory dir, String outPath) async {
+  final arc = Archive();
+  final base = dir.path.endsWith('/') ? dir.path : '${dir.path}/';
+  for (final e in dir.listSync(recursive: true)) {
+    if (e is! File) continue;
+    final rel = e.path.replaceAll('\\', '/').substring(base.replaceAll('\\', '/').length);
+    final b = await e.readAsBytes();
+    arc.addFile(ArchiveFile(rel, b.length, b));
+  }
+  final out = ZipEncoder().encode(arc);
+  if (out != null) await File(outPath).writeAsBytes(out);
 }
 
-/// Image.file che funziona anche sul web.
-Widget imageFile(File file,
-    {Key? key,
-    double scale = 1.0,
-    ImageErrorWidgetBuilder? errorBuilder,
-    double? width,
-    double? height,
-    BoxFit? fit,
-    Alignment alignment = Alignment.center,
-    bool gaplessPlayback = false,
-    FilterQuality filterQuality = FilterQuality.low,
-    int? cacheWidth,
-    int? cacheHeight}) {
-  if (!kIsWeb) {
-    return Image.file(file,
-        key: key, scale: scale, errorBuilder: errorBuilder, width: width, height: height, fit: fit, alignment: alignment,
-        gaplessPlayback: gaplessPlayback, filterQuality: filterQuality, cacheWidth: cacheWidth, cacheHeight: cacheHeight);
+/// Estrae un .zip in una cartella (funziona anche sul web).
+Future<void> unzipToDir(String zipPath, String outDir) async {
+  final arc = ZipDecoder().decodeBytes(await File(zipPath).readAsBytes());
+  for (final f in arc.files) {
+    if (!f.isFile) continue;
+    final out = File('$outDir/${f.name}');
+    await out.parent.create(recursive: true);
+    await out.writeAsBytes(f.content as List<int>);
   }
-  if (!file.existsSync()) {
-    return errorBuilder != null ? Builder(builder: (c) => errorBuilder(c, 'missing', null)) : SizedBox(width: width, height: height);
-  }
-  return Image.memory(file.readAsBytesSync(),
-      key: key, scale: scale, errorBuilder: errorBuilder, width: width, height: height, fit: fit, alignment: alignment,
-      gaplessPlayback: gaplessPlayback, filterQuality: filterQuality, cacheWidth: cacheWidth, cacheHeight: cacheHeight);
-}
-
-/// PdfDocument.openFile che funziona anche sul web.
-Future<PdfDocument> openPdfFile(String path) {
-  if (!kIsWeb) return PdfDocument.openFile(path);
-  return PdfDocument.openData(File(path).readAsBytesSync(), sourceName: path);
 }

@@ -3357,8 +3357,7 @@ class _VideoDialog extends StatefulWidget {
 }
 
 class _VideoDialogState extends State<_VideoDialog> {
-  late final VideoPlayerController _vc =
-      VideoPlayerController.file(File(widget.path));
+  late final VideoPlayerController _vc = videoFromPath(widget.path);
   bool _ready = false;
 
   @override

@@ -3,7 +3,7 @@ import 'io.dart';
 
 import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
+import 'package:archive/archive.dart';
 import 'package:device_calendar/device_calendar.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 import 'package:flutter/material.dart';
@@ -26,6 +26,7 @@ import 'pdf_cache.dart';
 import 'search_index.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
+import 'io_helpers.dart';
 
 // -----------------------------------------------------------------------------
 // Adesivi: disegni e testi salvati da riusare
@@ -249,10 +250,7 @@ class BackupService {
         '${tmp.path}/Folio-backup-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.zip';
     final f = File(path);
     if (await f.exists()) await f.delete();
-    final enc = ZipFileEncoder();
-    enc.create(path);
-    await enc.addDirectory(root, includeDirName: false);
-    await enc.close();
+    await zipDirectory(root, path);
     return path;
   }
 
@@ -262,7 +260,7 @@ class BackupService {
     final root = await Storage.instance.root();
     final tmp = Directory('${(await getTemporaryDirectory()).path}/restore_${DateTime.now().millisecondsSinceEpoch}');
     await tmp.create(recursive: true);
-    await extractFileToDisk(zipPath, tmp.path);
+    await unzipToDir(zipPath, tmp.path);
     var changed = 0;
     await for (final e in tmp.list()) {
       final name = e.path.split(Platform.pathSeparator).last.split('/').last;
