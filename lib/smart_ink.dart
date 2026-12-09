@@ -22,6 +22,8 @@ import 'search_index.dart';
 import 'office_extras.dart' show WinNative;
 import 'more_features.dart' show Biometric;
 import 'storage.dart';
+import 'web_ink.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// Manca la chiave Gemini gratuita.
 class NeedsGeminiKey implements Exception {
@@ -92,6 +94,10 @@ class SmartInk {
   /// Converte la scrittura a mano in testo: sul telefono con il riconoscimento
   /// offline di Google, altrimenti con Gemini gratuito.
   static Future<String> readHandwriting(List<Stroke> strokes, PageModel p, MediaCache media) async {
+    if (kIsWeb) {
+      final t = await WebInk.handwriting(strokes);
+      if (t.trim().isNotEmpty) return t.trim();
+    }
     if (Platform.isAndroid) {
       final r = await SearchIndex.recognizer();
       if (r != null) {

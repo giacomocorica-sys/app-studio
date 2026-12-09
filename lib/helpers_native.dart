@@ -27,3 +27,5 @@ Widget imageFile(io.File file,
 Future<PdfDocument> openPdfFile(String path) => PdfDocument.openFile(path);
 
 VideoPlayerController videoFromPath(String path) => VideoPlayerController.file(io.File(path));
+
+void openIcs(String content, String fileName) {}

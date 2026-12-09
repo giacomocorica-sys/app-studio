@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:device_calendar/device_calendar.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart' as ink;
@@ -656,6 +657,41 @@ class Dictation {
 // Promemoria giornaliero per il ripasso delle flashcard
 
 class StudyReminder {
+  // ---- iPhone (web): niente notifiche programmate, uso il Calendario di iPhone (.ics con avviso) ----
+  static String _icsTime(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${t.year}${two(t.month)}${two(t.day)}T${two(t.hour)}${two(t.minute)}00';
+  }
+
+  static String _icsEsc(String s) => s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll(',', '\\,').replaceAll(';', '\\;');
+
+  static final List<String> _icsQueue = [];
+  static Timer? _icsTimer;
+
+  /// Mette l'evento in coda: dopo un attimo tutti gli eventi in coda finiscono in un solo file .ics.
+  static bool _webIcs(String title, String body, DateTime start, DateTime end, {String? rrule, bool allDay = false, bool alarm = true}) {
+    final uid = '${DateTime.now().microsecondsSinceEpoch}-${_icsQueue.length}@folio';
+    String d(DateTime t) => '${t.year}${t.month.toString().padLeft(2, '0')}${t.day.toString().padLeft(2, '0')}';
+    _icsQueue.add([
+      'BEGIN:VEVENT',
+      'UID:$uid', 'DTSTAMP:${_icsTime(DateTime.now().toUtc())}Z',
+      if (allDay) 'DTSTART;VALUE=DATE:${d(start)}' else 'DTSTART:${_icsTime(start)}',
+      if (allDay) 'DTEND;VALUE=DATE:${d(end.isAfter(start) ? end : start.add(const Duration(days: 1)))}' else 'DTEND:${_icsTime(end)}',
+      if (rrule != null) 'RRULE:$rrule',
+      'SUMMARY:${_icsEsc(title)}',
+      if (body.isNotEmpty) 'DESCRIPTION:${_icsEsc(body)}',
+      if (alarm) ...['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:${_icsEsc(title)}', 'TRIGGER:-PT0M', 'END:VALARM'],
+      'END:VEVENT',
+    ].join('\r\n'));
+    _icsTimer?.cancel();
+    _icsTimer = Timer(const Duration(milliseconds: 400), () {
+      final ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Folio//IT', 'CALSCALE:GREGORIAN', ..._icsQueue, 'END:VCALENDAR'].join('\r\n');
+      _icsQueue.clear();
+      openIcs(ics, 'folio-promemoria.ics');
+    });
+    return true;
+  }
+
   static final FlutterLocalNotificationsPlugin _n = FlutterLocalNotificationsPlugin();
   static bool _init = false;
 
@@ -694,6 +730,13 @@ class StudyReminder {
   }
 
   static Future<bool> schedule(int hour, int minute, {bool ask = true}) async {
+    if (kIsWeb) {
+      final now = DateTime.now();
+      final at = DateTime(now.year, now.month, now.day, hour, minute);
+      _webIcs('Ripasso del giorno', 'Apri Folio: le flashcard ti aspettano', at, at.add(const Duration(minutes: 15)), rrule: 'FREQ=DAILY');
+      await Storage.instance.saveSettings({'remind': true, 'remindHour': hour, 'remindMin': minute});
+      return true;
+    }
     if (!Platform.isAndroid) return false;
     await _ensure();
     if (ask) {
@@ -726,6 +769,7 @@ class StudyReminder {
 
   /// Promemoria singolo (scadenze trovate nelle note).
   static Future<bool> once(int id, String title, String body, DateTime at) async {
+    if (kIsWeb) return at.isAfter(DateTime.now()) && _webIcs(title, body, at, at.add(const Duration(minutes: 15)));
     if (!Platform.isAndroid) return false;
     await _ensure();
     final ok = await _n.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
@@ -747,6 +791,7 @@ class StudyReminder {
 
   /// Aggiunge un evento al calendario del telefono.
   static Future<bool> addEvent(String title, DateTime start, DateTime end, {bool allDay = false, String notes = ''}) async {
+    if (kIsWeb) return _webIcs(title, notes, start, end, allDay: allDay, alarm: !allDay);
     if (!Platform.isAndroid) return false;
     final plugin = DeviceCalendarPlugin();
     var perm = await plugin.hasPermissions();

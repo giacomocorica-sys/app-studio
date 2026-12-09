@@ -27,6 +27,8 @@ import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
 import 'io_helpers.dart';
+import 'web_ink.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class SheetScreen extends StatefulWidget {
   const SheetScreen({super.key, required this.notebookId, this.initialCell = ''});
@@ -2755,10 +2757,14 @@ Future<String?> showHandwritingPad(BuildContext context) {
             onPressed: () async {
               if (strokes.isEmpty) return;
               String text = '';
-              final r = await SearchIndex.recognizer();
-              if (r != null) {
-                text = await SearchIndex.handwriting(strokes, r);
-                r.close();
+              if (kIsWeb) {
+                text = await WebInk.handwriting(strokes);
+              } else {
+                final r = await SearchIndex.recognizer();
+                if (r != null) {
+                  text = await SearchIndex.handwriting(strokes, r);
+                  r.close();
+                }
               }
               if (ctx.mounted) Navigator.pop(ctx, text.trim());
             },

@@ -51,3 +51,14 @@ VideoPlayerController videoFromPath(String path) {
   final blob = html.Blob([File(path).readAsBytesSync()], _mime(path));
   return VideoPlayerController.networkUrl(Uri.parse(html.Url.createObjectUrlFromBlob(blob)));
 }
+
+/// Apre un file .ics: su iPhone Safari propone «Aggiungi al Calendario» (con l'avviso).
+void openIcs(String content, String fileName) {
+  final blob = html.Blob([content], 'text/calendar');
+  final url = html.Url.createObjectUrlFromBlob(blob);
+  final a = html.AnchorElement(href: url)..download = fileName;
+  html.document.body?.append(a);
+  a.click();
+  a.remove();
+  Future<void>.delayed(const Duration(seconds: 30), () => html.Url.revokeObjectUrl(url));
+}

@@ -15,6 +15,7 @@ import 'models.dart';
 import 'office_extras.dart' show WinNative;
 import 'more_features.dart' show PenSettings;
 import 'storage.dart';
+import 'web_ink.dart';
 
 /// Indice di ricerca: testo dei PDF, caselle di testo, scrittura a mano
 /// riconosciuta e testo letto (OCR) dai PDF scansionati. Tutto sul dispositivo.
@@ -107,6 +108,13 @@ class SearchIndex {
           if (recognizer != null) parts.add(await handwriting(p.strokes, recognizer));
         }
         var winInk = false;
+        if (p.strokes.isNotEmpty && kIsWeb) {
+          final t = await WebInk.handwriting(p.strokes);
+          if (t.trim().isNotEmpty) {
+            parts.add(t);
+            winInk = true;
+          }
+        }
         if (p.strokes.isNotEmpty && WinNative.available) {
           try {
             final t = await WinNative.ink(p.strokes);
