@@ -557,6 +557,7 @@ class SyncService extends ChangeNotifier {
       }
     }, onError: (_) {});
     _nbSub = _user.collection('notebooks').snapshots().listen((snap) {
+      debugPrint('Sync: ${snap.docChanges.length} quaderni ricevuti');
       for (final ch in snap.docChanges) {
         final d = ch.doc.data();
         if (d == null) continue;
@@ -564,7 +565,7 @@ class SyncService extends ChangeNotifier {
         if (d['movedToShared'] == true) continue;
         unawaited(_pull(ch.doc.id, d));
       }
-    }, onError: (_) {});
+    }, onError: (e) => debugPrint('Sync errore quaderni: $e'));
     _folderSub?.cancel();
     _folderSub = _user.collection('meta').doc('folders').snapshots().listen((s) async {
       final d = s.data();
