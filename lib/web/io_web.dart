@@ -208,8 +208,9 @@ class File extends FileSystemEntity {
     if (!WebFs.files.containsKey(_p)) WebFs.put(_p, Uint8List(0));
   }
 
-  Future<Uint8List> readAsBytes() async => _bytes();
-  Uint8List readAsBytesSync() => _bytes();
+  // copia: PDF.js e altri trasferiscono il buffer a un worker e lo "staccano"
+  Future<Uint8List> readAsBytes() async => Uint8List.fromList(_bytes());
+  Uint8List readAsBytesSync() => Uint8List.fromList(_bytes());
   Future<String> readAsString({Encoding encoding = utf8}) async => readAsStringSync(encoding: encoding);
   String readAsStringSync({Encoding encoding = utf8}) => encoding.decode(_bytes());
   Future<List<String>> readAsLines({Encoding encoding = utf8}) async => const LineSplitter().convert(readAsStringSync(encoding: encoding));
