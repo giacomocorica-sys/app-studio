@@ -265,6 +265,29 @@ class SyncService extends ChangeNotifier {
     }
   }
 
+  /// true se l'accesso a Drive sul web è scaduto o sta per scadere.
+  bool get webDriveStale {
+    if (!kIsWeb || !signedIn) return false;
+    final w = _state['webDrive'];
+    final exp = w is Map ? DateTime.tryParse('${w['exp']}') : null;
+    return driveExpired || _drive == null || exp == null || exp.isBefore(DateTime.now().add(const Duration(minutes: 2)));
+  }
+
+  DateTime _nextTapRenew = DateTime(2000);
+  bool _renewing = false;
+
+  /// Chiamato a ogni tocco sul web: se serve, rinnova l'accesso a Drive (la
+  /// finestrina di Google si apre e si chiude da sola). Se non riesce, riprova
+  /// solo dopo 10 minuti per non disturbare.
+  void renewDriveOnTap() {
+    if (_renewing || !webDriveStale || DateTime.now().isBefore(_nextTapRenew)) return;
+    _renewing = true;
+    _nextTapRenew = DateTime.now().add(const Duration(seconds: 30));
+    renewDrive().then((ok) {
+      if (!ok) _nextTapRenew = DateTime.now().add(const Duration(minutes: 10));
+    }).whenComplete(() => _renewing = false);
+  }
+
   /// Scarica un file da Drive (iPhone/Mac: i file grandi stanno solo lì).
   Future<Uint8List?> _fetchDrive(String id) async {
     final api = _drive;

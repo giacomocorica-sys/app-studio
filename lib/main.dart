@@ -337,6 +337,14 @@ class AppStudio extends StatelessWidget {
           child: child ?? const SizedBox(),
         );
         if (AppPrefs.redActive) c = ColorFiltered(colorFilter: const ColorFilter.matrix(AppPrefs.redMatrix), child: c);
+        if (kIsWeb) {
+          // iPhone/Mac: l'accesso a Drive dura un'ora; lo rinnovo al primo tocco dopo la scadenza
+          c = Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerUp: (_) => SyncService.instance.renewDriveOnTap(),
+            child: c,
+          );
+        }
         return c;
       },
       navigatorKey: home == null ? appNavigator : null,
