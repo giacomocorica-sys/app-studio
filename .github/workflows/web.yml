@@ -33,6 +33,15 @@ jobs:
           cp package/build/pdf.min.mjs package/build/pdf.worker.min.mjs $GITHUB_WORKSPACE/web/pdfjs/
           cp -r package/cmaps package/standard_fonts $GITHUB_WORKSPACE/web/pdfjs/
           ls $GITHUB_WORKSPACE/web/pdfjs
+      - name: OCR in locale (Tesseract, per i PDF scansionati)
+        run: |
+          mkdir -p /tmp/tess && cd /tmp/tess && npm init -y >/dev/null
+          npm i tesseract.js@7 tesseract.js-core@6 @tesseract.js-data/ita @tesseract.js-data/deu @tesseract.js-data/eng >/dev/null
+          T=$GITHUB_WORKSPACE/web/tess; mkdir -p $T/core $T/lang
+          cp node_modules/tesseract.js/dist/tesseract.min.js node_modules/tesseract.js/dist/worker.min.js $T/
+          cp node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js $T/core/
+          for l in ita deu eng; do cp node_modules/@tesseract.js-data/$l/4.0.0_best_int/$l.traineddata.gz $T/lang/; done
+          du -sh $T
       - name: Compila
         run: |
           flutter build web --release --base-href /maple-english/folio/ --no-web-resources-cdn 2>&1 | tee build.log

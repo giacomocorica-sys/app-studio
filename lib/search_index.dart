@@ -14,6 +14,7 @@ import 'media_cache.dart';
 import 'models.dart';
 import 'office_extras.dart' show WinNative;
 import 'more_features.dart' show PenSettings;
+import 'scan_ocr.dart';
 import 'storage.dart';
 import 'web_ink.dart';
 
@@ -37,6 +38,14 @@ class SearchIndex {
   static Future<Map<String, String>> texts(String nbId) async {
     final idx = await load(nbId);
     return idx.map((k, v) => MapEntry(k, '${(v as Map)['t'] ?? ''}'));
+  }
+
+  /// Butta l'indice: verrà rifatto (es. dopo aver letto un PDF scansionato).
+  static Future<void> forget(String nbId) async {
+    try {
+      final f = await _file(nbId);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
   }
 
   static String _hash(PageModel p) {
@@ -71,6 +80,7 @@ class SearchIndex {
       if (key.isNotEmpty && model.isNotEmpty) gemini = GeminiClient(key, model);
     }
     var geminiCalls = 0;
+    Map<String, List<dynamic>>? scan;
     try {
       for (final p in nb.pages) {
         final h = _hash(p);
@@ -86,6 +96,12 @@ class SearchIndex {
                 .extractText(startPageIndex: p.pdfIndex, endPageIndex: p.pdfIndex)
                 .trim();
           } catch (_) {}
+          if (t.isEmpty) {
+            scan ??= await ScanOcr.load(nb.id);
+            t = ScanOcr.pageText(scan, p).trim();
+            // la lettura automatica dei PDF scansionati è in corso: ci ripasso dopo
+            if (t.isEmpty && ScanOcr.busy.contains(nb.id)) continue;
+          }
           if (t.isEmpty && WinNative.available) {
             // PDF scansionato su Windows: OCR offline del sistema.
             try {

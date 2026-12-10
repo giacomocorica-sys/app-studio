@@ -7,6 +7,8 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import 'io.dart';
 import 'models.dart';
+import 'scan_ocr.dart';
+import 'search_index.dart';
 import 'storage.dart';
 
 /// Segnalibri automatici per i PDF che non ne hanno: cerca i titoli nel testo
@@ -14,6 +16,9 @@ import 'storage.dart';
 /// Il risultato sta in toc_auto.json nella cartella del quaderno.
 class AutoToc {
   static final Map<String, Future<List<Map<String, dynamic>>>> _running = {};
+
+  /// Quaderni di cui sto leggendo il testo da una scansione (per mostrarlo).
+  static final ValueNotifier<Set<String>> scanning = ValueNotifier(<String>{});
 
   static Future<File> _file(String id) async => File('${(await Storage.instance.dirOf(id)).path}/toc_auto.json');
 
@@ -53,6 +58,27 @@ class AutoToc {
         found = kIsWeb ? findHeadings(bytes) : await compute(findHeadings, bytes);
       } catch (_) {
         continue;
+      }
+      // PDF scansionato: prima riconosco il testo dalle immagini (sul dispositivo)
+      if (found.isEmpty && ScanOcr.available) {
+        var scanned = false;
+        try {
+          scanned = kIsWeb ? ScanOcr.isScanned(bytes) : await compute(ScanOcr.isScanned, bytes);
+        } catch (_) {}
+        if (!scanned) await ScanOcr.markChecked(nb.id);
+        if (scanned) {
+          scanning.value = {...scanning.value, nb.id};
+          try {
+            final store = await ScanOcr.run(nb, src);
+            found = ScanOcr.headings(nb, src, store);
+            await ScanOcr.embed(nb, src, store);
+            await SearchIndex.forget(nb.id);
+          } catch (e) {
+            debugPrint('OCR automatico interrotto: $e');
+          } finally {
+            scanning.value = {...scanning.value}..remove(nb.id);
+          }
+        }
       }
       for (final h in found) {
         final idx = nb.pages.indexWhere((p) => p.kind == 'pdf' && p.src == src && p.pdfIndex == h[0]);

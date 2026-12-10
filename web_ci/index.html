@@ -21,6 +21,34 @@
     #boot img{width:84px;height:84px;border-radius:20px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
     #boot div{margin-top:14px;font-size:15px;opacity:.7}
   </style>
+  <script>
+    // OCR dei PDF scansionati, tutto sul telefono (Tesseract, niente invio a server).
+    (function(){
+      var w=null;
+      function base(){ return new URL('tess/', document.baseURI).href; }
+      function load(src){ return new Promise(function(ok,ko){ var s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=ko; document.head.appendChild(s); }); }
+      async function worker(){
+        if (w) return w;
+        w = (async function(){
+          if (!window.Tesseract) await load(base()+'tesseract.min.js');
+          return await Tesseract.createWorker(['ita','deu','eng'], 1, {
+            workerPath: base()+'worker.min.js', corePath: base()+'core', langPath: base()+'lang', gzip: true,
+            cacheMethod: 'write', workerBlobURL: false });
+        })();
+        return w;
+      }
+      // png: Uint8Array → JSON [[testo, sinistra, alto, larghezza, altezza], …]
+      window.folioOcr = async function(png){
+        var wk = await worker();
+        var r = await wk.recognize(new Blob([png],{type:'image/png'}), {}, {blocks:true});
+        var out=[];
+        (r.data.blocks||[]).forEach(function(b){ (b.paragraphs||[]).forEach(function(p){ (p.lines||[]).forEach(function(l){
+          var t=(l.text||'').trim(); if(!t||l.confidence<35) return;
+          var bb=l.bbox; out.push([t,bb.x0,bb.y0,bb.x1-bb.x0,bb.y1-bb.y0]); }); }); });
+        return JSON.stringify(out);
+      };
+    })();
+  </script>
 </head>
 <body>
   <div id="boot"><img src="icons/Icon-192.png" alt=""><div>Apro Folio…</div></div>

@@ -46,6 +46,7 @@ import 'tool_sheets.dart';
 import 'io_helpers.dart';
 import 'picker.dart';
 import 'auto_toc.dart';
+import 'scan_ocr.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
 const String claudeProjectUrl =
@@ -2089,6 +2090,20 @@ class _EditorScreenState extends State<EditorScreen> {
     var auto = false;
     if (src.isEmpty && pages.any((p) => p.kind == 'pdf')) {
       var a = await AutoToc.cached(ctl.notebook.id);
+      if (a == null && AutoToc.scanning.value.contains(ctl.notebook.id)) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('PDF scansionato: sto ancora leggendo il testo delle pagine. I segnalibri automatici arrivano appena finisco.')));
+        a = const <Map<String, dynamic>>[];
+      }
+      if (a != null && a.isEmpty && ScanOcr.available && !AutoToc.scanning.value.contains(ctl.notebook.id) &&
+          !await ScanOcr.done(ctl.notebook.id)) {
+        // PDF importato prima dell'OCR automatico: se è una scansione lo leggo ora, in sottofondo
+        unawaited(AutoToc.build(ctl.notebook));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Se il PDF è scansionato ne leggo il testo in sottofondo: poi trovi segnalibri e ricerca.')));
+      }
       if (a == null) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cerco i titoli nel PDF per creare i segnalibri…')));

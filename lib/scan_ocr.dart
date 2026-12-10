@@ -1,0 +1,264 @@
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show Rect;
+
+import 'package:flutter/foundation.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+
+import 'ai.dart' show NotebookMaterial;
+import 'io.dart';
+import 'media_cache.dart';
+import 'models.dart';
+import 'office_extras.dart' show WinNative;
+import 'paths.dart';
+import 'storage.dart';
+import 'web_ocr.dart';
+
+/// Testo dei PDF scansionati: riconosce il testo dalle immagini delle pagine
+/// (Android: ML Kit offline; Windows: OCR di sistema; iPhone/web: Tesseract)
+/// e lo salva in ocr.json nella cartella del quaderno, pagina per pagina.
+/// Serve alla ricerca e ai segnalibri automatici.
+class ScanOcr {
+  /// Quaderni in lettura ora (la ricerca aspetta invece di rifare l'OCR).
+  static final Set<String> busy = {};
+
+  static bool get available => kIsWeb || Platform.isAndroid || WinNative.available;
+
+  static Future<File> _file(String id) async => File('${(await Storage.instance.dirOf(id)).path}/ocr.json');
+
+  /// true se il testo di questo quaderno è già stato letto (anche in parte).
+  static Future<bool> done(String id) async {
+    try {
+      return await (await _file(id)).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Segna il quaderno come già controllato (PDF con testo: niente OCR).
+  static Future<void> markChecked(String id) async {
+    if (!await done(id)) await _save(id, {});
+  }
+
+  static String key(PageModel p) => '${p.src}|${p.pdfIndex}';
+
+  /// Righe salvate: chiave "file|pagina" → [[testo, alto, altezza, sinistra, larghezza], …] (in pixel su 1600 di larghezza).
+  static Future<Map<String, List<dynamic>>> load(String id) async {
+    try {
+      final f = await _file(id);
+      if (!await f.exists()) return {};
+      return Map<String, List<dynamic>>.from(jsonDecode(await f.readAsString()) as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> _save(String id, Map<String, List<dynamic>> m) async {
+    try {
+      await (await _file(id)).writeAsString(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  /// true se il PDF non ha testo (scansione).
+  static bool isScanned(Uint8List bytes) {
+    final doc = sf.PdfDocument(inputBytes: bytes);
+    try {
+      final n = math.min(doc.pages.count, 8);
+      if (n == 0) return false;
+      final ex = sf.PdfTextExtractor(doc);
+      var chars = 0;
+      for (var i = 0; i < n; i++) {
+        try {
+          chars += ex.extractText(startPageIndex: i, endPageIndex: i).trim().length;
+        } catch (_) {}
+      }
+      return chars < 30 * n;
+    } finally {
+      doc.dispose();
+    }
+  }
+
+  /// Riconosce il testo delle pagine del file [src] che non sono ancora state lette.
+  static Future<Map<String, List<dynamic>>> run(Notebook nb, String src) async {
+    final store = await load(nb.id);
+    if (!available) return store;
+    busy.add(nb.id);
+    final dir = (await Storage.instance.dirOf(nb.id)).path;
+    final media = MediaCache(dir);
+    TextRecognizer? mk;
+    var sinceSave = 0;
+    try {
+      for (final p in nb.pages) {
+        if (p.kind != 'pdf' || p.src != src || store.containsKey(key(p))) continue;
+        Uint8List? png;
+        try {
+          png = await NotebookMaterial.renderPagePng(p, media, 1600);
+        } catch (_) {}
+        if (png == null) continue;
+        final lines = <(String, Rect)>[];
+        try {
+          if (kIsWeb) {
+            lines.addAll(await webOcr(png));
+          } else if (Platform.isAndroid) {
+            mk ??= TextRecognizer(script: TextRecognitionScript.latin);
+            final tmp = File('${(await getTemporaryDirectory()).path}/scan_ocr.png');
+            await tmp.writeAsBytes(png);
+            final res = await mk.processImage(InputImage.fromFilePath(tmp.path));
+            for (final b in res.blocks) {
+              for (final l in b.lines) {
+                lines.add((l.text, l.boundingBox));
+              }
+            }
+          } else if (WinNative.available) {
+            for (final l in await WinNative.ocr(png)) {
+              lines.add((l.$1, l.$2));
+            }
+          }
+        } catch (_) {
+          continue; // riprovo la prossima volta
+        }
+        lines.sort((a, b) => a.$2.top.compareTo(b.$2.top));
+        store[key(p)] = [
+          for (final l in lines) [l.$1, l.$2.top.round(), l.$2.height.round(), l.$2.left.round(), l.$2.width.round()]
+        ];
+        if (++sinceSave >= 5) {
+          await _save(nb.id, store);
+          sinceSave = 0;
+        }
+      }
+    } finally {
+      mk?.close();
+      media.dispose();
+      await _save(nb.id, store);
+      busy.remove(nb.id);
+    }
+    return store;
+  }
+
+  /// Titoli trovati nelle righe riconosciute: [[indicePagina, titolo, livello], …].
+  static List<List<dynamic>> headings(Notebook nb, String src, Map<String, List<dynamic>> store) {
+    final pages = <int, List<List<dynamic>>>{};
+    for (final p in nb.pages) {
+      if (p.kind != 'pdf' || p.src != src) continue;
+      final l = store[key(p)];
+      if (l != null) pages[p.pdfIndex] = l.map((e) => List<dynamic>.from(e as List)).toList();
+    }
+    if (pages.isEmpty) return const [];
+    final hs = <int>[];
+    pages.forEach((_, ls) {
+      for (final l in ls) {
+        final t = '${l[0]}'.trim();
+        for (var k = 0; k < math.min(t.length, 40); k++) {
+          hs.add((l[2] as num).toInt());
+        }
+      }
+    });
+    if (hs.isEmpty) return const [];
+    hs.sort();
+    final med = hs[hs.length ~/ 2].toDouble();
+    final repeat = <String, int>{};
+    pages.forEach((_, ls) {
+      for (final t in ls.map((l) => '${l[0]}'.trim()).toSet()) {
+        repeat[t] = (repeat[t] ?? 0) + 1;
+      }
+    });
+    final chapter = RegExp(
+        r'^(kapitel|chapter|capitolo|teil|part|parte|sezione|section|abschnitt|lektion|lezione|unit|unità|modul|module|appendix|anhang|appendice)\s+[\divxlcIVXLC]+\b',
+        caseSensitive: false);
+    final numbered = RegExp(r'^(\d{1,2}(\.\d{1,2}){0,3})\.?\s+\p{Lu}', unicode: true);
+    final onlyNum = RegExp(r'^[\d\s.\-–/ivxlcIVXLC]+$');
+    final cands = <(int, String, double, int)>[];
+    final idxs = pages.keys.toList()..sort();
+    for (final i in idxs) {
+      var per = 0;
+      for (final l in pages[i]!) {
+        if (per >= 3) break;
+        final t = '${l[0]}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final h = (l[2] as num).toDouble();
+        if (t.length < 3 || t.length > 80 || onlyNum.hasMatch(t)) continue;
+        if ((repeat[t] ?? 0) > 3 && pages.length > 8) continue;
+        if (!RegExp(r'\p{L}{2}', unicode: true).hasMatch(t)) continue;
+        final big = h >= med * 1.4;
+        final ch = chapter.hasMatch(t);
+        final nm = numbered.firstMatch(t);
+        final isNum = nm != null && h >= med * 1.1 && t.length <= 70;
+        if (!(big || (ch && h >= med) || isNum)) continue;
+        cands.add((i, t, h, ch ? 0 : (nm != null ? '.'.allMatches(nm.group(1)!).length : -1)));
+        per++;
+      }
+    }
+    if (cands.isEmpty) return const [];
+    final sizes = cands.map((c) => (c.$3 / 4).round() * 4.0).toSet().toList()..sort((a, b) => b.compareTo(a));
+    final out = <List<dynamic>>[];
+    String? last;
+    for (final c in cands) {
+      if (c.$2 == last) continue;
+      last = c.$2;
+      final int lvl = c.$4 >= 0 ? c.$4 : sizes.indexOf((c.$3 / 4).round() * 4.0).clamp(0, 2).toInt();
+      out.add([c.$1, c.$2, lvl.clamp(0, 3)]);
+      if (out.length >= 400) break;
+    }
+    if (out.length > pages.length * 1.5 && out.any((e) => e[2] == 0)) out.removeWhere((e) => (e[2] as int) > 0);
+    return out;
+  }
+
+  /// Testo di una pagina dalle righe riconosciute.
+  static String pageText(Map<String, List<dynamic>> store, PageModel p) =>
+      (store[key(p)] ?? const []).map((l) => '${(l as List)[0]}').join('\n');
+
+  /// Scrive il testo riconosciuto, invisibile, dentro il PDF: così si può
+  /// selezionare, copiare e cercare come in un PDF normale.
+  static Future<void> embed(Notebook nb, String src, Map<String, List<dynamic>> store) async {
+    final dir = (await Storage.instance.dirOf(nb.id)).path;
+    final path = '$dir/${src.isEmpty ? 'source.pdf' : src}';
+    final f = File(path);
+    if (!await f.exists()) return;
+    final doc = sf.PdfDocument(inputBytes: await f.readAsBytes());
+    var wrote = 0;
+    try {
+      for (final p in nb.pages) {
+        if (p.kind != 'pdf' || p.src != src || p.pdfIndex >= doc.pages.count) continue;
+        final lines = store[key(p)];
+        if (lines == null || lines.isEmpty) continue;
+        final page = doc.pages[p.pdfIndex];
+        final size = page.getClientSize();
+        final k = size.width / 1600; // le righe sono in pixel su 1600 di larghezza
+        final g = page.graphics;
+        g.save();
+        g.setTransparency(0);
+        for (final raw in lines) {
+          final l = raw as List;
+          final h = (l[2] as num).toDouble() * k;
+          final x = (l[3] as num).toDouble() * k, y = (l[1] as num).toDouble() * k;
+          final w = (l.length > 4 ? (l[4] as num).toDouble() : 1600 - (l[3] as num).toDouble()) * k;
+          final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, math.max(4.0, h * 0.8));
+          try {
+            g.drawString('${l[0]}', font,
+                bounds: Rect.fromLTWH(x, y, w, h));
+            wrote++;
+          } catch (_) {}
+        }
+        g.restore();
+      }
+      if (wrote == 0) return;
+      final bytes = Uint8List.fromList(await doc.save());
+      // file nuovo + rinomina: il PDF eventualmente aperto non si rovina
+      final tmp = File('$path.ocr');
+      await tmp.writeAsBytes(bytes);
+      try {
+        await tmp.rename(path);
+      } catch (_) {
+        try {
+          await f.writeAsBytes(bytes);
+        } catch (_) {}
+        try {
+          await tmp.delete();
+        } catch (_) {}
+      }
+    } finally {
+      doc.dispose();
+    }
+  }
+}
