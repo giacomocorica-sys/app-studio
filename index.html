@@ -1002,10 +1002,15 @@ const hasN=()=>window.AndroidApp&&"remind" in AndroidApp;
 const hid=s=>{let h=0;for(const c of String(s))h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)%2000000000};
 let rem=[];try{rem=JSON.parse(localStorage.getItem("anest_rem"))||[]}catch(e){}
 const remS=()=>{try{localStorage.setItem("anest_rem",JSON.stringify(rem))}catch(e){}};
-function schedule(r){if(hasN()&&r.at>Date.now())AndroidApp.remind(r.id,r.at,r.ti||"Anestesia",r.tx)}
+const webN=()=>!hasN()&&"Notification" in window,wT={};
+async function wShow(r){const t=r.ti||"Anestesia";try{const g=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(g&&g.showNotification){await g.showNotification(t,{body:r.tx,tag:"rem"+r.id,icon:"icon-180.png",requireInteraction:true});return}}catch(e){}try{new Notification(t,{body:r.tx,tag:"rem"+r.id})}catch(e){}}
+function wFire(r){if(r.sh)return;r.sh=1;remS();wShow(r);rRem()}
+function wSched(r){if(!webN()||Notification.permission!=="granted")return;clearTimeout(wT[r.id]);const d=r.at-Date.now();if(d<=0){if(d>-864e5)wFire(r);return}if(d<2147483647)wT[r.id]=setTimeout(()=>wFire(r),d)}
+function schedule(r){if(hasN()){if(r.at>Date.now())AndroidApp.remind(r.id,r.at,r.ti||"Anestesia",r.tx)}else wSched(r)}
+if(webN()){setInterval(()=>rem.forEach(r=>{if(!r.sh&&r.at<=Date.now())wSched(r)}),30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)rem.forEach(wSched)});setTimeout(()=>rem.forEach(wSched),500)}
 function rRem(){const el=$("#remL");if(!el)return;const now=Date.now();rem=rem.filter(r=>r.at>now-864e5);remS();
  el.innerHTML=rem.sort((a,b)=>a.at-b.at).map(r=>`<div class="${r.at<now?"old":""}"><span><b>${new Date(r.at).toLocaleString("it-IT",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</b> ${esc(r.tx)}</span><button data-remdel="${r.id}" aria-label="Elimina">×</button></div>`).join("")||`<p class="note">Nessun promemoria.</p>`;
- const nn=$("#remNo");if(nn)nn.hidden=hasN()}
+ const nn=$("#remNo");if(nn){nn.hidden=hasN();if(!hasN())nn.innerHTML=!("Notification" in window)?"Questo browser non supporta le notifiche: su iPhone aggiungi prima l'app alla schermata Home (iOS 16.4 o successivo).":Notification.permission==="granted"?"Notifiche attive. Su computer, iPhone e iPad arrivano finché l'app è aperta, anche ridotta a icona o in secondo piano; se la chiudi, i promemoria scaduti compaiono alla riapertura. Solo l'app Android avvisa anche a app chiusa.":Notification.permission==="denied"?"Le notifiche sono bloccate: riattivale nelle impostazioni del sito nel browser.":`<button class="bt" id="remPerm">🔔 Attiva le notifiche</button>`}}
 function addRem(at,tx,ti){const r={id:hid(at+tx+Math.random()),at,tx,ti};rem.push(r);remS();schedule(r);rRem()}
 TU.unshift({id:"rem",t:"Promemoria e notifiche",h:`<p id="remNo" class="note">Le notifiche funzionano nell'app Android dalla versione 1.0.6; qui puoi comunque preparare l'elenco.</p>
 <div class="tf"><label>Data<input type="date" id="remD"></label><label>Ora<input type="time" id="remH" value="08:00"></label></div>
@@ -1550,7 +1555,8 @@ document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)r
   for(const c of LD.corsi||[])if(c.sc){addRem(at9(c.sc,7),"Tra 7 giorni scade: "+c.t,"Scadenza");addRem(at9(c.sc,0),"Scade oggi: "+c.t,"Scadenza");n++}
   for(const c of ca)if(c.d){addRem(at9(c.d,7),"Carrello: tra 7 giorni scade "+c.n,"Scadenza");addRem(at9(c.d,0),"Carrello: scade oggi "+c.n,"Scadenza");n++}
   t.textContent=n?"Avvisi impostati per "+n+" scadenze":"Nessuna scadenza registrata"}
- if(t.dataset.remdel){const id=+t.dataset.remdel;rem=rem.filter(r=>r.id!==id);remS();if(window.AndroidApp&&"cancelRemind" in AndroidApp)AndroidApp.cancelRemind(id);rRem()}});
+ if(t.id==="remPerm"){Notification.requestPermission().then(()=>{rem.forEach(wSched);rRem()});return}
+ if(t.dataset.remdel){const id=+t.dataset.remdel;clearTimeout(wT[id]);rem=rem.filter(r=>r.id!==id);remS();if(window.AndroidApp&&"cancelRemind" in AndroidApp)AndroidApp.cancelRemind(id);rRem()}});
 
 document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)return;
  if(t.dataset.cs!=null){cs.s=+t.dataset.cs;rCase()}
@@ -1625,7 +1631,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='10 dicembre 2026 · 6';
+const PAGE='10 dicembre 2026 · 7';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
