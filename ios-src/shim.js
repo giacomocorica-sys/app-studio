@@ -15,7 +15,7 @@ async function unzip(file,rx){rx=rx||/\.(jpe?g|png|webp|mp4)$/i;const b=new Uint
   if(meth===0)data=raw;else if(meth===8){const st=new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));data=new Uint8Array(await new Response(st).arrayBuffer())}else continue;
   out.push(new File([data],base,{type:mime(base)}))}
  return out}
-async function store(files,prefix){const r=[];for(const f of files){const id=prefix+Date.now().toString(36)+Math.random().toString(36).slice(2,6)+"_"+safe(f.name);await put(id,new Blob([await f.arrayBuffer()],{type:f.type||mime(f.name)}));r.push({name:f.name,file:id})}return r}
+async function store(files,prefix){const r=[];for(const f of files){const id=prefix+Date.now().toString(36)+Math.random().toString(36).slice(2,6)+"_"+safe(f.name);await put(id,new Blob([await f.arrayBuffer()],{type:f.type||mime(f.name)}));r.push({name:f.name,file:id,size:f.size||0})}return r}
 function viewer(url,title){const o=document.createElement("div");o.style.cssText="position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column";
  o.innerHTML=`<div style="display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 6px) 10px 6px;background:#111;color:#fff"><b style="flex:1;font:600 15px system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${title||"PDF"}</b><button style="font:600 16px system-ui;background:#333;color:#fff;border:0;border-radius:10px;padding:8px 14px">✕</button></div><iframe src="${url}" style="flex:1;border:0;background:#fff;width:100%"></iframe>`;
  o.querySelector("button").onclick=()=>o.remove();document.body.appendChild(o)}
