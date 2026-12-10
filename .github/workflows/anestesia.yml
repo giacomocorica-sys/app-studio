@@ -17,7 +17,8 @@ jobs:
       - name: Pagina dell'app
         run: |
           mkdir -p anestesia-android/app/src/main/assets
-          curl -fsSL -H "Accept: application/vnd.github.raw" https://api.github.com/repos/giacomocorica-sys/maple-english/contents/anestesia/index.html -o anestesia-android/app/src/main/assets/index.html
+          git fetch --depth=1 origin anestesia-dist
+          git show FETCH_HEAD:index.html > anestesia-android/app/src/main/assets/index.html
           grep -q "Calcolatore anestesia" anestesia-android/app/src/main/assets/index.html
       - name: Compila
         env: { ANEST_BUILD: '${{ github.run_number }}' }
