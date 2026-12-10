@@ -1181,16 +1181,28 @@ function pdfMatch(name){const n=name.toLowerCase(),nt=new Set(toks(name));let be
   if(sc>bs){bs=sc;best=t;tie=false}else if(sc===bs&&sc>0)tie=true}
  return bs>=100||(bs>=3&&!tie)?best:null}
 window.pdfMatch=pdfMatch;
-window.onPdfs=(key,arr)=>{if(!arr||!arr.length)return;
- if(key){if(pdfMap[key]&&pdfMap[key]!==arr[0].file)AndroidApp.deletePdf(pdfMap[key]);pdfMap[key]=arr[0].file}
- let nn=0,dup=0;const used=new Set();
- if(key)pdfMeta[key]={n:pdfNorm(arr[0].name),s:arr[0].size||0};
- else for(const f of arr){const nm=pdfNorm(f.name),sz=f.size||0;
-  // doppione: stesso nome (anche con "(1)") o stessa dimensione di un PDF gia importato o gia in questo caricamento
-  const old=Object.keys(pdfMeta).find(k=>pdfMap[k]&&(pdfMeta[k].n===nm||sz>0&&pdfMeta[k].s===sz));
+// titolo letto dentro il PDF (prima pagina, testo con il carattere piu grande) per riconoscere i doppioni
+const pdfUrl=f=>(window.AndroidApp&&AndroidApp.web?"userimg/":"/userpdf/")+encodeURIComponent(f);
+let _pj=null;function loadPdfjs(){if(window.pdfjsLib)return Promise.resolve(pdfjsLib);const base=window.AndroidApp&&AndroidApp.web?"lib/":"/lib/";
+ return _pj=_pj||new Promise((res,rej)=>{const sc=document.createElement("script");sc.src=base+"pdf.min.js";sc.onload=()=>{pdfjsLib.GlobalWorkerOptions.workerSrc=base+"pdf.worker.min.js";res(pdfjsLib)};sc.onerror=()=>{_pj=null;rej(new Error("pdf.js"))};document.head.appendChild(sc)})}
+async function pdfTitle(file){try{const lib=await loadPdfjs(),doc=await lib.getDocument({url:pdfUrl(file),disableAutoFetch:true}).promise;let t="";
+ for(let pn=1;pn<=Math.min(2,doc.numPages)&&t.replace(/[^a-z0-9]/gi,"").length<12;pn++){const tc=await(await doc.getPage(pn)).getTextContent();
+  const it=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,h:Math.hypot(i.transform[2],i.transform[3])}));if(!it.length)continue;
+  const mx=Math.max(0,...it.filter(i=>i.s.trim().length>1).map(i=>i.h));t=it.filter(i=>i.h>=mx*0.6).map(i=>i.s).join(" ")}
+ if(t.replace(/[^a-z0-9]/gi,"").length<12){try{const m=await doc.getMetadata();if(m.info&&m.info.Title)t=m.info.Title}catch(e){}}
+ doc.destroy();const k=t.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g,"").slice(0,200);return k.length>=12?k:""}catch(e){return ""}}
+window.onPdfs=async(key,arr)=>{if(!arr||!arr.length)return;const st_=$("#pdfSt");
+ if(key){if(pdfMap[key]&&pdfMap[key]!==arr[0].file)AndroidApp.deletePdf(pdfMap[key]);pdfMap[key]=arr[0].file;pdfMeta[key]={n:pdfNorm(arr[0].name),t:await pdfTitle(arr[0].file)};pdfS();rGl();rPdfBar();st_.textContent="PDF allegato.";return}
+ // titoli dei PDF gia importati che non sono ancora stati letti
+ const miss=Object.keys(pdfMap).filter(k=>!pdfMeta[k]||pdfMeta[k].t===undefined);let i=0;
+ for(const k of miss){st_.textContent=`Leggo i titoli dei PDF gia presenti… ${++i}/${miss.length}`;pdfMeta[k]=Object.assign(pdfMeta[k]||{},{t:await pdfTitle(pdfMap[k])})}
+ let nn=0,dup=0;const used=new Set();i=0;
+ for(const f of arr){st_.textContent=`Leggo i titoli dei PDF… ${++i}/${arr.length}`;const nm=pdfNorm(f.name),tt=await pdfTitle(f.file);
+  // doppione: stesso titolo dentro il PDF; se il titolo non si legge, stesso nome del file (anche con "(1)")
+  const old=Object.keys(pdfMeta).find(k=>pdfMap[k]&&(tt?pdfMeta[k].t===tt:!pdfMeta[k].t&&pdfMeta[k].n===nm));
   if(old){dup++;if(f.file!==pdfMap[old]&&!Object.values(pdfMap).includes(f.file))AndroidApp.deletePdf(f.file);continue}
-  let m=pdfMatch(f.name);if(!m||used.has(m)){m=lgAdd(f.name);nn++}used.add(m);if(pdfMap[m]&&pdfMap[m]!==f.file)AndroidApp.deletePdf(pdfMap[m]);pdfMap[m]=f.file;pdfMeta[m]={n:nm,s:sz}}
- pdfS();rGl();rPdfBar();const n=key?1:arr.length-nn-dup;$("#pdfSt").textContent=[n?`${n} PDF abbinati a linee guida esistenti`:"",nn?`${nn} nuove linee guida create`:"",dup?`${dup} doppion${dup===1?"e ignorato":"i ignorati"}`:""].filter(Boolean).join(", ")+"."};
+  let m=pdfMatch(f.name);if(!m||used.has(m)){m=lgAdd(f.name);nn++}used.add(m);if(pdfMap[m]&&pdfMap[m]!==f.file)AndroidApp.deletePdf(pdfMap[m]);pdfMap[m]=f.file;pdfMeta[m]={n:nm,t:tt}}
+ pdfS();rGl();rPdfBar();const n=arr.length-nn-dup;st_.textContent=[n?`${n} PDF abbinati a linee guida esistenti`:"",nn?`${nn} nuove linee guida create`:"",dup?`${dup} doppion${dup===1?"e ignorato":"i ignorati"}`:""].filter(Boolean).join(", ")+"."};
 function pdfNorm(n){return String(n).toLowerCase().replace(/\.pdf$/,"").replace(/^(copia di|copy of)\s+/,"").replace(/\s*[-_]?\s*\(\d+\)$/,"").replace(/\s+(copia|copy)$/,"").replace(/[^a-z0-9]+/g," ").trim()}
 // linee guida create dall'importazione dei PDF
 const LGK="anest_lgu";let LU=[];try{LU=JSON.parse(localStorage.getItem(LGK))||[]}catch(e){}
