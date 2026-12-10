@@ -31,7 +31,117 @@ String _parentOf(String p) {
 }
 
 class WebFs {
+  /// File salvati sul dispositivo (IndexedDB).
   static final Map<String, Uint8List> files = {};
+
+  /// File che stanno solo su Google Drive: percorso → {id, n: dimensione}.
+  static final Map<String, Map<String, dynamic>> remote = {};
+
+  /// Copie temporanee in memoria dei file su Drive (si perdono chiudendo l'app).
+  static final Map<String, Uint8List> mem = {};
+  static final Map<String, int> _memUse = {};
+  static const _memBudget = 250 * 1024 * 1024;
+
+  /// Scarica un file da Drive dato il suo id (impostato dalla sincronizzazione).
+  static Future<Uint8List?> Function(String id)? fetcher;
+
+  /// Solo cloud: i file grandi già su Drive non restano nella memoria dell'iPhone.
+  static bool cloudOnly = true;
+
+  static bool has(String p) => files.containsKey(p) || remote.containsKey(p);
+  static Uint8List? bytesOf(String p) {
+    final b = files[p] ?? mem[p];
+    if (b != null && mem.containsKey(p)) _memUse[p] = DateTime.now().millisecondsSinceEpoch;
+    return b;
+  }
+
+  /// File che conviene tenere solo su Drive (non i dati del quaderno né le copertine).
+  static bool evictable(String p, int size) {
+    final n = p.split('/').last.toLowerCase();
+    if (n.endsWith('.json') || n == 'thumb.png' || n.endsWith('.ocr')) return false;
+    return size >= 64 * 1024;
+  }
+
+  /// Il file è stato caricato su Drive: lo tolgo dalla memoria del telefono.
+  static void markRemote(String p, String id) {
+    p = _norm(p);
+    final b = files[p];
+    if (!cloudOnly || b == null || !evictable(p, b.length)) return;
+    remote[p] = {'id': id, 'n': b.length};
+    files.remove(p);
+    mem[p] = b; // resta in memoria finché serve
+    _memUse[p] = DateTime.now().millisecondsSinceEpoch;
+    _dropFromDb(p);
+    _saveMeta();
+  }
+
+  /// Registra un file di un altro dispositivo senza scaricarlo.
+  static void addRemote(String p, String id, int size) {
+    p = _norm(p);
+    if (files.containsKey(p)) return;
+    remote[p] = {'id': id, 'n': size};
+    var q = _parentOf(p);
+    while (true) {
+      dirs.add(q);
+      if (q == '/') break;
+      q = _parentOf(q);
+    }
+    _saveMeta();
+  }
+
+  /// Porta in memoria un file che sta su Drive. false se non si può (rete o accesso).
+  static Future<bool> fetch(String p) async {
+    p = _norm(p);
+    if (files.containsKey(p) || mem.containsKey(p)) return true;
+    final r = remote[p];
+    final f = fetcher;
+    if (r == null || f == null) return false;
+    final b = await f('${r['id']}');
+    if (b == null) return false;
+    mem[p] = b;
+    _memUse[p] = DateTime.now().millisecondsSinceEpoch;
+    _trimMem();
+    return true;
+  }
+
+  /// Scarica in memoria tutti i file di una cartella (un quaderno) che stanno su Drive.
+  static Future<int> fetchDir(String dir) async {
+    final pre = '${_norm(dir)}/';
+    var missing = 0;
+    final need = remote.keys.where((k) => k.startsWith(pre) && !mem.containsKey(k)).toList();
+    await Future.wait(need.map((k) async {
+      if (!await fetch(k)) missing++;
+    }));
+    for (final k in mem.keys.where((k) => k.startsWith(pre))) {
+      _memUse[k] = DateTime.now().millisecondsSinceEpoch;
+    }
+    return missing;
+  }
+
+  static void _trimMem() {
+    var tot = mem.values.fold<int>(0, (a, b) => a + b.length);
+    if (tot <= _memBudget) return;
+    final keys = mem.keys.toList()..sort((a, b) => (_memUse[a] ?? 0).compareTo(_memUse[b] ?? 0));
+    for (final k in keys) {
+      if (tot <= _memBudget * 0.7) break;
+      tot -= mem[k]!.length;
+      mem.remove(k);
+      _memUse.remove(k);
+    }
+  }
+
+  static void _dropFromDb(String p) {
+    final db = _db;
+    if (db == null) return;
+    () async {
+      try {
+        final tx = db.transaction(_store, idbModeReadWrite);
+        await tx.objectStore(_store).delete(p);
+        await tx.completed;
+      } catch (_) {}
+    }();
+  }
+
   static final Map<String, int> mtime = {};
   static final Set<String> dirs = {'/'};
   static Database? _db;
@@ -56,10 +166,12 @@ class WebFs {
       final m = tx.objectStore(_meta);
       final d = await m.getObject('dirs');
       if (d is List) dirs.addAll(d.cast<String>());
+      final r = await m.getObject('remote');
+      if (r is Map) r.forEach((k, v) => remote['$k'] = Map<String, dynamic>.from(v as Map));
       final t = await m.getObject('mtime');
       if (t is Map) t.forEach((k, v) => mtime['$k'] = (v as num).toInt());
       await tx.completed;
-      for (final p in files.keys) {
+      for (final p in [...files.keys, ...remote.keys]) {
         var q = _parentOf(p);
         while (q != '/') {
           dirs.add(q);
@@ -80,6 +192,7 @@ class WebFs {
         final m = tx.objectStore(_meta);
         await m.put(dirs.toList(), 'dirs');
         await m.put(Map<String, int>.from(mtime), 'mtime');
+        await m.put({for (final e in remote.entries) e.key: Map<String, dynamic>.from(e.value)}, 'remote');
         await tx.completed;
       } catch (_) {}
     });
@@ -88,6 +201,8 @@ class WebFs {
   static void put(String p, Uint8List b) {
     p = _norm(p);
     files[p] = b;
+    remote.remove(p);
+    mem.remove(p);
     mtime[p] = DateTime.now().millisecondsSinceEpoch;
     var q = _parentOf(p);
     while (true) {
@@ -111,6 +226,8 @@ class WebFs {
   static void remove(String p) {
     p = _norm(p);
     files.remove(p);
+    remote.remove(p);
+    mem.remove(p);
     mtime.remove(p);
     final db = _db;
     if (db != null) {
@@ -169,12 +286,12 @@ abstract class FileSystemEntity {
 
   static Future<bool> isDirectory(String p) async => WebFs.dirs.contains(_norm(p));
   static bool isDirectorySync(String p) => WebFs.dirs.contains(_norm(p));
-  static Future<bool> isFile(String p) async => WebFs.files.containsKey(_norm(p));
-  static bool isFileSync(String p) => WebFs.files.containsKey(_norm(p));
+  static Future<bool> isFile(String p) async => WebFs.has(_norm(p));
+  static bool isFileSync(String p) => WebFs.has(_norm(p));
   static Future<FileSystemEntityType> type(String p, {bool followLinks = true}) async => typeSync(p);
   static FileSystemEntityType typeSync(String p, {bool followLinks = true}) {
     final n = _norm(p);
-    if (WebFs.files.containsKey(n)) return FileSystemEntityType.file;
+    if (WebFs.has(n)) return FileSystemEntityType.file;
     if (WebFs.dirs.contains(n)) return FileSystemEntityType.directory;
     return FileSystemEntityType.notFound;
   }
@@ -191,28 +308,37 @@ class File extends FileSystemEntity {
   File get absolute => this;
 
   Uint8List _bytes() {
-    final b = WebFs.files[_p];
-    if (b == null) throw PathNotFoundException(_p);
+    final b = WebFs.bytesOf(_p);
+    if (b == null) {
+      if (WebFs.remote.containsKey(_p)) throw FileSystemException('Il file è su Google Drive e non è ancora stato scaricato', _p);
+      throw PathNotFoundException(_p);
+    }
     return b;
   }
 
   @override
-  Future<bool> exists() async => WebFs.files.containsKey(_p);
+  Future<bool> exists() async => WebFs.has(_p);
   @override
-  bool existsSync() => WebFs.files.containsKey(_p);
+  bool existsSync() => WebFs.has(_p);
   Future<File> create({bool recursive = false, bool exclusive = false}) async {
     createSync(recursive: recursive);
     return this;
   }
 
   void createSync({bool recursive = false, bool exclusive = false}) {
-    if (!WebFs.files.containsKey(_p)) WebFs.put(_p, Uint8List(0));
+    if (!WebFs.has(_p)) WebFs.put(_p, Uint8List(0));
   }
 
   // copia: PDF.js e altri trasferiscono il buffer a un worker e lo "staccano"
-  Future<Uint8List> readAsBytes() async => Uint8List.fromList(_bytes());
+  Future<Uint8List> readAsBytes() async {
+    await WebFs.fetch(_p);
+    return Uint8List.fromList(_bytes());
+  }
   Uint8List readAsBytesSync() => Uint8List.fromList(_bytes());
-  Future<String> readAsString({Encoding encoding = utf8}) async => readAsStringSync(encoding: encoding);
+  Future<String> readAsString({Encoding encoding = utf8}) async {
+    await WebFs.fetch(_p);
+    return readAsStringSync(encoding: encoding);
+  }
   String readAsStringSync({Encoding encoding = utf8}) => encoding.decode(_bytes());
   Future<List<String>> readAsLines({Encoding encoding = utf8}) async => const LineSplitter().convert(readAsStringSync(encoding: encoding));
   List<String> readAsLinesSync({Encoding encoding = utf8}) => const LineSplitter().convert(readAsStringSync(encoding: encoding));
@@ -224,8 +350,8 @@ class File extends FileSystemEntity {
 
   void writeAsBytesSync(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) {
     final append = mode == FileMode.append || mode == FileMode.writeOnlyAppend;
-    if (append && WebFs.files.containsKey(_p)) {
-      final old = WebFs.files[_p]!;
+    if (append && WebFs.bytesOf(_p) != null) {
+      final old = WebFs.bytesOf(_p)!;
       final b = Uint8List(old.length + bytes.length)
         ..setAll(0, old)
         ..setAll(old.length, bytes);
@@ -240,13 +366,16 @@ class File extends FileSystemEntity {
   void writeAsStringSync(String s, {FileMode mode = FileMode.write, Encoding encoding = utf8, bool flush = false}) =>
       writeAsBytesSync(encoding.encode(s), mode: mode, flush: flush);
 
-  Future<int> length() async => _bytes().length;
-  int lengthSync() => _bytes().length;
+  Future<int> length() async => lengthSync();
+  int lengthSync() => WebFs.bytesOf(_p)?.length ?? ((WebFs.remote[_p]?['n'] as num?)?.toInt() ?? _bytes().length);
   Future<DateTime> lastModified() async => lastModifiedSync();
   DateTime lastModifiedSync() => DateTime.fromMillisecondsSinceEpoch(WebFs.mtime[_p] ?? 0);
   Future<void> setLastModified(DateTime t) async => WebFs.mtime[_p] = t.millisecondsSinceEpoch;
 
-  Future<File> copy(String newPath) async => copySync(newPath);
+  Future<File> copy(String newPath) async {
+    await WebFs.fetch(_p);
+    return copySync(newPath);
+  }
   File copySync(String newPath) {
     final f = File(newPath);
     WebFs.put(f.path, Uint8List.fromList(_bytes()));
@@ -257,6 +386,15 @@ class File extends FileSystemEntity {
   Future<File> rename(String newPath) async => renameSync(newPath);
   @override
   File renameSync(String newPath) {
+    final r = WebFs.remote[_p];
+    if (r != null && !WebFs.files.containsKey(_p)) {
+      final f = File(newPath);
+      final m = WebFs.mem[_p];
+      WebFs.remove(_p);
+      WebFs.addRemote(f.path, '${r['id']}', (r['n'] as num).toInt());
+      if (m != null) WebFs.mem[f.path] = m;
+      return f;
+    }
     final b = _bytes();
     final f = File(newPath);
     WebFs.put(f.path, b);
@@ -272,16 +410,17 @@ class File extends FileSystemEntity {
 
   @override
   void deleteSync({bool recursive = false}) {
-    if (!WebFs.files.containsKey(_p)) throw PathNotFoundException(_p);
+    if (!WebFs.has(_p)) throw PathNotFoundException(_p);
     WebFs.remove(_p);
   }
 
   @override
-  FileStat statSync() => WebFs.files.containsKey(_p)
-      ? FileStat._(lastModifiedSync(), _bytes().length, FileSystemEntityType.file)
+  FileStat statSync() => WebFs.has(_p)
+      ? FileStat._(lastModifiedSync(), lengthSync(), FileSystemEntityType.file)
       : FileStat._(DateTime(0), -1, FileSystemEntityType.notFound);
 
   Stream<List<int>> openRead([int? start, int? end]) async* {
+    await WebFs.fetch(_p);
     final b = _bytes();
     yield b.sublist(start ?? 0, end ?? b.length);
   }
@@ -374,7 +513,7 @@ class Directory extends FileSystemEntity {
       final rest = d.substring(pre.length);
       if (recursive || !rest.contains('/')) out.add(Directory(d));
     }
-    for (final f in WebFs.files.keys) {
+    for (final f in [...WebFs.files.keys, ...WebFs.remote.keys.where((k) => !WebFs.files.containsKey(k))]) {
       if (!f.startsWith(pre)) continue;
       final rest = f.substring(pre.length);
       if (recursive || !rest.contains('/')) out.add(File(f));
@@ -394,7 +533,7 @@ class Directory extends FileSystemEntity {
   @override
   void deleteSync({bool recursive = false}) {
     final pre = path == '/' ? '/' : '$path/';
-    for (final f in WebFs.files.keys.where((f) => f.startsWith(pre)).toList()) {
+    for (final f in [...WebFs.files.keys, ...WebFs.remote.keys].where((f) => f.startsWith(pre)).toList()) {
       WebFs.remove(f);
     }
     WebFs.dirs.removeWhere((d) => d == path || d.startsWith(pre));
@@ -410,6 +549,9 @@ class Directory extends FileSystemEntity {
     for (final f in WebFs.files.keys.where((f) => f.startsWith(pre)).toList()) {
       WebFs.put('${to.path}/${f.substring(pre.length)}', WebFs.files[f]!);
       WebFs.remove(f);
+    }
+    for (final f in WebFs.remote.keys.where((f) => f.startsWith(pre)).toList()) {
+      File(f).renameSync('${to.path}/${f.substring(pre.length)}');
     }
     for (final d in WebFs.dirs.where((d) => d == path || d.startsWith(pre)).toList()) {
       WebFs.dirs.add(to.path + d.substring(path.length));

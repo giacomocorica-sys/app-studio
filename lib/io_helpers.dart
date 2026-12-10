@@ -1,5 +1,6 @@
 import 'package:archive/archive.dart';
 
+import 'cloud_fs.dart';
 import 'io.dart';
 
 export 'helpers_native.dart' if (dart.library.html) 'web/helpers_web.dart';
@@ -10,6 +11,7 @@ Future<void> zipDirectory(Directory dir, String outPath) async {
   final base = dir.path.endsWith('/') ? dir.path : '${dir.path}/';
   for (final e in dir.listSync(recursive: true)) {
     if (e is! File) continue;
+    if (cloudIsRemote(e.path)) continue; // già al sicuro su Google Drive
     final rel = e.path.replaceAll('\\', '/').substring(base.replaceAll('\\', '/').length);
     final b = await e.readAsBytes();
     arc.addFile(ArchiveFile(rel, b.length, b));

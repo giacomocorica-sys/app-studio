@@ -3,6 +3,7 @@
 // riepilogo di oggi.
 
 import 'dart:convert';
+import 'cloud_gate.dart';
 import 'io.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -48,6 +49,8 @@ class FolioOpen {
     final nb = await Storage.instance.load(id);
     if (!context.mounted) return;
     if (nb.isLocked && !await NotebookLock.unlock(context, nb)) return;
+    if (!context.mounted) return;
+    await cloudReady(context, id);
     if (!context.mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => nb.isDoc

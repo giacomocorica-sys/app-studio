@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'cloud_gate.dart';
 import 'io.dart';
 import 'media_cache.dart';
 import 'export.dart';
@@ -280,6 +281,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final isDoc = nb.isDoc;
     if (!mounted) return;
     if (nb.isLocked && !await NotebookLock.unlock(context, nb)) return;
+    if (!mounted) return;
+    await cloudReady(context, id);
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(

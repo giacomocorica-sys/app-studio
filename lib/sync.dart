@@ -20,6 +20,7 @@ import 'dart:typed_data';
 import 'extras.dart' show BackupService;
 import 'models.dart';
 import 'layers.dart';
+import 'cloud_fs.dart';
 import 'storage.dart';
 
 /// Configurazione del progetto Firebase "App Studio" (piano gratuito Spark).
@@ -111,6 +112,7 @@ class SyncService extends ChangeNotifier {
       await _loadState();
       ready = true;
       if (kIsWeb) {
+        cloudSetFetcher(_fetchDrive);
         // iPhone: l'accesso a Firebase resta salvato; per Drive serve un token nuovo (dura un'ora).
         final u = FirebaseAuth.instance.currentUser;
         if (u != null) {
@@ -227,6 +229,68 @@ class SyncService extends ChangeNotifier {
     _drive = null;
     status = 'Disconnesso';
     notifyListeners();
+  }
+
+  /// Sul web l'accesso a Drive scade dopo un'ora: serve un tocco per rinnovarlo.
+  bool driveExpired = false;
+
+  /// Rinnova l'accesso a Google Drive sul web (va chiamato dal tocco di un pulsante).
+  Future<bool> renewDrive() async {
+    if (!kIsWeb) return _drive != null;
+    try {
+      final prov = GoogleAuthProvider()
+        ..addScope('email')
+        ..addScope(drive.DriveApi.driveFileScope);
+      final mail = FirebaseAuth.instance.currentUser?.email;
+      if (mail != null) prov.setCustomParameters({'login_hint': mail});
+      final cred = await FirebaseAuth.instance.signInWithPopup(prov);
+      final tok = cred.credential?.accessToken;
+      if (tok == null) return false;
+      _state['webDrive'] = {'t': tok, 'exp': DateTime.now().add(const Duration(minutes: 55)).toIso8601String()};
+      await _saveState();
+      final c = _webDriveClient();
+      if (c != null) _drive = drive.DriveApi(c);
+      driveExpired = false;
+      if (_uid == null) {
+        await _startCommon(FirebaseAuth.instance.currentUser?.email, c);
+      } else {
+        status = 'Sincronizzata';
+      }
+      notifyListeners();
+      unawaited(syncAll());
+      return true;
+    } catch (e) {
+      debugPrint('Rinnovo Drive non riuscito: $e');
+      return false;
+    }
+  }
+
+  /// Scarica un file da Drive (iPhone/Mac: i file grandi stanno solo lì).
+  Future<Uint8List?> _fetchDrive(String id) async {
+    final api = _drive;
+    if (api == null) {
+      if (signedIn) {
+        driveExpired = true;
+        notifyListeners();
+      }
+      return null;
+    }
+    try {
+      final m = await api.files.get(id, downloadOptions: drive.DownloadOptions.fullMedia) as drive.Media;
+      final b = BytesBuilder(copy: false);
+      await for (final c in m.stream) {
+        b.add(c);
+      }
+      return b.takeBytes();
+    } catch (e) {
+      debugPrint('Download da Drive non riuscito: $e');
+      if ('$e'.contains('401') || '$e'.contains('403') || '$e'.contains('nvalid')) {
+        _drive = null;
+        driveExpired = true;
+        notifyListeners();
+      }
+      return null;
+    }
   }
 
   /// Client per Google Drive sul web, dal token ottenuto all'accesso (se ancora valido).
@@ -437,10 +501,31 @@ class SyncService extends ChangeNotifier {
       await _uploadSharedFiles(nb, dir, names);
       return;
     }
+    final upAt = (_state['upAt'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+    _state['upAt'] = upAt;
     for (final name in names) {
       final key = '${nb.id}/$name';
-      if (_driveIds.containsKey(key)) continue;
       final f = File('${dir.path}/$name');
+      if (_driveIds.containsKey(key)) {
+        // iPhone/Mac: il file è già su Drive → lo tolgo dalla memoria del telefono
+        if (cloudActive && !cloudIsRemote(f.path) && await f.exists()) {
+          final id = '${_driveIds[key]}';
+          final mt = (await f.lastModified()).millisecondsSinceEpoch;
+          final at = (upAt[key] as num?)?.toInt();
+          try {
+            if (at != null && mt > at) {
+              // modificato dopo il caricamento (es. testo delle scansioni): aggiorno la copia su Drive
+              await api!.files.update(drive.File(), id, uploadMedia: drive.Media(f.openRead(), await f.length()));
+              upAt[key] = mt;
+              await _saveState();
+            }
+            cloudMarkRemote(f.path, id);
+          } catch (e) {
+            debugPrint('Aggiornamento su Drive rimandato $name: $e');
+          }
+        }
+        continue;
+      }
       if (!await f.exists()) continue;
       try {
         final folder = await _folderId();
@@ -450,6 +535,8 @@ class SyncService extends ChangeNotifier {
         final res = await api!.files.create(meta,
             uploadMedia: drive.Media(f.openRead(), await f.length()));
         _driveIds[key] = res.id;
+        upAt[key] = (await f.lastModified()).millisecondsSinceEpoch;
+        if (res.id != null) cloudMarkRemote(f.path, res.id!);
         await _user.collection('notebooks').doc(nb.id).set({
           'files': {name.replaceAll('.', '_'): {'name': name, 'id': res.id}}
         }, SetOptions(merge: true));
@@ -695,13 +782,19 @@ class SyncService extends ChangeNotifier {
       return;
     }
     final api = _drive;
-    if (api == null) return;
     final files = (d['files'] as Map?) ?? {};
     for (final v in files.values) {
       final m = Map<String, dynamic>.from(v as Map);
       final name = m['name'] as String;
       final f = File('${dir.path}/$name');
       if (await f.exists()) continue;
+      // iPhone/Mac: non scarico i file grandi, li prendo da Drive solo quando apri il quaderno
+      if (cloudActive && name != 'thumb.png' && !name.endsWith('.json')) {
+        cloudAddRemote(f.path, m['id'] as String, 0);
+        _driveIds['$id/$name'] = m['id'];
+        continue;
+      }
+      if (api == null) continue;
       try {
         final media = await api.files.get(m['id'] as String,
             downloadOptions: drive.DownloadOptions.fullMedia) as drive.Media;
