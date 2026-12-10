@@ -7,7 +7,7 @@
 const D={salt:"__SALT__",iv:"__IV__",ct:"__CT__",it:600000};
 const u8=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)),b64=a=>btoa(String.fromCharCode(...new Uint8Array(a)));
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
-async function open_(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:u8(D.iv)},key,u8(D.ct));const h=new TextDecoder().decode(pt);document.open();document.write(h);document.close()}
+async function open_(key){if(document.readyState!=="complete")await new Promise(r=>addEventListener("load",r,{once:true}));const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:u8(D.iv)},key,u8(D.ct));const h=new TextDecoder().decode(pt);document.open();document.write(h);document.close()}
 async function fromPw(pw){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt:u8(D.salt),iterations:D.it,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["decrypt"])}
 (async()=>{let s=null;try{s=localStorage.getItem("anest_ios_k")}catch(e){}
  if(s){try{const k=await crypto.subtle.importKey("raw",u8(s),"AES-GCM",false,["decrypt"]);await open_(k);return}catch(e){try{localStorage.removeItem("anest_ios_k")}catch(_){}}}
