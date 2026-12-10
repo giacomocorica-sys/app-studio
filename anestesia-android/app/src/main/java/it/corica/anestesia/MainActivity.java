@@ -234,26 +234,46 @@ public class MainActivity extends Activity {
             if (imgKey.isEmpty()) js("window.onImgs&&onImgs(" + out + ")");
             else js("window.onImg&&onImg(" + JSONObject.quote(imgKey) + "," + JSONObject.quote(out.length() > 0 ? out.optJSONObject(0).optString("file") : "") + ")");
         } else if (rq == RQ_PDF) {
-            org.json.JSONArray out = new org.json.JSONArray();
+            final ArrayList<Uri> uris = new ArrayList<>();
             if (res == RESULT_OK && data != null) {
-                ArrayList<Uri> uris = new ArrayList<>();
                 if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
                 else if (data.getData() != null) uris.add(data.getData());
+            }
+            final String key = pdfKey;
+            if (!uris.isEmpty()) toast("Importazione in corso…");
+            new Thread(() -> {
+                org.json.JSONArray out = new org.json.JSONArray();
                 File dir = new File(getFilesDir(), "pdf"); dir.mkdirs();
                 for (Uri u : uris) {
                     try {
                         String name = displayName(u);
-                        String safe = name.replaceAll("[^A-Za-z0-9._ -]", "_");
-                        if (!safe.toLowerCase().endsWith(".pdf")) safe += ".pdf";
-                        File f = new File(dir, safe);
-                        try (InputStream in = getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(f)) {
-                            byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                        if (name.toLowerCase().endsWith(".zip")) {
+                            try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(getContentResolver().openInputStream(u))) {
+                                java.util.zip.ZipEntry e;
+                                while ((e = z.getNextEntry()) != null) {
+                                    String en = new File(e.getName()).getName();
+                                    if (e.isDirectory() || en.startsWith(".") || e.getName().contains("__MACOSX") || !en.toLowerCase().endsWith(".pdf")) continue;
+                                    String safe = en.replaceAll("[^A-Za-z0-9._ -]", "_");
+                                    File f = new File(dir, safe);
+                                    try (FileOutputStream o = new FileOutputStream(f)) {
+                                        byte[] b = new byte[65536]; int n; while ((n = z.read(b)) > 0) o.write(b, 0, n);
+                                    }
+                                    out.put(new JSONObject().put("name", en).put("file", safe).put("size", f.length()));
+                                }
+                            }
+                        } else {
+                            String safe = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+                            if (!safe.toLowerCase().endsWith(".pdf")) safe += ".pdf";
+                            File f = new File(dir, safe);
+                            try (InputStream in = getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(f)) {
+                                byte[] b = new byte[65536]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                            }
+                            out.put(new JSONObject().put("name", name).put("file", safe).put("size", f.length()));
                         }
-                        out.put(new JSONObject().put("name", name).put("file", safe).put("size", f.length()));
-                    } catch (Exception e) { toast("Un PDF non è stato copiato"); }
+                    } catch (Exception e) { toast("Un file non è stato copiato"); }
                 }
-            }
-            js("window.onPdfs&&onPdfs(" + JSONObject.quote(pdfKey) + "," + out + ")");
+                js("window.onPdfs&&onPdfs(" + JSONObject.quote(key) + "," + out + ")");
+            }).start();
         } else if (rq == RQ_AUTH) {
             js("window.onAuth&&onAuth(" + (res == RESULT_OK) + ")");
         }
@@ -608,8 +628,8 @@ public class MainActivity extends Activity {
         public void pickPdf(String key) {
             pdfKey = key == null ? "" : key;
             runOnUiThread(() -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf");
-                if (pdfKey.isEmpty()) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pdfKey.isEmpty() ? "*/*" : "application/pdf");
+                if (pdfKey.isEmpty()) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/zip", "application/x-zip-compressed", "application/octet-stream"});
                 try { startActivityForResult(i, RQ_PDF); } catch (Exception e) { toast("Selezione dei file non disponibile"); }
             });
         }
