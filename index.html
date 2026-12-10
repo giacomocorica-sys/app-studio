@@ -218,7 +218,7 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 <h2>Linee guida</h2>
 <input id="gq" type="search" placeholder="Cerca: ARDS, ictus, sepsi, digiuno…" aria-label="Cerca linee guida">
 <div class="ch" id="ga"><button data-ga="all">Tutte</button><button data-ga="an">Anestesia</button><button data-ga="ti">Terapia intensiva</button><button data-ga="cr">Patologie croniche</button></div>
-<div id="pdfBar" class="pdfbar"><div class="mb" style="align-items:center"><button class="bt" id="pdfImp">Importa PDF</button><span id="pdfN" class="note"></span></div><p id="pdfSt" class="note"></p><div id="pdfUn"></div></div>
+<div id="pdfBar" class="pdfbar"><div class="mb" style="align-items:center"><button class="bt" id="pdfImp">Importa PDF o ZIP</button><span id="pdfN" class="note"></span></div><p id="pdfSt" class="note"></p><div id="pdfUn"></div></div>
 <div id="gl"></div>
 <p class="note">Elenco aggiornato a dicembre 2026. I link aprono il testo ufficiale o la pagina della società; il riassunto è una sintesi, non sostituisce il documento.</p>
 </section>
@@ -1631,7 +1631,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='10 dicembre 2026 · 7';
+const PAGE='10 dicembre 2026 · 8';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
