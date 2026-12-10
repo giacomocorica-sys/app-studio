@@ -544,9 +544,10 @@ const L=[
 const area=e=>e[5]||(e[0]==='Sepsi e terapia intensiva'?'ti':e[0]==='Società e archivi'?'all':'an');
 function rGl(){const q=$('#gq').value.trim().toLowerCase(),ga=st.ga||'all';let last='',out='';
 for(const b of document.querySelectorAll('#ga button'))b.setAttribute('aria-pressed',b.dataset.ga===ga);
-const LL=[...L].sort((a,b)=>(area(a)==='all')-(area(b)==='all'));
+const co={};L.forEach((e,i)=>{if(!(e[0] in co))co[e[0]]=i});const LL=[...L].sort((a,b)=>((area(a)==='all')-(area(b)==='all'))||(co[a[0]]-co[b[0]]));
 for(const e of LL){const [c,t,y,u,p]=e,ar=area(e);if(ga!=='all'&&ar!==ga&&ar!=='all')continue;if(q&&!(c+' '+t+' '+p.join(' ')).toLowerCase().includes(q))continue;if(c!==last){out+=`<div class="grp">${c}</div>`;last=c}
-out+=`<div class="gl" id="g_${L.indexOf(e)}">${y?`<span class="y">${y}</span>`:''}<a href="${u}" target="_blank" rel="noopener">${t}</a>${pdfMap[t]?`<div class="mb pdfb"><button class="bt" data-pdfopen="${L.indexOf(e)}">Apri PDF offline</button><button class="bt" data-pdfrm="${L.indexOf(e)}" aria-label="Rimuovi il PDF">Rimuovi</button></div>`:(u&&hasPdf()?`<div class="mb pdfb"><button class="bt" data-pdfadd="${L.indexOf(e)}">Allega PDF</button></div>`:"")}${p.length?`<ul>${p.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`}
+const ix=L.indexOf(e),mine_=e[6]&&e[6].u;
+out+=`<div class="gl" id="g_${ix}">${y?`<span class="y">${y}</span>`:''}${u?`<a href="${u}" target="_blank" rel="noopener">${esc(t)}</a>`:`<b>${esc(t)}</b>`}${mine_?' <span class="note">· importata</span>':''}${pdfMap[t]?`<div class="mb pdfb"><button class="bt" data-pdfopen="${L.indexOf(e)}">Apri PDF offline</button><button class="bt" data-pdfrm="${L.indexOf(e)}" aria-label="Rimuovi il PDF">Rimuovi</button></div>`:(u&&hasPdf()?`<div class="mb pdfb"><button class="bt" data-pdfadd="${L.indexOf(e)}">Allega PDF</button></div>`:"")}${p.length?`<ul>${p.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`}
 $('#gl').innerHTML=out||'<p class="note">Nessuna linea guida trovata.</p>'}
 
 function rProt(){rSrc();setTimeout(applyLock,0);$('#pl').innerHTML=D0.map(r=>{const d=mine(r),pk=d.u.includes('/kg'),du=d.u.split('/')[0],a=`type="number" step="any" inputmode="decimal" data-id="${d.id}"`;
@@ -1158,11 +1159,20 @@ sez("8. Dopo l'esame",CL([
 const hasPdf=()=>window.AndroidApp&&"pickPdf" in AndroidApp;
 let pdfMap={},pdfPend=[];try{pdfMap=JSON.parse(localStorage.getItem("anest_pdf"))||{}}catch(e){}
 const pdfS=()=>{try{localStorage.setItem("anest_pdf",JSON.stringify(pdfMap))}catch(e){}};
-const SYN={fibrillazione:"fibrillation",ipertensione:"hypertension blood pressure",valvulopatie:"valvular valve",gravidanza:"pregnancy",scompenso:"heart failure",embolia:"embolism",polmonare:"pulmonary",endocardite:"endocarditis",miocardite:"myocarditis",pericardite:"pericarditis",aritmie:"arrhythmias",ventricolari:"ventricular",cardiomiopatie:"cardiomyopathies cardiomyopathy",dislipidemie:"dyslipidaemias dyslipidemia lipids",renale:"kidney renal ckd",cronica:"chronic",sepsi:"sepsis",ictus:"stroke",trauma:"trauma",sanguinamento:"bleeding haemorrhage hemorrhage",digiuno:"fasting",nutrizione:"nutrition",asma:"asthma",bpco:"copd",diabete:"diabetes",coronariche:"coronary",infarto:"infarction",definizione:"definition",universale:"universal",intubazione:"intubation airway",difficile:"difficult",rianimazione:"resuscitation",pediatrico:"paediatric pediatric",ipertermia:"hyperthermia",maligna:"malignant",preoperatoria:"preoperative",postoperatorio:"postoperative",emorragia:"haemorrhage hemorrhage",ventilazione:"ventilation",distress:"ards",pancreatite:"pancreatitis",epatica:"liver hepatic",anticoagulanti:"anticoagulant antithrombotic",regionale:"regional",tossicità:"toxicity"};
+const SYN={nutrizionale:"nutrizione nutrition",fibrillazione:"fibrillation",ipertensione:"hypertension blood pressure",valvulopatie:"valvular valve",gravidanza:"pregnancy",scompenso:"heart failure",embolia:"embolism",polmonare:"pulmonary",endocardite:"endocarditis",miocardite:"myocarditis",pericardite:"pericarditis",aritmie:"arrhythmias",ventricolari:"ventricular",cardiomiopatie:"cardiomyopathies cardiomyopathy",dislipidemie:"dyslipidaemias dyslipidemia lipids",renale:"kidney renal ckd",cronica:"chronic",sepsi:"sepsis",ictus:"stroke",trauma:"trauma",sanguinamento:"bleeding haemorrhage hemorrhage",digiuno:"fasting",nutrizione:"nutrition",asma:"asthma",bpco:"copd",diabete:"diabetes",coronariche:"coronary",infarto:"infarction",definizione:"definition",universale:"universal",intubazione:"intubation airway",difficile:"difficult",rianimazione:"resuscitation",pediatrico:"paediatric pediatric",ipertermia:"hyperthermia",maligna:"malignant",preoperatoria:"preoperative",postoperatorio:"postoperative",emorragia:"haemorrhage hemorrhage",ventilazione:"ventilation",distress:"ards",pancreatite:"pancreatitis",epatica:"liver hepatic",anticoagulanti:"anticoagulant antithrombotic",regionale:"regional",tossicità:"toxicity"};
 const toks=t=>String(t).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!STOP.has(w));
-const STOP=new Set("the and for with from guideline guidelines linee guida della delle degli dell nel nella per con pdf version update management of".split(" "));
+const STOP=new Set("the and for with from guideline guidelines linee guida della delle degli dell nel nella nell per con pdf version update management of".split(" "));
 function pdfMatch(name){const n=name.toLowerCase(),nt=new Set(toks(name));let best=null,bs=0,tie=false;
- for(const e of L){const [c,t,y,u]=e;if(!y||!u)continue;const suf=(u||"").split("/").filter(Boolean).pop()||"";
+ const pi=lgParse(name);for(const e of L)if(e[1]===pi.t)return e[1];
+ if(pi.ente){// nome nel formato "Ente Anno - Argomento - codice"
+  const et=new Set(pi.ente.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)),at=toks(pi.arg),ax=new Set(at.concat(at.flatMap(w=>toks(SYN[w]||""))));
+  let hit=[];for(const e of L){const [c,t,y,u]=e;if(e[6]&&e[6].u)continue;
+   const suf=(u||"").split("/").filter(Boolean).pop()||"";if(suf.length>=5&&/\d/.test(suf)&&pi.code&&pi.code.toLowerCase()===suf.toLowerCase())return t;
+   if(!y||+y!==pi.y)continue;const ee=t.split(" · ")[0].toLowerCase().split(/[^a-z0-9]+/).filter(w=>w&&!/^\d{4}$/.test(w)),sameEnte=[...et].every(w=>ee.includes(w));
+   const tt=new Set(toks(t)),ov=at.filter(w=>tt.has(w)||[...toks(SYN[w]||"")].some(x=>tt.has(x))).length;
+   if(sameEnte&&ov>=1||ov>=2&&ov/at.length>=0.75&&ov/tt.size>=0.5)hit.push([t,ov+(sameEnte?10:0)])}
+  hit.sort((x,y)=>y[1]-x[1]);return hit.length&&(hit.length===1||hit[0][1]>hit[1][1])?hit[0][0]:null}
+ for(const e of L){const [c,t,y,u]=e;if(!y||!u||e[6]&&e[6].u)continue;const suf=(u||"").split("/").filter(Boolean).pop()||"";
   let sc=suf.length>=5&&/\d/.test(suf)&&n.includes(suf.toLowerCase())?100:0;
   const words=new Set(toks(t).concat(toks(t).flatMap(w=>toks(SYN[w]||""))));
   for(const w of words)if(nt.has(w))sc+=1;
@@ -1172,8 +1182,23 @@ function pdfMatch(name){const n=name.toLowerCase(),nt=new Set(toks(name));let be
 window.pdfMatch=pdfMatch;
 window.onPdfs=(key,arr)=>{if(!arr||!arr.length)return;
  if(key){if(pdfMap[key]&&pdfMap[key]!==arr[0].file)AndroidApp.deletePdf(pdfMap[key]);pdfMap[key]=arr[0].file}
- else for(const f of arr){const m=pdfMatch(f.name);if(m)pdfMap[m]=f.file;else pdfPend.push(f)}
- pdfS();rGl();rPdfBar();const n=key?1:arr.length-pdfPend.length;$("#pdfSt").textContent=n?`${n} PDF abbinati${pdfPend.length?`, ${pdfPend.length} da assegnare`:""}.`:`${pdfPend.length} PDF da assegnare.`};
+ let nn=0;const used=new Set();if(!key)for(const f of arr){let m=pdfMatch(f.name);if(!m||used.has(m)){m=lgAdd(f.name);nn++}used.add(m);if(pdfMap[m]&&pdfMap[m]!==f.file)AndroidApp.deletePdf(pdfMap[m]);pdfMap[m]=f.file}
+ pdfS();rGl();rPdfBar();const n=key?1:arr.length-nn;$("#pdfSt").textContent=(n?`${n} PDF abbinati a linee guida esistenti`:"")+(n&&nn?", ":"")+(nn?`${nn} nuove linee guida create`:"")+"."};
+// linee guida create dall'importazione dei PDF
+const LGK="anest_lgu";let LU=[];try{LU=JSON.parse(localStorage.getItem(LGK))||[]}catch(e){}
+const lgSave=()=>{try{localStorage.setItem(LGK,JSON.stringify(LU))}catch(e){}};
+for(const e of LU)if(!L.some(x=>x[1]===e[1]))L.push(e);
+const LG_CAT=[[/prospect|dolore|analges|ketamin|buprenorf|faccett|sacroiliac|midollare|cefalea|cannabis|antalgic/,"Dolore e analgesia"],[/ipertermia|anafilass|emergenz/,"Emergenze"],[/regional|blocc|neuroass|anestetici locali|\blast\b/,"Anestesia regionale"],[/\btev\b|tromboemb|antitrombot|piastrinop|coagul|anticoag/,"Coagulazione"],[/intubaz|vie aeree|airway|\bdas\b/,"Vie aeree"],[/\berc\b|life support|rianimaz|arresto/,"Rianimazione"],[/digiuno/,"Digiuno"],[/epatic|cirrosi|aclf|easl|pancreat/,"Gastro ed epatologia"],[/renal|kdigo|\baki\b|iponatr|elettrol/,"Rene, metabolismo, elettroliti"],[/asma|bpco|gold|gina/,"Respiratorio cronico"],[/post-partum|ostetric|cesareo|gravidanz/,"Ostetricia"],[/nutriz|refeeding/,"Nutrizione e trasfusione"],[/diabet/,"Metabolismo e rene cronico"],[/scompenso|cardi|infarto|fibrillaz|\besc\b/,"Cardiovascolare acuto"],[/sepsi|ards|ventilaz|terapia intensiva/,"Sepsi e terapia intensiva"],[/trauma cranic|ictus|emorragia subar|stato epilett|neuro/,"Neurocritico"],[/ipotermia|preoperat|anestesi/,"Anestesia e farmaci"]];
+const LG_DOI=[[/^(EJA|AAP|EA9|ALN|CCM)\./,"10.1097/"],[/^ANE\./,"10.1213/"],[/^NEU\./,"10.1227/"],[/^anae\./,"10.1111/"],[/^ncp\./,"10.1002/"],[/^rapm-/,"10.1136/"],[/^j\./,"10.1016/"],[/^s13054-/,"10.1186/"],[/^s\d{5}-/,"10.1007/"],[/^JBJS\./,"10.2106/"],[/^eh[a-z]{1,2}\d+$/,"10.1093/eurheartj/"],[/^jama\./,"10.1001/"],[/^(CIR|STR)\./,"10.1161/"],[/^rccm\./,"10.1164/"]];
+function lgParse(name){const b=String(name).replace(/\.pdf$/i,"").trim(),p=b.split(/\s+-\s+/);let ente="",y=0,arg=b,code="";
+ const m=p[0].match(/^(.*?)\s+((?:19|20)\d\d)(?:\s+(.*))?$/);
+ if(p.length>=2&&m){ente=m[1]+(m[3]?" "+m[3]:"");y=+m[2];arg=p[1];code=p.length>=3?p.slice(2).join(" - "):""}
+ else{const ym=b.match(/\b((?:19|20)\d\d)\b/);if(ym)y=+ym[1];arg=b.replace(/[_]+/g," ")}
+ let u="";for(const [r,pre] of LG_DOI)if(r.test(code)){u="https://doi.org/"+pre+code;break}
+ return{t:ente?`${ente} · ${arg}`:arg,y,u,code,ente,arg}}
+function lgAdd(name){const p=lgParse(name),lc=(p.t).toLowerCase();let cat="Linee guida importate";for(const [r,c] of LG_CAT)if(r.test(lc)){cat=c;break}
+ const ref=L.find(x=>x[0]===cat),e=[cat,p.t,p.y||"",p.u,[],ref?area(ref):"an",{u:1}];LU.push(e);L.push(e);lgSave();return p.t}
+window.lgParse=lgParse;
 function rPdfBar(){const b=$("#pdfBar");if(!b)return;
  if(!hasPdf()){b.innerHTML=`<p class="note">Per tenere i PDF completi offline usa l'app Android (dalla versione 1.0.8).</p>`;return}
  const tot=Object.keys(pdfMap).length;
@@ -1184,7 +1209,7 @@ document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)r
  if(t.id==="pdfImp")AndroidApp.pickPdf("");
  if(t.dataset.pdfadd!==undefined)AndroidApp.pickPdf(L[+t.dataset.pdfadd][1]);
  if(t.dataset.pdfopen!==undefined)AndroidApp.openPdf(pdfMap[L[+t.dataset.pdfopen][1]]);
- if(t.dataset.pdfrm!==undefined){const k=L[+t.dataset.pdfrm][1];AndroidApp.deletePdf(pdfMap[k]);delete pdfMap[k];pdfS();rGl();rPdfBar()}
+ if(t.dataset.pdfrm!==undefined){const e=L[+t.dataset.pdfrm],k=e[1];AndroidApp.deletePdf(pdfMap[k]);delete pdfMap[k];if(e[6]&&e[6].u){L.splice(L.indexOf(e),1);LU=LU.filter(x=>x[1]!==k);lgSave()}pdfS();rGl();rPdfBar()}
  if(t.dataset.pdfas!==undefined){const i=+t.dataset.pdfas,v=$(`[data-pdfsel="${i}"]`).value;if(!v)return;pdfMap[v]=pdfPend[i].file;pdfPend.splice(i,1);pdfS();rGl();rPdfBar()}
  if(t.dataset.pdfno!==undefined){const i=+t.dataset.pdfno;AndroidApp.deletePdf(pdfPend[i].file);pdfPend.splice(i,1);rPdfBar()}});
 if(hasPdf()&&AndroidApp.listPdfs){try{const have=new Set(JSON.parse(AndroidApp.listPdfs()));for(const k in pdfMap)if(!have.has(pdfMap[k]))delete pdfMap[k];pdfS()}catch(e){}}
@@ -1631,7 +1656,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='10 dicembre 2026 · 8';
+const PAGE='10 dicembre 2026 · 9';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
