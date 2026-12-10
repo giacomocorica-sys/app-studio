@@ -110,6 +110,11 @@ public class MainActivity extends Activity {
                             new ByteArrayInputStream(new byte[0]));
                 })
                 .addPathHandler("/userimg/", new WebViewAssetLoader.InternalStoragePathHandler(this, userImgDir()))
+                .addPathHandler("/userpdf/", new WebViewAssetLoader.InternalStoragePathHandler(this, pdfDir()))
+                .addPathHandler("/lib/", path -> {
+                    try { return new WebResourceResponse("application/javascript", "utf-8", getAssets().open("lib/" + new File(path).getName())); }
+                    catch (Exception e) { return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, new ByteArrayInputStream(new byte[0])); }
+                })
                 .build();
 
         web.setWebViewClient(new WebViewClient() {
@@ -278,6 +283,8 @@ public class MainActivity extends Activity {
             js("window.onAuth&&onAuth(" + (res == RESULT_OK) + ")");
         }
     }
+
+    private File pdfDir() { File d = new File(getFilesDir(), "pdf"); d.mkdirs(); return d; }
 
     private File userImgDir() { File d = new File(getFilesDir(), "img"); d.mkdirs(); return d; }
 
