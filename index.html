@@ -93,7 +93,7 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 <main>
 
 <section class="pg" id="fa">
-<input id="q" type="search" placeholder="Cerca farmaco" aria-label="Cerca farmaco" style="margin-top:4px">
+<div class="fiq"><input id="q" type="search" placeholder="Cerca farmaco" aria-label="Cerca farmaco"><button class="bt" id="fiBtn">💊 Schede farmaci</button></div>
 <div id="dl"></div>
 <p class="note">Strumento di supporto: verifica sempre dosi, concentrazioni e controindicazioni con i protocolli del reparto e la scheda tecnica. Anziani e pazienti instabili richiedono in genere dosi minori.</p>
 </section>
@@ -111,7 +111,7 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 </style>
 <section class="pg" id="in">
 <h2>Velocità di infusione</h2>
-<label class="note" for="ip">Farmaco</label><select id="ip"></select>
+<label class="note" for="ip">Farmaco</label><div class="fiq"><select id="ip"></select><button class="fib" id="ipInfo" aria-label="Informazioni sul farmaco">i</button></div>
 <div class="fg" style="margin-top:10px">
 <div><label for="iu">Unità di dose</label><select id="iu"><option>µg/kg/min</option><option>µg/kg/h</option><option>mg/kg/h</option></select></div>
 <div><label for="iw">Peso di riferimento</label><select id="iw"><option>TBW</option><option>IBW</option><option>LBW</option><option>ABW</option></select></div>
@@ -261,6 +261,7 @@ body.emfs .hd,body.emfs #nv,body.emfs #emgB,body.emfs #em>h2,body.emfs #el,body.
 .h4t{margin:10px 0;border:1px solid var(--line);border-radius:12px;padding:6px 10px;background:var(--card)}.h4t>summary{cursor:pointer;padding:6px 0}.h4r{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line)}.h4r input{width:22px;height:22px;flex:none;margin-top:2px}.h4r span{display:flex;flex-direction:column}.h4r small{color:var(--mut);font-size:13px;margin-top:2px}
 .rvt{font-weight:700;margin:14px 0 4px}.rvw{overflow-x:auto;margin:0 -4px}.rv{border-collapse:collapse;font-size:13px;min-width:100%}.rv th,.rv td{border:1px solid var(--line);padding:5px 6px;vertical-align:top;text-align:left}.rv th{background:var(--card)}.rv td:first-child{font-weight:600}
 .tvx{margin-top:6px}.tvb{font-size:13px}.tvb .lk{background:none;border:0;color:var(--acc);font-size:13px;padding:0;cursor:pointer;text-decoration:underline}.tvf{position:relative;display:inline-block;margin:4px 6px 4px 0}.tvf img{max-width:150px;max-height:120px;border-radius:8px;display:block}.tvdel{position:absolute;top:2px;right:2px;background:#000a;color:#fff;border:0;border-radius:50%;width:24px;height:24px}.tvw{display:block;margin:6px 0}.tvw img{max-width:100%;max-height:none;width:100%}.tvzoom{position:fixed;inset:0;background:#000;z-index:99;display:flex;flex-direction:column}.tvz-c{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:8px;overflow:hidden}.tvz-c canvas,.tvz-c video{width:100%;height:100%;object-fit:contain;transform-origin:center;transition:transform .05s}.tvplay{margin:6px 0 2px;background:#0b4f5c;color:#fff;border:0}.tvx-close{position:absolute;top:10px;right:10px;width:48px;height:48px;border-radius:50%;border:0;background:#fffe;color:#000;font-size:24px;font-weight:700;z-index:2}.tvz-t{display:flex;gap:6px;padding:10px;justify-content:center;flex-wrap:wrap}.tvz-t button{background:#333;color:#fff;border:0;border-radius:18px;padding:10px 14px;font-size:15px}.tvz-t button.on{background:#fff;color:#000;font-weight:700}
+.fiq{display:flex;gap:8px;align-items:center;margin-top:4px}.fiq input,.fiq select{flex:1;min-width:0}.fiq .bt{white-space:nowrap}.fib{display:inline-grid;place-items:center;width:22px;height:22px;margin-left:6px;border-radius:50%;border:1.5px solid currentColor;background:none;color:inherit;font:italic 700 13px Georgia,serif;padding:0;vertical-align:middle;cursor:pointer;opacity:.85;flex:none}#ipInfo{width:30px;height:30px;font-size:16px}#fiO{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}#fiO[hidden]{display:none}.fiw{background:var(--bg);width:min(640px,100%);max-height:90vh;overflow:auto;border-radius:18px 18px 0 0;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}.fit{display:flex;gap:8px;position:sticky;top:-12px;background:var(--bg);padding:12px 0 8px;margin-top:-12px}.fit input{flex:1;min-width:0}.fils{display:flex;flex-direction:column;gap:6px}.fii{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit;font:inherit}.fii span{font-size:13px;color:var(--mut)}.fih{display:flex;flex-direction:column;gap:2px;margin:6px 0 8px}.fih b{font-size:22px}.fih span{color:var(--mut)}.fih small{color:var(--mut)}.fil{display:flex;flex-direction:column;gap:8px}.fia{color:var(--tl);display:flex;flex-direction:column;align-items:flex-start;text-align:left;text-decoration:none}.fia small{font-weight:400;opacity:.8}body.fiopen{overflow:hidden}
 .npr2{display:flex;gap:6px;align-items:center}.npr2 select{flex:1;min-width:0}.npr2 .bt{white-space:nowrap;padding:8px 10px}.npnice{border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin:8px 0}.npc{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px}.npc label{display:flex;gap:8px;align-items:center!important;padding:0!important;font-size:15px}.npc input{width:20px;height:20px;flex:none;margin:1px 0 0!important}.npd{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin:8px 0}.npr{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}.nph{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:4px}.nph span{color:var(--mut);font-size:13px}.npg{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:14px}.npg span{color:var(--mut)}.npg b{text-align:right}.npw{font-weight:500;font-size:13px}.npn{font-size:14px;padding-left:18px}.npn li{margin:6px 0}
 .ck{list-style:none;padding:0;margin:0 0 8px}.ck li{border-bottom:1px solid var(--line)}.ck label{display:flex;gap:10px;align-items:flex-start;padding:9px 0;font-size:15px;cursor:pointer}
 .ck input{width:22px;height:22px;min-height:0;flex:none;margin-top:1px;accent-color:#0b4f5c}.ck input:checked+span{color:var(--mut);text-decoration:line-through}
@@ -417,7 +418,7 @@ if(d.g!==last){out+=`<div class="grp">${G[d.g]}</div>`;last=d.g}
 const pk=d.u.includes('/kg'),wt=pk?W[d.w]:1,du=d.u.split('/')[0];let lo=d.lo*wt,hi=d.hi*wt;if(d.max){lo=Math.min(lo,d.max);hi=Math.min(hi,d.max)}
 const rg=(a,b)=>Math.abs(a-b)<1e-9?nf(a):nf(a)+'–'+nf(b);
 const md=st.src==='mio'&&st.ov[d.id]&&Object.keys(st.ov[d.id]).length;
-out+=`<div class="dr" id="d_${d.id}"><div class="lb c-${d.g}"><span>${d.n}${md?'<em class="tg">mio</em>':''}</span><small>${rg(d.lo,d.hi)} ${d.u}${pk?' · '+d.w:''}</small></div>
+out+=`<div class="dr" id="d_${d.id}"><div class="lb c-${d.g}"><span>${d.n}${md?'<em class="tg">mio</em>':''}${fiKeyOf(d.id)?`<button class="fib" data-fiinfo="${fiKeyOf(d.id)}" aria-label="Informazioni sul farmaco">i</button>`:''}</span><small>${rg(d.lo,d.hi)} ${d.u}${pk?' · '+d.w:''}</small></div>
 <div class="dd"><div class="d num">${rg(lo,hi)} ${du}</div><div class="m">${pk?'su '+nf(wt)+' kg':'dose fissa'}</div></div>
 <div class="ml"><b class="num">${rg(lo/d.c,hi/d.c)} mL</b><div class="m">a ${nf(d.c)} ${du}/mL</div></div>${(r[10]||[]).map(([a,b,u,wn,l])=>{const w2=W[wn],f=u.endsWith('/h')?1:60,a1=a*w2*f,b1=b*w2*f,hu=u.split('/')[0]+'/h';return`<div class="if"><span>Infusione · ${l}</span><b class="num">${rg(a,b)} ${u}</b><span class="num">${rg(a1,b1)} ${hu} = ${rg(a1/d.c,b1/d.c)} mL/h (${wn})</span></div>`}).join('')}${d.note?`<div class="dn">${d.note}</div>`:''}</div>`}
 $('#dl').innerHTML=out||'<p class="note">Nessun farmaco trovato.</p>'}
@@ -1410,6 +1411,46 @@ document.addEventListener("click",e=>{const t=e.target.closest("button");if(!t)r
  if(t.id==="npNice"){const p=$("#npNP");p.hidden=!p.hidden;t.textContent=p.hidden?"Criteri NICE":"✕ Chiudi";if(!p.hidden)npNiceBmi()}
  if(t.id==="npCp")copyText(window.__npText||"",t)});
 
+// ===== schede farmaci: classe, nomi commerciali e link a foglietti illustrativi e schede tecniche ufficiali
+const FI=[
+["prop","Propofol","Ipnotico endovenoso","Diprivan"],["keta","Ketamina","Anestetico dissociativo","Ketalar Ketanest"],["esk","Esketamina","Anestetico dissociativo","Ketanest S"],["etom","Etomidate","Ipnotico endovenoso","Hypnomidate"],["tiop","Tiopentale","Barbiturico","Pentothal"],
+["mida","Midazolam","Benzodiazepina","Dormicum Ipnovel"],["lora","Lorazepam","Benzodiazepina","Tavor Temesta"],["diaz","Diazepam","Benzodiazepina","Valium"],["dexm","Dexmedetomidina","Agonista α2","Dexdor"],["clon","Clonidina","Agonista α2","Catapresan Catapressan"],
+["fent","Fentanyl","Oppioide","Fentanest"],["sufe","Sufentanil","Oppioide","Sufenta"],["remi","Remifentanil","Oppioide","Ultiva"],["alfe","Alfentanil","Oppioide","Rapifen"],["morf","Morfina","Oppioide","Vendal"],["piri","Piritramide","Oppioide","Dipidolor"],["oxy","Ossicodone","Oppioide","Oxycontin Oxynorm Targin"],["hydr","Idromorfone","Oppioide","Jurnista Hydal"],["tram","Tramadolo","Oppioide debole","Contramal Tramal"],
+["roc","Rocuronio","Miorilassante non depolarizzante","Esmeron"],["vecu","Vecuronio","Miorilassante non depolarizzante","Norcuron"],["cisa","Cisatracurio","Miorilassante non depolarizzante","Nimbex"],["succ","Succinilcolina","Miorilassante depolarizzante","Lysthenon Midarine"],
+["sug","Sugammadex","Agente di reversione","Bridion"],["neo","Neostigmina","Anticolinesterasico","Intrastigmina"],["nalo","Naloxone","Antagonista oppioide","Narcan"],["flum","Flumazenil","Antagonista delle benzodiazepine","Anexate"],
+["efed","Efedrina","Simpaticomimetico",""],["feni","Fenilefrina","Vasopressore α1",""],["nora","Noradrenalina","Catecolamina vasopressore","Arterenol"],["adre","Adrenalina","Catecolamina","Suprarenin"],["vaso","Vasopressina","Vasopressore peptidico","Empressin"],["dobu","Dobutamina","Inotropo",""],["milr","Milrinone","Inibitore della PDE3","Corotrope"],["levs","Levosimendan","Sensibilizzante al calcio","Simdax"],
+["ntg","Nitroglicerina","Vasodilatatore","Trinitrina Nitrolingual"],["urap","Urapidil","Antipertensivo","Ebrantil"],["labe","Labetalolo","Bloccante α e β","Trandate"],["esmo","Esmololo","β1-bloccante","Brevibloc"],["meto","Metoprololo","β1-bloccante","Seloken Beloc"],["amio","Amiodarone","Antiaritmico","Cordarone Sedacoron"],["aden","Adenosina","Antiaritmico","Adenocor Krenosin"],
+["atro","Atropina","Anticolinergico",""],["glic","Glicopirrolato","Anticolinergico","Robinul"],
+["lido","Lidocaina","Anestetico locale","Xylocaina Xylocain"],["prilo","Prilocaina","Anestetico locale","Takipril Xylonest"],["bupi","Bupivacaina","Anestetico locale","Marcaina Carbostesin"],["levo","Levobupivacaina","Anestetico locale","Chirocaine"],["ropi","Ropivacaina","Anestetico locale","Naropin"],
+["para","Paracetamolo","Analgesico","Tachipirina Perfalgan Mexalen"],["meta","Metamizolo","Analgesico","Novalgin Novalgina"],["keto","Ketorolac","FANS","Toradol"],["ibu","Ibuprofene","FANS","Brufen Nurofen"],["diclo","Diclofenac","FANS","Voltaren"],["pare","Parecoxib","FANS COX-2","Dynastat"],
+["dexa","Desametasone","Corticosteroide","Decadron Fortecortin"],["idro","Idrocortisone","Corticosteroide","Solu-Cortef Flebocortid"],["onda","Ondansetron","Antiemetico","Zofran"],["drop","Droperidolo","Antiemetico","Xomolix"],["meto2","Metoclopramide","Antiemetico e procinetico","Plasil Paspertin"],
+["tran","Acido tranexamico","Antifibrinolitico","Ugurol Cyklokapron"],["hep","Eparina","Anticoagulante",""],["enox","Enoxaparina","Eparina a basso peso molecolare","Clexane Lovenox"],["prot","Protamina","Antagonista dell'eparina",""],["fibr","Fibrinogeno","Emoderivato","Haemocomplettan Fibryga"],["pcc","Complesso protrombinico","Emoderivato","Confidex Beriplex Octaplex"],["desm","Desmopressina","Analogo della vasopressina","Minirin Octostim"],
+["mg","Magnesio solfato","Elettrolita",""],["ca","Calcio cloruro / gluconato","Elettrolita",""],["kcl","Potassio cloruro","Elettrolita",""],["bic","Sodio bicarbonato","Tampone",""],["ins","Insulina rapida","Ormone","Actrapid Humulin"],
+["furo","Furosemide","Diuretico dell'ansa","Lasix"],["mann","Mannitolo","Diuretico osmotico",""],["leve","Levetiracetam","Antiepilettico","Keppra"],["halo","Aloperidolo","Antipsicotico","Haldol Serenase"],
+["dant","Dantrolene","Miorilassante (ipertermia maligna)","Dantrium Ryanodex Agilus"],["lip","Emulsione lipidica 20%","Antidoto (tossicità da anestetici locali)","Intralipid"],["cefa","Cefazolina","Antibiotico",""],
+["sevo","Sevoflurano","Anestetico inalatorio","Sevorane"],["des","Desflurano","Anestetico inalatorio","Suprane"],["iso","Isoflurano","Anestetico inalatorio","Forane Sedaconda"],["n2o","Protossido d'azoto","Gas anestetico",""]];
+const FI_ID={roc6:"roc",roc12:"roc",sug2:"sug",sug4:"sug",sug16:"sug",lidiv:"lido",ketan:"keta"};
+const FI_INF={"Noradrenalina":"nora","Adrenalina":"adre","Dobutamina":"dobu","Remifentanil":"remi","Sufentanil":"sufe","Dexmedetomidina":"dexm","Midazolam":"mida","Rocuronio":"roc","Tiopentale":"tiop"};
+const fiGet=k=>FI.find(x=>x[0]===k);
+const fiKeyOf=id=>{const k=FI_ID[id]||id;return fiGet(k)?k:null};
+const FI_SRC=[["Italia · AIFA, Banca dati farmaci","https://medicinali.aifa.gov.it/","Foglio illustrativo e riassunto delle caratteristiche del prodotto"],["Austria · BASG, registro dei medicinali","https://aspregister.basg.gv.at/aspregister/","Gebrauchsinformation e Fachinformation"],["Europa · EMA","https://www.ema.europa.eu/en/medicines","Farmaci autorizzati con procedura centralizzata"]];
+function fiHTML(k){const x=fiGet(k);if(!x)return"";const inApp=D0.some(r=>fiKeyOf(r[0])===k);
+ return`<div class="fih"><b>${x[1]}</b><span>${x[2]}</span>${x[3]?`<small>Nomi commerciali: ${x[3].split(" ").join(", ")}</small>`:""}</div>
+ <p class="note">Per meccanismo d'azione, farmacocinetica, posologia e dosi massime consulta la scheda tecnica ufficiale. Il nome del principio attivo viene copiato quando apri un link: incollalo nella ricerca del sito.</p>
+ <div class="fil">${FI_SRC.map(([t,u,s])=>`<a class="bt fia" href="${u}" target="_blank" rel="noopener" data-fiq="${esc(x[1])}"><b>${t}</b><small>${s}</small></a>`).join("")}</div>
+ ${inApp?`<div class="mb"><button class="bt" data-figo="${k}">Vai al calcolo della dose</button></div>`:""}`}
+function fiOpen(k){let o=$("#fiO");if(!o){o=document.createElement("div");o.id="fiO";o.innerHTML=`<div class="fiw"><div class="fit"><input id="fiQ" type="search" placeholder="Cerca un farmaco o un nome commerciale"><button class="bt" id="fiX">✕</button></div><div id="fiB"></div></div>`;document.body.appendChild(o);$("#fiQ").addEventListener("input",()=>fiList())}
+ o.hidden=false;document.body.classList.add("fiopen");if(k){$("#fiQ").value="";$("#fiB").innerHTML=`<div class="mb"><button class="bt" id="fiAll">‹ Tutti i farmaci</button></div>`+fiHTML(k)}else{fiList();setTimeout(()=>$("#fiQ").focus(),50)}}
+function fiList(){const q=$("#fiQ").value.trim().toLowerCase(),L=FI.filter(x=>!q||(x[1]+" "+x[2]+" "+x[3]).toLowerCase().includes(q)).sort((a,b)=>a[1].localeCompare(b[1],"it"));
+ $("#fiB").innerHTML=L.length?`<div class="fils">${L.map(x=>`<button class="fii" data-fi="${x[0]}"><b>${x[1]}</b><span>${x[2]}${x[3]?" · "+x[3]:""}</span></button>`).join("")}</div>`:`<p class="note">Nessun farmaco trovato. Puoi cercarlo direttamente nelle banche dati ufficiali:</p><div class="fil">${FI_SRC.map(([t,u])=>`<a class="bt fia" href="${u}" target="_blank" rel="noopener" data-fiq="${esc(q)}"><b>${t}</b></a>`).join("")}</div>`}
+function fiClose(){const o=$("#fiO");if(o)o.hidden=true;document.body.classList.remove("fiopen")}
+document.addEventListener("click",e=>{const a=e.target.closest("[data-fiq]");if(a){try{navigator.clipboard&&navigator.clipboard.writeText(a.dataset.fiq)}catch(_){}return}
+ const t=e.target.closest("[data-fi],[data-fiinfo],#fiX,#fiAll,[data-figo],#fiBtn");if(!t)return;e.preventDefault();e.stopPropagation();
+ if(t.id==="fiX")return fiClose();if(t.id==="fiAll"||t.id==="fiBtn")return fiOpen();
+ if(t.dataset.fiinfo)return fiOpen(t.dataset.fiinfo);if(t.dataset.fi)return fiOpen(t.dataset.fi);
+ if(t.dataset.figo){fiClose();const r=D0.find(r=>fiKeyOf(r[0])===t.dataset.figo);location.hash="#fa";setTimeout(()=>{const el=r&&document.getElementById("d_"+r[0]);if(el)el.scrollIntoView({block:"center"})},150)}},true);
+document.addEventListener("keydown",e=>{if(e.key==="Escape")fiClose()});
+
 // ===== preferiti, profili, backup, ponte Android
 function rFav(){const f=(st.fav||[]).filter(id=>ALL[id]);$("#favs").innerHTML=f.length?`<p class="note">Preferiti</p>`+f.map(id=>`<button class="sr" data-gofav="${id}">★ ${ALL[id].t}</button>`).join(""):`<p class="note">Tocca «Aggiungi ai preferiti» dentro uno strumento per vederlo qui.</p>`;
  document.querySelectorAll("[data-fav]").forEach(b=>{b.textContent=(st.fav||[]).includes(b.dataset.fav)?"★ Nei preferiti":"☆ Aggiungi ai preferiti"})}
@@ -1463,6 +1504,7 @@ document.addEventListener('click',e=>{const t=e.target;
  if(t.id==='caA'){const n=$('#caN').value.trim(),d=$('#caD').value;if(n&&d){ca.push({n,d});cos();$('#caN').value='';rCo()}}});
 document.addEventListener('input',e=>{if(e.target.id==='deQ')rDe()});
 $('#sq').addEventListener('input',rSearch);
+$('#ipInfo').addEventListener('click',e=>{e.preventDefault();const k=FI_INF[(I0[ip.value]||[])[0]]||((I0[ip.value]||[''])[0].startsWith('Propofol')?'prop':(I0[ip.value]||[''])[0].startsWith('Ketamina')?'keta':(I0[ip.value]||[''])[0].startsWith('Lidocaina')?'lido':null);fiOpen(k)});
 {const ds=()=>{const s=$("#distS");if(!s)return;if(!(window.AndroidApp&&"setDistToken" in AndroidApp)){$("#distW").innerHTML='<p class="note">Disponibile nell\'app Android dalla versione 1.0.13.</p>';return}if(AndroidApp.distPrivate())s.innerHTML="<b>Attivi:</b> l'app e l'orologio si aggiornano dall'archivio privato. Per cambiare la chiave incollane una nuova; per tornare agli indirizzi pubblici salva il campo vuoto."};ds();
  window.onDist=code=>{const s=$("#distS");s.textContent=code===200?"Chiave valida: da ora gli aggiornamenti arrivano dall'archivio privato.":code===401?"Chiave non valida o scaduta.":code===404||code===403?"La chiave non ha accesso all'archivio app-studio: controlla Repository access e il permesso Contents (lettura).":code===0?"Nessuna risposta: controlla la connessione.":"Errore "+code;if(code===200){$("#distK").value="";setTimeout(ds,3000)}};
  const g=$("#distGo");if(g)g.addEventListener("click",()=>{$("#distS").textContent="Verifico la chiave…";AndroidApp.setDistToken($("#distK").value.trim())})}
@@ -1550,7 +1592,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='9 dicembre 2026 · 5';
+const PAGE='10 dicembre 2026 · 1';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
