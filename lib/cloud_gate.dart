@@ -42,7 +42,7 @@ Future<void> cloudReady(BuildContext context, String id) async {
           : 'Alcuni file di questo quaderno sono solo su Google Drive. Accedi con Google per aprirli.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Apri lo stesso')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Ricollega Drive')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(sync.signedIn ? 'Ricollega Drive' : 'Accedi')),
       ],
     ),
   );
