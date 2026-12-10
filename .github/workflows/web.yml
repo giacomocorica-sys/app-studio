@@ -36,10 +36,10 @@ jobs:
       - name: OCR in locale (Tesseract, per i PDF scansionati)
         run: |
           mkdir -p /tmp/tess && cd /tmp/tess && npm init -y >/dev/null
-          npm i tesseract.js@7 tesseract.js-core@6 @tesseract.js-data/ita @tesseract.js-data/deu @tesseract.js-data/eng >/dev/null
+          npm i tesseract.js@7 tesseract.js-core@7 @tesseract.js-data/ita @tesseract.js-data/deu @tesseract.js-data/eng >/dev/null
           T=$GITHUB_WORKSPACE/web/tess; mkdir -p $T/core $T/lang
           cp node_modules/tesseract.js/dist/tesseract.min.js node_modules/tesseract.js/dist/worker.min.js $T/
-          cp node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js $T/core/
+          cp node_modules/tesseract.js-core/*lstm.wasm.js $T/core/
           for l in ita deu eng; do cp node_modules/@tesseract.js-data/$l/4.0.0_best_int/$l.traineddata.gz $T/lang/; done
           du -sh $T
       - name: Compila

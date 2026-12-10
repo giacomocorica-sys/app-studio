@@ -31,7 +31,7 @@
         if (w) return w;
         w = (async function(){
           if (!window.Tesseract) await load(base()+'tesseract.min.js');
-          return await Tesseract.createWorker(['ita','deu','eng'], 1, {
+          return await Tesseract.createWorker(['deu','ita','eng'], 1, {
             workerPath: base()+'worker.min.js', corePath: base()+'core', langPath: base()+'lang', gzip: true,
             cacheMethod: 'write', workerBlobURL: false });
         })();
