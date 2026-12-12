@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.type.watch"/>
+  <uses-permission android:name="android.permission.BODY_SENSORS"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <application android:label="Aurora" android:icon="@mipmap/ic_launcher" android:theme="@style/Aurora"
+      android:allowBackup="true">
+    <uses-library android:name="com.google.android.wearable" android:required="false"/>
+    <meta-data android:name="com.google.android.wearable.standalone" android:value="false"/>
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <activity android:name=".AlarmActivity" android:exported="false" android:launchMode="singleTask"
+        android:theme="@style/AuroraAlarm" android:showWhenLocked="true" android:turnScreenOn="true"
+        android:excludeFromRecents="true" android:taskAffinity="it.corica.aurora.alarm"/>
+    <service android:name=".NightService" android:exported="false" android:foregroundServiceType="health"/>
+    <service android:name=".WearListener" android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED"/>
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/aurora"/>
+      </intent-filter>
+    </service>
+    <receiver android:name=".BootReceiver" android:exported="true">
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+    </receiver>
+    <receiver android:name=".Updater$InstallResult" android:exported="false"/>
+  </application>
+</manifest>

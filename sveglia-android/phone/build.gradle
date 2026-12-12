@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'it.corica.aurora'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'it.corica.aurora'
+        minSdk 26
+        targetSdk 34
+        versionCode 100 + Integer.parseInt(System.getenv('AURORA_BUILD') ?: '1')
+        versionName '1.0.' + (System.getenv('AURORA_BUILD') ?: '1')
+    }
+    sourceSets { main.java.srcDirs += '../shared/java' }
+    signingConfigs {
+        rel {
+            storeFile file('../../ci/debug.keystore')
+            storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android'
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
+    lint { checkReleaseBuilds false; abortOnError false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation 'com.google.android.gms:play-services-wearable:18.2.0'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+}

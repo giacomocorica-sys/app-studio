@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Aurora" parent="@android:style/Theme.DeviceDefault">
+    <item name="android:windowBackground">@android:color/black</item>
+  </style>
+  <style name="AuroraAlarm" parent="Aurora">
+    <item name="android:windowSwipeToDismiss">false</item>
+  </style>
+</resources>

@@ -1,0 +1,36 @@
+name: Aurora (sveglia) APK
+on:
+  push:
+    paths: ['sveglia-android/**', '.github/workflows/sveglia.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Compila
+        id: build
+        env: { AURORA_BUILD: '${{ github.run_number }}' }
+        run: |
+          cd sveglia-android
+          set -o pipefail
+          gradle :phone:assembleRelease :wear:assembleRelease --no-daemon --console=plain 2>&1 | tee ../build.log
+      - name: Pubblica sul branch sveglia-build
+        if: always()
+        run: |
+          mkdir -p /tmp/out
+          cp build.log /tmp/out/ || true
+          cp sveglia-android/phone/build/outputs/apk/release/phone-release.apk /tmp/out/Aurora.apk || true
+          cp sveglia-android/wear/build/outputs/apk/release/wear-release.apk /tmp/out/Aurora-Watch.apk || true
+          echo "run=${{ github.run_number }} sha=${{ github.sha }} outcome=${{ steps.build.outcome }}" > /tmp/out/status.txt
+          cd /tmp/out
+          git init -q -b sveglia-build
+          git config user.name "aurora-ci"; git config user.email "ci@users.noreply.github.com"
+          git add -A && git commit -qm "Aurora build ${{ github.run_number }} (${{ steps.build.outcome }})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" sveglia-build
