@@ -361,13 +361,13 @@ public class MainActivity extends Activity {
                         js("window.onVoiceNone&&onVoiceNone()");
                     else if (e == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == android.speech.SpeechRecognizer.ERROR_CLIENT)
                         web.postDelayed(() -> js("window.onVoiceNone&&onVoiceNone()"), 400);
-                    else { js("window.onVoiceEnd&&onVoiceEnd()"); if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) toast("Serve il permesso del microfono"); else if (e == android.speech.SpeechRecognizer.ERROR_NETWORK || e == android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT) toast("Riconoscimento vocale: serve internet o la lingua italiana offline"); }
+                    else { js("window.onVoiceEnd&&onVoiceEnd()"); if (e == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) toast("Serve il permesso del microfono"); else if (e == android.speech.SpeechRecognizer.ERROR_NETWORK || e == android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT) toast("Riconoscimento vocale: serve internet o la lingua offline (" + langTag() + ")"); }
                 }
             });
         }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag())
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
@@ -393,6 +393,17 @@ public class MainActivity extends Activity {
 
     /** Lettura ad alta voce delle voci della checklist (sintesi vocale del telefono). */
     private String pendingSay;
+    /** Lingua scelta nell'app (it/en/de): riconoscimento vocale e sintesi la seguono. */
+    private String appLang() { String l = prefs != null ? prefs.getString("lang", "") : ""; return l.isEmpty() ? "it" : l; }
+    private String langTag() { String l = appLang(); return "en".equals(l) ? "en-GB" : "de".equals(l) ? "de-AT" : "it-IT"; }
+    private int setTtsLang() {
+        String l = appLang();
+        java.util.Locale a = "en".equals(l) ? java.util.Locale.UK : "de".equals(l) ? new java.util.Locale("de", "AT") : java.util.Locale.ITALY;
+        java.util.Locale b = "en".equals(l) ? java.util.Locale.ENGLISH : "de".equals(l) ? java.util.Locale.GERMANY : java.util.Locale.ITALIAN;
+        int r = tts.setLanguage(a);
+        if (r < 0) r = tts.setLanguage(b);
+        return r;
+    }
     private int ttsState; // 0 non avviata, 1 in avvio, 2 pronta, 3 non disponibile
     private boolean ttsTriedDefault;
 
@@ -404,8 +415,7 @@ public class MainActivity extends Activity {
         android.speech.tts.TextToSpeech.OnInitListener l = st -> {
             ttsOk = false;
             if (st == android.speech.tts.TextToSpeech.SUCCESS) {
-                int r = tts.setLanguage(java.util.Locale.ITALY);
-                if (r < 0) r = tts.setLanguage(java.util.Locale.ITALIAN);
+                int r = setTtsLang();
                 ttsOk = r >= 0;
             }
             if (!ttsOk && !ttsTriedDefault) {
@@ -548,7 +558,7 @@ public class MainActivity extends Activity {
                 try {
                     Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                     i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT");
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag());
                     i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Parla ora");
                     startActivityForResult(i, RQ_VOICE);
                 } catch (Exception e) { toast("Riconoscimento vocale non disponibile"); }
@@ -705,6 +715,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void listen() { runOnUiThread(MainActivity.this::listenBg); }
+
+        /** Lingua dell'app («it», «en», «de» o vuota = automatica): voce e sintesi la seguono. */
+        @JavascriptInterface
+        public void setLang(String l) {
+            String v = l == null ? "" : l.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!v.isEmpty() && !v.equals("it") && !v.equals("en") && !v.equals("de")) return;
+            prefs.edit().putString("lang", v).apply();
+            runOnUiThread(() -> { if (tts != null && ttsState == 2) { int r = setTtsLang(); ttsOk = r >= 0; } });
+        }
 
         @JavascriptInterface
         public void stopListen() { runOnUiThread(() -> { if (sr != null) sr.cancel(); if (tts != null) tts.stop(); }); }
