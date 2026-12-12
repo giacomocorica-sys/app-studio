@@ -203,7 +203,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     // ---------- aggiornamento della pagina ----------
-    private void checkUpdate() {
+    private void checkUpdate() { checkUpdate(false); }
+
+    /** Controllo manuale (pulsante «Controlla aggiornamenti»): se la pagina è cambiata la ricarica subito. */
+    void checkPageNow() { checkUpdate(true); }
+
+    private void checkUpdate(final boolean manual) {
         new Thread(() -> {
             HttpURLConnection c = null;
             try {
@@ -212,7 +217,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 c.setReadTimeout(60000);
                 String etag = prefs.getString("etag", "");
                 if (!etag.isEmpty() && webFile().length() > 100_000) c.setRequestProperty("If-None-Match", etag);
-                if (c.getResponseCode() != 200) return;
+                if (c.getResponseCode() != 200) {
+                    if (manual) js("window.toast&&toast('La pagina dell\\'app è già aggiornata')");
+                    return;
+                }
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
                 try (InputStream in = c.getInputStream()) {
                     byte[] buf = new byte[16384];
@@ -230,7 +238,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 if (!tmp.renameTo(f)) return;
                 String nt = c.getHeaderField("ETag");
                 prefs.edit().putString("etag", nt == null ? "" : nt).apply();
-                updatePending = true;
+                if (manual) {
+                    updatePending = false;
+                    runOnUiThread(() -> { try { web.reload(); } catch (Exception ignored) { } });
+                } else {
+                    updatePending = true;
+                    js("window.__pageUpdated&&window.__pageUpdated()");
+                }
             } catch (Exception ignored) {
             } finally {
                 if (c != null) c.disconnect();

@@ -21,7 +21,7 @@ public class Bridge {
     static final String[] HOSTS = {"claude.ai", "www.youtube.com", "youtube.com", "m.youtube.com", "open.spotify.com",
             "learngerman.dw.com", "www.dw.com", "easygerman.org", "www.easygerman.org", "slowgerman.com",
             "orf.at", "wien.orf.at", "sound.orf.at", "podcasts.apple.com",
-            "www.osd.at", "osd.at", "www.goethe.de", "goethe.de"};
+            "www.osd.at", "osd.at", "www.goethe.de", "goethe.de", "aistudio.google.com"};
     final MainActivity a;
 
     Bridge(MainActivity a) { this.a = a; }
@@ -284,7 +284,7 @@ public class Bridge {
 
     // ---------- aggiornamento dell'app ----------
     @JavascriptInterface public String appVersion() { return AppUpdate.myName(a); }
-    @JavascriptInterface public void appCheckUpdate() { a.updater.check(false); }
+    @JavascriptInterface public void appCheckUpdate() { a.updater.check(false); a.checkPageNow(); }
 
     // ---------- microfono, foto, parole da Folio ----------
     @JavascriptInterface public void listen(String lang, String id) { a.nat.listen(lang, id); }
