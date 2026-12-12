@@ -6,6 +6,7 @@
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <queries>
+    <package android:name="com.openevidence"/>
     <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
   </queries>
   <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Anest"

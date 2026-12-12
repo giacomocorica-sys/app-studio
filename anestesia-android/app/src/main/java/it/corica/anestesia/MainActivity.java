@@ -545,6 +545,34 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
+        /** Copia il testo negli appunti in modo affidabile (navigator.clipboard nella WebView spesso fallisce). */
+        @JavascriptInterface
+        public boolean copyText(String t) {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Anestesia", t == null ? "" : t));
+                return true;
+            } catch (Exception e) { return false; }
+        }
+
+        /** OpenEvidence: copia la domanda, apre l'app se installata, altrimenti il sito. */
+        @JavascriptInterface
+        public void openEvidence(String q, String msg) {
+            if (q != null && !q.isEmpty()) copyText(q);
+            runOnUiThread(() -> {
+                boolean app = false;
+                try {
+                    Intent i = getPackageManager().getLaunchIntentForPackage("com.openevidence");
+                    if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); app = true; }
+                } catch (Exception ignored) { }
+                if (!app) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openevidence.com/"))); } catch (Exception ignored) { }
+                }
+                if (q != null && !q.isEmpty() && msg != null && !msg.isEmpty())
+                    Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+            });
+        }
+
         @JavascriptInterface
         public String version() { return AppUpdate.myName(MainActivity.this); }
 
