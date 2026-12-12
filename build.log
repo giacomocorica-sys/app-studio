@@ -1,0 +1,110 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.7/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :phone:preBuild UP-TO-DATE
+> Task :phone:preReleaseBuild UP-TO-DATE
+> Task :phone:mergeReleaseJniLibFolders
+> Task :phone:mergeReleaseNativeLibs NO-SOURCE
+> Task :phone:stripReleaseDebugSymbols NO-SOURCE
+> Task :phone:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :phone:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :phone:checkReleaseDuplicateClasses
+> Task :phone:javaPreCompileRelease
+> Task :phone:generateReleaseResValues
+> Task :phone:checkReleaseAarMetadata
+> Task :phone:mapReleaseSourceSetPaths
+> Task :phone:generateReleaseResources
+> Task :phone:packageReleaseResources
+> Task :phone:mergeReleaseResources
+> Task :phone:createReleaseCompatibleScreenManifests
+> Task :phone:extractDeepLinksRelease
+> Task :phone:parseReleaseLocalResources
+> Task :phone:processReleaseMainManifest
+> Task :phone:processReleaseManifest
+> Task :phone:desugarReleaseFileDependencies
+> Task :phone:mergeReleaseStartupProfile
+> Task :phone:processReleaseManifestForPackage
+> Task :phone:mergeExtDexRelease
+> Task :phone:mergeReleaseArtProfile
+> Task :phone:mergeReleaseShaders
+> Task :phone:compileReleaseShaders NO-SOURCE
+> Task :phone:generateReleaseAssets UP-TO-DATE
+> Task :phone:mergeReleaseAssets
+> Task :phone:compressReleaseAssets
+> Task :phone:processReleaseResources
+> Task :phone:extractReleaseVersionControlInfo
+
+> Task :phone:compileReleaseJavaWithJavac
+Note: /home/runner/work/app-studio/app-studio/sveglia-android/shared/java/it/corica/aurora/Updater.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :phone:dexBuilderRelease
+> Task :phone:mergeReleaseGlobalSynthetics
+> Task :phone:mergeDexRelease
+> Task :phone:processReleaseJavaRes NO-SOURCE
+> Task :phone:compileReleaseArtProfile
+> Task :phone:optimizeReleaseResources
+> Task :phone:collectReleaseDependencies
+> Task :phone:sdkReleaseDependencyData
+> Task :phone:validateSigningRelease
+> Task :phone:writeReleaseAppMetadata
+> Task :phone:writeReleaseSigningConfigVersions
+> Task :wear:preBuild UP-TO-DATE
+> Task :wear:preReleaseBuild UP-TO-DATE
+> Task :wear:mergeReleaseJniLibFolders
+> Task :wear:mergeReleaseNativeLibs NO-SOURCE
+> Task :wear:stripReleaseDebugSymbols NO-SOURCE
+> Task :wear:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :wear:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :phone:mergeReleaseJavaResource
+> Task :wear:checkReleaseDuplicateClasses
+> Task :wear:javaPreCompileRelease
+> Task :wear:checkReleaseAarMetadata
+> Task :wear:generateReleaseResValues
+> Task :wear:mapReleaseSourceSetPaths
+> Task :wear:generateReleaseResources
+> Task :phone:packageRelease
+> Task :phone:createReleaseApkListingFileRedirect
+> Task :phone:assembleRelease
+> Task :wear:packageReleaseResources
+> Task :wear:mergeReleaseResources
+> Task :wear:createReleaseCompatibleScreenManifests
+> Task :wear:parseReleaseLocalResources
+> Task :wear:extractDeepLinksRelease
+> Task :wear:processReleaseMainManifest
+> Task :wear:processReleaseManifest
+> Task :wear:desugarReleaseFileDependencies
+> Task :wear:mergeReleaseStartupProfile
+> Task :wear:processReleaseManifestForPackage
+> Task :wear:mergeExtDexRelease
+> Task :wear:mergeReleaseArtProfile
+> Task :wear:mergeReleaseShaders
+> Task :wear:compileReleaseShaders NO-SOURCE
+> Task :wear:generateReleaseAssets UP-TO-DATE
+> Task :wear:mergeReleaseAssets
+> Task :wear:compressReleaseAssets
+> Task :wear:extractReleaseVersionControlInfo
+> Task :wear:processReleaseJavaRes NO-SOURCE
+> Task :wear:mergeReleaseJavaResource
+> Task :wear:collectReleaseDependencies
+> Task :wear:sdkReleaseDependencyData
+> Task :wear:validateSigningRelease
+> Task :wear:writeReleaseAppMetadata
+> Task :wear:writeReleaseSigningConfigVersions
+> Task :wear:processReleaseResources
+
+> Task :wear:compileReleaseJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :wear:dexBuilderRelease
+> Task :wear:mergeReleaseGlobalSynthetics
+> Task :wear:mergeDexRelease
+> Task :wear:compileReleaseArtProfile
+> Task :wear:optimizeReleaseResources
+> Task :wear:packageRelease
+> Task :wear:createReleaseApkListingFileRedirect
+> Task :wear:assembleRelease
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1797076292035.json
+
+BUILD SUCCESSFUL in 48s
+76 actionable tasks: 76 executed
