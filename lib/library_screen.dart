@@ -470,6 +470,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.translate_rounded,
+                color: const Color(0xFFC8102E),
+                title: 'Quaderno di tedesco',
+                subtitle: 'Lezione, Vokabeln der·die·das, verbi, casi, Schreiben, dialoghi',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createGerman(folder: _folderId);
+                  await _open(nb.id);
+                },
+              ),
+              _BigOption(
                 icon: Icons.menu_book_outlined,
                 color: const Color(0xFF0F8B8D),
                 title: 'Diario della specializzazione',

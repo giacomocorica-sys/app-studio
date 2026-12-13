@@ -198,6 +198,12 @@ enum PageTemplate {
   budget,
   storyboard,
   sbar,
+  deLesson,
+  deVocab,
+  deVerb,
+  deCases,
+  deWriting,
+  deDialog,
 }
 
 extension PageTemplateInfo on PageTemplate {
@@ -245,6 +251,18 @@ extension PageTemplateInfo on PageTemplate {
         return 'Storyboard';
       case PageTemplate.sbar:
         return 'Consegne SBAR';
+      case PageTemplate.deLesson:
+        return 'Lezione di tedesco';
+      case PageTemplate.deVocab:
+        return 'Vokabeln (der · die · das)';
+      case PageTemplate.deVerb:
+        return 'Scheda verbo';
+      case PageTemplate.deCases:
+        return 'Casi e declinazioni';
+      case PageTemplate.deWriting:
+        return 'Schreiben con correzioni';
+      case PageTemplate.deDialog:
+        return 'Dialogo';
     }
   }
 
@@ -265,6 +283,13 @@ extension PageTemplateInfo on PageTemplate {
       case PageTemplate.storyboard:
       case PageTemplate.sbar:
         return 'Lavoro e studio';
+      case PageTemplate.deLesson:
+      case PageTemplate.deVocab:
+      case PageTemplate.deVerb:
+      case PageTemplate.deCases:
+      case PageTemplate.deWriting:
+      case PageTemplate.deDialog:
+        return 'Tedesco';
       default:
         return 'Base';
     }

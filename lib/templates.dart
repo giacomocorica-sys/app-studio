@@ -389,5 +389,175 @@ void drawTemplate(
         ruled(top + 30, top + bh - 10, 20, left: m + 38, right: w - m);
       }
       return;
+    case PageTemplate.deLesson:
+      header('Deutschstunde', 'Lezione di tedesco');
+      s.text('Datum', const Offset(m, 88), 10, soft, bold: true);
+      s.line(const Offset(m + 42, 100), Offset(w / 2 - 12, 100), 0.6, line);
+      s.text('Lektion / Thema', Offset(w / 2, 88), 10, soft, bold: true);
+      s.line(Offset(w / 2 + 92, 100), Offset(w - m, 100), 0.6, line);
+      void box(String t, String sub, double top, double bottom, {bool two = false, bool checks = false}) {
+        s.rect(Rect.fromLTWH(m, top, w - 2 * m, 20), 0, strong, fill: tint);
+        s.text(t, Offset(m + 6, top + 4), 10, ink, bold: true);
+        s.text(sub, Offset(m + 12 + t.length * 6.2, top + 5), 8, soft);
+        for (var y = top + 42; y < bottom; y += 22) {
+          if (checks) s.rect(Rect.fromLTWH(m, y - 10, 9, 9), 0.8, strong);
+          s.line(Offset(m + (checks ? 16 : 0), y), Offset(w - m, y), 0.6, line);
+        }
+        if (two) s.line(Offset(w / 2, top + 24), Offset(w / 2, bottom - 6), 0.6, line);
+      }
+      box('Neue Wörter', 'parole nuove · Deutsch | Italiano', 116, 330, two: true);
+      box('Grammatik', 'regola del giorno', 340, 490);
+      box('Sätze', 'frasi utili da ricordare', 500, 620);
+      box('Fragen', 'domande per l\'insegnante', 630, 710);
+      box('Hausaufgaben', 'compiti', 720, h - m + 4, checks: true);
+      return;
+
+    case PageTemplate.deVocab:
+      header('Vokabeln', null);
+      const der = 0xFF2B5FD9, die = 0xFFD0393B, das = 0xFF1F8A4C;
+      var lx = m;
+      for (final a in [('der', der), ('die', die), ('das', das)]) {
+        s.circle(Offset(lx + 4, 62), 4, a.$2);
+        s.text(a.$1, Offset(lx + 12, 55), 10, a.$2, bold: true);
+        lx += 46;
+      }
+      s.text('scrivi l\'articolo col suo colore · ok = la so', Offset(lx + 6, 56), 9, soft);
+      final cols = [m, m + 38, m + 168, m + 238, m + 348, w - m - 22, w - m];
+      final names = ['Art.', 'Wort', 'Plural', 'Italiano', 'Beispiel', 'ok'];
+      for (var i = 0; i < names.length; i++) {
+        s.text(names[i], Offset(cols[i] + 4, 86), 9, soft, bold: true);
+      }
+      for (var y = 104.0; y < h - m; y += 24) {
+        s.line(Offset(m, y), Offset(w - m, y), 0.6, line);
+      }
+      for (final x in cols) {
+        s.line(Offset(x, 82), Offset(x, h - m), 0.5, line);
+      }
+      return;
+
+    case PageTemplate.deVerb:
+      header('Verb', 'Scheda verbo');
+      s.text('Infinitiv', const Offset(m, 88), 10, soft, bold: true);
+      s.line(const Offset(m + 52, 104), Offset(w / 2 - 12, 104), 0.8, strong);
+      s.text('Italiano', Offset(w / 2, 88), 10, soft, bold: true);
+      s.line(Offset(w / 2 + 50, 104), Offset(w - m, 104), 0.6, line);
+      var fx = m;
+      for (final f in ['trennbar', 'unregelmäßig', 'haben', 'sein', '+ Akk', '+ Dat', 'riflessivo']) {
+        s.rect(Rect.fromLTWH(fx, 118, 9, 9), 0.8, strong);
+        s.text(f, Offset(fx + 13, 116), 9, ink);
+        fx += 22 + f.length * 5.6;
+      }
+      const pers = ['ich', 'du', 'er / sie / es', 'wir', 'ihr', 'sie / Sie'];
+      final c1 = m + 86, c2 = m + 86 + (w - 2 * m - 86) / 2;
+      s.text('Präsens', Offset(c1 + 6, 146), 10, ink, bold: true);
+      s.text('Präteritum', Offset(c2 + 6, 146), 10, ink, bold: true);
+      for (var i = 0; i < pers.length; i++) {
+        final y = 164.0 + i * 26;
+        s.text(pers[i], Offset(m + 4, y + 6), 10, soft);
+        s.line(Offset(m, y + 24), Offset(w - m, y + 24), 0.6, line);
+      }
+      s.rect(Rect.fromLTWH(m, 160, w - 2 * m, 26.0 * pers.length + 4), 0.8, strong);
+      s.line(Offset(c1, 160), Offset(c1, 164.0 + 26 * pers.length), 0.6, line);
+      s.line(Offset(c2, 160), Offset(c2, 164.0 + 26 * pers.length), 0.6, line);
+      var y0 = 164.0 + 26 * pers.length + 22;
+      for (final r in [('Perfekt', 'ich habe / bin + Partizip II'), ('Imperativ', 'du · ihr · Sie')]) {
+        s.text(r.$1, Offset(m, y0), 10, ink, bold: true);
+        s.text(r.$2, Offset(m + 70, y0 + 1), 8, soft);
+        s.line(Offset(m, y0 + 30), Offset(w - m, y0 + 30), 0.6, line);
+        y0 += 46;
+      }
+      s.rect(Rect.fromLTWH(m, y0, w - 2 * m, 20), 0, strong, fill: tint);
+      s.text('Beispielsätze', Offset(m + 6, y0 + 4), 10, ink, bold: true);
+      s.text('frasi d\'esempio', Offset(m + 92, y0 + 5), 8, soft);
+      ruled(y0 + 44, h - m, 24, left: m, right: w - m);
+      return;
+
+    case PageTemplate.deCases:
+      header('Kasus', 'Casi e declinazioni');
+      const kas = [
+        ('Nominativ', 'Wer? Was?'),
+        ('Akkusativ', 'Wen? Was?'),
+        ('Dativ', 'Wem?'),
+        ('Genitiv', 'Wessen?'),
+      ];
+      final gen = [('maskulin', 0xFF2B5FD9), ('feminin', 0xFFD0393B), ('neutrum', 0xFF1F8A4C), ('Plural', ink)];
+      void table(String title, double top) {
+        s.text(title, Offset(m, top), 11, ink, bold: true);
+        final cw = (w - 2 * m - 96) / 4;
+        final t0 = top + 20;
+        for (var j = 0; j < 4; j++) {
+          s.rect(Rect.fromLTWH(m + 96 + j * cw, t0, cw, 20), 0, strong, fill: tint);
+          s.text(gen[j].$1, Offset(m + 100 + j * cw, t0 + 4), 9, gen[j].$2, bold: true);
+        }
+        for (var i = 0; i < 4; i++) {
+          final y = t0 + 20 + i * 34;
+          s.text(kas[i].$1, Offset(m + 4, y + 6), 10, ink, bold: true);
+          s.text(kas[i].$2, Offset(m + 4, y + 19), 7.5, soft);
+          s.line(Offset(m, y + 34), Offset(w - m, y + 34), 0.6, line);
+        }
+        s.rect(Rect.fromLTWH(m, t0, w - 2 * m, 20 + 4 * 34), 0.8, strong);
+        for (var j = 0; j <= 4; j++) {
+          s.line(Offset(m + 96 + j * cw, t0), Offset(m + 96 + j * cw, t0 + 20 + 4 * 34), 0.6, line);
+        }
+      }
+      table('Artikel / Pronomen', 92);
+      table('Adjektiv / Beispiel', 290);
+      s.rect(Rect.fromLTWH(m, 490, w - 2 * m, 20), 0, strong, fill: tint);
+      s.text('Präpositionen', Offset(m + 6, 494), 10, ink, bold: true);
+      final pw = (w - 2 * m) / 3;
+      for (final (i, p) in [('+ Akkusativ', 0), ('+ Dativ', 1), ('Wechsel (Akk/Dat)', 2)].indexed) {
+        s.text(p.$1, Offset(m + p.$2 * pw + 4, 518), 9, soft, bold: true);
+        if (i > 0) s.line(Offset(m + i * pw, 514), Offset(m + i * pw, h - m), 0.6, line);
+      }
+      ruled(556, h - m, 22, left: m, right: w - m);
+      return;
+
+    case PageTemplate.deWriting:
+      header('Schreiben', 'Scrivi a sinistra · correzioni a destra');
+      s.rect(Rect.fromLTWH(m, 86, w - 2 * m, 46), 0.8, strong, fill: tint);
+      s.text('Aufgabe', Offset(m + 6, 90), 10, ink, bold: true);
+      final split = w - m - 150;
+      s.text('Korrektur', Offset(split + 8, 142), 9, margin, bold: true);
+      final fehlerTop = h - 190;
+      for (var y = 168.0; y < fehlerTop - 10; y += 26) {
+        s.line(Offset(m, y), Offset(w - m, y), 0.6, line);
+      }
+      s.line(Offset(split, 140), Offset(split, fehlerTop - 14), 0.8, margin);
+      s.rect(Rect.fromLTWH(m, fehlerTop, w - 2 * m, 20), 0, strong, fill: tint);
+      s.text('Meine Fehler', Offset(m + 6, fehlerTop + 4), 10, ink, bold: true);
+      final fc = [m, m + (w - 2 * m) * 0.33, m + (w - 2 * m) * 0.66, w - m];
+      final fn = ['Falsch', 'Richtig', 'Regel'];
+      for (var i = 0; i < 3; i++) {
+        s.text(fn[i], Offset(fc[i] + 4, fehlerTop + 26), 9, soft, bold: true);
+      }
+      for (var y = fehlerTop + 62; y < h - m; y += 24) {
+        s.line(Offset(m, y), Offset(w - m, y), 0.6, line);
+      }
+      for (final x in fc.sublist(1, 3)) {
+        s.line(Offset(x, fehlerTop + 22), Offset(x, h - m), 0.5, line);
+      }
+      return;
+
+    case PageTemplate.deDialog:
+      header('Dialog', 'Dialogo: situazione, ruoli e frasi');
+      s.text('Situation', const Offset(m, 88), 10, soft, bold: true);
+      s.line(const Offset(m + 58, 100), Offset(w - m, 100), 0.6, line);
+      s.text('A', const Offset(m, 112), 10, soft, bold: true);
+      s.line(const Offset(m + 16, 124), Offset(w / 2 - 12, 124), 0.6, line);
+      s.text('B', Offset(w / 2, 112), 10, soft, bold: true);
+      s.line(Offset(w / 2 + 16, 124), Offset(w - m, 124), 0.6, line);
+      var i = 0;
+      for (var y = 150.0; y < h - 150; y += 52, i++) {
+        final a = i.isEven;
+        s.rect(Rect.fromLTWH(m, y, 22, 22), 0, strong, fill: tint);
+        s.text(a ? 'A' : 'B', Offset(m + 7, y + 4), 11, ink, bold: true);
+        s.line(Offset(m + 30, y + 20), Offset(w - m, y + 20), 0.6, line);
+        s.line(Offset(m + 30, y + 42), Offset(w - m, y + 42), 0.4, line);
+      }
+      s.rect(Rect.fromLTWH(m, h - 132, w - 2 * m, 20), 0, strong, fill: tint);
+      s.text('Redemittel', Offset(m + 6, h - 128), 10, ink, bold: true);
+      s.text('espressioni utili', Offset(m + 80, h - 127), 8, soft);
+      ruled(h - 88, h - m, 22, left: m, right: w - m);
+      return;
   }
 }

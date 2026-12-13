@@ -272,6 +272,34 @@ class Storage {
 
   /// Agenda completa di un anno: panoramica, poi per ogni mese il calendario
   /// e le sue settimane.
+  /// Quaderno per imparare il tedesco: le pagine tipiche, poi si aggiungono dal menu modelli.
+  Future<Notebook> createGerman({String folder = ''}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    PageModel pg(PageTemplate t) => PageModel(id: newId(), kind: 'blank', w: a4w, h: a4h, template: t);
+    final nb = Notebook(
+      id: newId(),
+      title: 'Deutsch',
+      created: now,
+      updated: now,
+      hasPdf: false,
+      folder: folder,
+      cover: 0xFFC8102E,
+      pages: [
+        pg(PageTemplate.deLesson),
+        pg(PageTemplate.deVocab),
+        pg(PageTemplate.deVocab),
+        pg(PageTemplate.deVerb),
+        pg(PageTemplate.deVerb),
+        pg(PageTemplate.deCases),
+        pg(PageTemplate.deWriting),
+        pg(PageTemplate.deDialog),
+      ],
+    );
+    await (await dirOf(nb.id)).create(recursive: true);
+    await save(nb);
+    return nb;
+  }
+
   Future<Notebook> createAgenda(int year, {String folder = '', int cover = 0xFFB5462F}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     PageModel pg(PageTemplate t, DateTime d) => PageModel(
