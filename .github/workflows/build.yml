@@ -120,10 +120,6 @@ jobs:
       - name: Rinomina
         run: cp build/app/outputs/flutter-apk/app-release.apk Folio-${{ github.run_number }}.apk
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Folio-${{ github.run_number }}
-          path: Folio-${{ github.run_number }}.apk
 
       - name: Pubblica la versione
         uses: softprops/action-gh-release@v2
@@ -190,10 +186,6 @@ jobs:
           iscc ci\installer.iss
           Move-Item Folio-Setup.exe Folio-Setup-${{ github.run_number }}.exe
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Folio-Windows-${{ github.run_number }}
-          path: Folio-Windows-${{ github.run_number }}.zip
 
       - name: Pubblica la versione
         uses: softprops/action-gh-release@v2
