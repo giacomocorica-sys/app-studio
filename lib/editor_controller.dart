@@ -60,8 +60,6 @@ class EditorController extends ChangeNotifier {
 
   /// Clic del tasto della S Pen vicino allo schermo: 'undo', 'next', 'toggle', 'none'.
   String penButtonHover = 'undo';
-  /// Gomma tenendo premuto il tasto della S Pen: 'stroke' linea intera, 'partial' solo dove passi, 'same' come la gomma.
-  String penButtonEraser = 'stroke';
 
   /// Testo: ogni tocco crea una casella di spunta con la riga accanto.
   bool checkMode = false;
@@ -147,7 +145,6 @@ class EditorController extends ChangeNotifier {
       penGestures = s['gestures'] as bool? ?? true;
       paperTexture = s['paperTex'] as bool? ?? false;
       penButtonHover = s['penBtn'] as String? ?? 'undo';
-      penButtonEraser = s['penBtnErase'] as String? ?? 'stroke';
       darkPages = s['darkPages'] as bool? ?? false;
       paperHaptics = s['paperHap'] as bool? ?? false;
       paperSound = s['paperSnd'] as bool? ?? false;
@@ -197,7 +194,6 @@ class EditorController extends ChangeNotifier {
         'gestures': penGestures,
         'paperTex': paperTexture,
         'penBtn': penButtonHover,
-        'penBtnErase': penButtonEraser,
         'darkPages': darkPages,
         'paperHap': paperHaptics,
         'paperSnd': paperSound,

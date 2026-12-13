@@ -2391,28 +2391,7 @@ class _EditorScreenState extends State<EditorScreen> {
             children: [
               const ListTile(
                 title: Text('Tasto della S Pen'),
-                subtitle: Text('Tenendolo premuto mentre tocchi lo schermo, la penna diventa una gomma che cancella:'),
-              ),
-              for (final e in const {
-                'stroke': ('Tutta la linea', 'Tocchi un tratto e sparisce intero'),
-                'partial': ('Solo dove passi', 'Cancella solo la parte sotto la gomma'),
-                'same': ('Come la gomma della barra', 'Usa la stessa scelta dello strumento gomma'),
-              }.entries)
-                RadioListTile<String>(
-                  value: e.key,
-                  groupValue: ctl.penButtonEraser,
-                  title: Text(e.value.$1),
-                  subtitle: Text(e.value.$2),
-                  onChanged: (v) {
-                    ctl.penButtonEraser = v!;
-                    ctl.settingsChanged();
-                    setS(() {});
-                  },
-                ),
-              const Divider(),
-              const ListTile(
-                dense: true,
-                title: Text('Con un clic vicino allo schermo, senza toccarlo:'),
+                subtitle: Text('Tenendolo premuto mentre scrivi cancelli. Con un clic vicino allo schermo, senza toccarlo:'),
               ),
               for (final e in opts.entries)
                 RadioListTile<String>(
