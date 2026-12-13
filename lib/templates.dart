@@ -47,6 +47,7 @@ class CanvasSink implements TplSink {
       text: TextSpan(
         text: s,
         style: TextStyle(
+            fontFamily: 'Jakarta', // carattere incluso nell'app: si vede anche offline
             fontSize: size,
             color: Color(color),
             fontWeight: bold ? FontWeight.w600 : FontWeight.w400),
