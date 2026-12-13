@@ -198,6 +198,9 @@ class _PageCanvasState extends State<PageCanvas> {
 
   void _onStart(PointerDownEvent e) {
     final pos = _pagePos(e.localPosition);
+    // gomma col tasto della S Pen (o col retro della penna): può avere un modo suo
+    _buttonErase = e.kind == PointerDeviceKind.invertedStylus ||
+        (e.kind == PointerDeviceKind.stylus && (e.buttons & (kPrimaryStylusButton | kSecondaryStylusButton)) != 0);
     if (_wantsEraser(e)) {
       _mode = _Mode.erase;
       _eraseBefore = List<Stroke>.from(page.strokes);
@@ -823,8 +826,23 @@ class _PageCanvasState extends State<PageCanvas> {
     if (changed) ctl.previewStrokes(page, strokes);
   }
 
+  bool _buttonErase = false;
+
+  EraserMode get _eraseMode {
+    if (_buttonErase) {
+      switch (ctl.penButtonEraser) {
+        case 'stroke':
+          return EraserMode.stroke;
+        case 'partial':
+          return EraserMode.partial;
+      }
+    }
+    return ctl.eraserMode;
+  }
+
   List<Stroke> _eraseOnce(List<Stroke> strokes, Offset p, double r) {
     List<Stroke>? out;
+    final mode = _eraseMode;
     for (var i = 0; i < strokes.length; i++) {
       final s = strokes[i];
       final skip = ctl.eraserHighlighterOnly && s.type != PenType.highlighter;
@@ -832,7 +850,7 @@ class _PageCanvasState extends State<PageCanvas> {
         out?.add(s);
         continue;
       }
-      if (ctl.eraserMode == EraserMode.stroke) {
+      if (mode == EraserMode.stroke) {
         if (_hits(s, p, r)) {
           out ??= strokes.sublist(0, i);
           continue;
