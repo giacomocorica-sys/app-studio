@@ -134,6 +134,14 @@ class SyncService extends ChangeNotifier {
         }
       } else {
         final acc = await _google.signInSilently();
+        if (acc != null && FirebaseAuth.instance.currentUser == null) {
+          // Google ricorda l'account ma Firebase no: rientro da solo con un token nuovo
+          try {
+            await _firebaseFromGoogle(acc);
+          } catch (e) {
+            debugPrint('Rientro automatico non riuscito: $e');
+          }
+        }
         if (acc != null && FirebaseAuth.instance.currentUser != null) {
           await _start(acc);
         } else {
@@ -192,10 +200,7 @@ class SyncService extends ChangeNotifier {
         status = 'Accesso annullato';
         return;
       }
-      final auth = await acc.authentication;
-      await FirebaseAuth.instance.signInWithCredential(
-        GoogleAuthProvider.credential(idToken: auth.idToken, accessToken: auth.accessToken),
-      );
+      await _firebaseFromGoogle(acc);
       await _start(acc);
       await syncAll();
     } catch (e) {
@@ -325,6 +330,25 @@ class SyncService extends ChangeNotifier {
     return gauth.authenticatedClient(
         http.Client(),
         gauth.AccessCredentials(gauth.AccessToken('Bearer', '${w['t']}', exp.toUtc()), null, [drive.DriveApi.driveFileScope]));
+  }
+
+  /// Accede a Firebase con l'account Google. Android tiene in memoria il token
+  /// Google anche per ore: se Firebase lo rifiuta come scaduto, lo butto e ne chiedo uno nuovo.
+  Future<void> _firebaseFromGoogle(GoogleSignInAccount acc) async {
+    Future<void> go() async {
+      final auth = await acc.authentication;
+      await FirebaseAuth.instance.signInWithCredential(
+        GoogleAuthProvider.credential(idToken: auth.idToken, accessToken: auth.accessToken),
+      );
+    }
+
+    try {
+      await go();
+    } on FirebaseAuthException catch (e) {
+      if (e.code != 'invalid-credential' && e.code != 'user-token-expired') rethrow;
+      await acc.clearAuthCache();
+      await go();
+    }
   }
 
   Future<void> _start(GoogleSignInAccount acc) async {
