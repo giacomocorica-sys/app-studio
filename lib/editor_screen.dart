@@ -573,6 +573,104 @@ class _EditorScreenState extends State<EditorScreen> {
     _snack('Copiati ${newStrokes.length + newItems.length} elementi nella pagina ${ctl.notebook.pages.indexOf(page) + 1}');
   }
 
+  // ---------------------------------------------------------------------------
+  // Trascina in su in fondo all'ultima pagina e tieni 1 secondo: nuova pagina.
+
+  int? _pullPointer;
+  double _pullStartY = 0;
+  double _pullTotal = 0;
+  bool _pullArmed = false;
+  Timer? _pullTimer;
+
+  bool _atBottom(double total) {
+    final m = _tc.value;
+    final scale = m.getMaxScaleOnAxis();
+    final ty = m.getTranslation().y;
+    final minTy = -(total * scale - _vh);
+    return total * scale <= _vh + 1 || ty <= minTy + 24;
+  }
+
+  final Set<int> _pullTouches = {};
+
+  void _pullDown(PointerDownEvent e, double total) {
+    if (_pageMode || _present || widget.restricted || e.kind != PointerDeviceKind.touch) return;
+    _pullTouches.add(e.pointer);
+    // col dito che scrive si scorre con due dita; altrimenti con un dito
+    final need = (_ctl?.fingerDraw ?? false) ? 2 : 1;
+    if (_pullTouches.length == need) {
+      _pullPointer = e.pointer;
+      _pullStartY = e.position.dy;
+      _pullTotal = total;
+    } else {
+      _pullPointer = null; // più dita = zoom
+      _pullDisarm();
+    }
+  }
+
+  void _pullMove(PointerMoveEvent e, double total) {
+    if (e.pointer != _pullPointer) return;
+    final ctl = _ctl;
+    if (ctl == null || !_atBottom(total)) {
+      _pullStartY = e.position.dy;
+      _pullDisarm();
+      return;
+    }
+    final up = _pullStartY - e.position.dy; // dito verso l'alto = scorro in basso
+    if (up > 70 && !_pullArmed) {
+      setState(() => _pullArmed = true);
+      HapticFeedback.selectionClick();
+      _pullTimer = Timer(const Duration(seconds: 1), _pullFire);
+    } else if (up < 40 && _pullArmed) {
+      _pullDisarm();
+    }
+  }
+
+  void _pullEnd(int pointer) {
+    _pullTouches.remove(pointer);
+    _pullPointer = null;
+    _pullDisarm();
+  }
+
+  void _pullDisarm() {
+    _pullTimer?.cancel();
+    _pullTimer = null;
+    if (_pullArmed && mounted) setState(() => _pullArmed = false);
+  }
+
+  void _pullFire() {
+    final ctl = _ctl;
+    _pullTimer = null;
+    if (ctl == null || !mounted) return;
+    final last = ctl.notebook.pages.length - 1;
+    ctl.insertBlankPage(last);
+    HapticFeedback.mediumImpact();
+    setState(() => _pullArmed = false);
+    _pullPointer = null;
+    final oldTotal = _pullTotal;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tops.length > last + 1) _goToPage(last + 1);
+    });
+    _snack(oldTotal > 0 ? 'Pagina ${last + 2} aggiunta' : 'Pagina aggiunta');
+  }
+
+  Widget _pullIndicator() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(color: const Color(0xEE1B2A4A), borderRadius: BorderRadius.circular(22)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(seconds: 1),
+              builder: (_, v, __) => CircularProgressIndicator(value: v, strokeWidth: 2.5, color: const Color(0xFFD4B47E)),
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Text('Tieni premuto: nuova pagina', style: TextStyle(color: Colors.white, fontSize: 13)),
+        ]),
+      );
+
   Widget _viewer(EditorController ctl) {
     final pages = _pagesOf(ctl);
     final isBoard = pages.any((p) => p.kind == 'board');
@@ -603,7 +701,12 @@ class _EditorScreenState extends State<EditorScreen> {
       _heights = heights;
       return Stack(
         children: [
-          _darkWrap(ctl, InteractiveViewer(
+          _darkWrap(ctl, Listener(
+            onPointerDown: (e) => _pullDown(e, total),
+            onPointerMove: (e) => _pullMove(e, total),
+            onPointerUp: (e) => _pullEnd(e.pointer),
+            onPointerCancel: (e) => _pullEnd(e.pointer),
+            child: InteractiveViewer(
             key: _viewerKey,
             transformationController: _tc,
             constrained: false,
@@ -634,7 +737,14 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
           ),
-          ),
+          )),
+          if (_pullArmed)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 64,
+              child: IgnorePointer(child: Center(child: _pullIndicator())),
+            ),
           if (widget.inSplit)
             Positioned.fill(
               child: DragTarget<InkPayload>(
