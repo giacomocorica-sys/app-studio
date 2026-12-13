@@ -3256,7 +3256,7 @@ class _Toolbar extends StatelessWidget {
     String hint() {
       switch (ctl.tool) {
         case Tool.eraser:
-          return ctl.eraserMode == EraserMode.stroke ? 'Gomma: tratto intero' : 'Gomma: parziale';
+          return ctl.eraserMode == EraserMode.stroke ? 'Gomma: tutta la linea' : 'Gomma: solo dove passi';
         case Tool.lasso:
           return 'Cerchia per selezionare';
         case Tool.text:

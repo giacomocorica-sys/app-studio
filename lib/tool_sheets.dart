@@ -397,11 +397,11 @@ Future<void> showEraserSheet(
                   segments: const [
                     ButtonSegment(
                         value: EraserMode.stroke,
-                        label: Text('Tratto intero'),
+                        label: Text('Tutta la linea'),
                         icon: Icon(Icons.gesture)),
                     ButtonSegment(
                         value: EraserMode.partial,
-                        label: Text('Parziale'),
+                        label: Text('Solo dove passi'),
                         icon: Icon(Icons.auto_fix_normal)),
                   ],
                   selected: {ctl.eraserMode},
@@ -434,7 +434,7 @@ Future<void> showEraserSheet(
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                    'Suggerimento: tieni premuto il tasto della S Pen per cancellare al volo.'),
+                    'Il tasto della S Pen usa queste stesse impostazioni: tienilo premuto mentre tocchi lo schermo per cancellare al volo.'),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.delete_sweep_outlined),
