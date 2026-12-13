@@ -48,6 +48,7 @@ class EditorController extends ChangeNotifier {
 
   Tool tool = Tool.pen;
   bool fingerDraw = kIsWeb; // su iPhone non c'è la S Pen: si scrive col dito
+  bool lockZoom = false; // grandezza del foglio bloccata: si scorre senza ingrandire
   bool highlighterStraight = false;
   bool shapeRecognition = true;
   bool highlighterSnap = true;
@@ -136,6 +137,7 @@ class EditorController extends ChangeNotifier {
         recentColors = (s['recent'] as List).map((e) => (e as num).toInt()).toList();
       }
       fingerDraw = s['fingerDraw'] as bool? ?? kIsWeb;
+      lockZoom = s['lockZoom'] == true;
       highlighterStraight = s['hlStraight'] as bool? ?? false;
       shapeRecognition = s['shapes'] as bool? ?? true;
       highlighterSnap = s['hlSnap'] as bool? ?? true;
@@ -184,6 +186,7 @@ class EditorController extends ChangeNotifier {
         'hlSlots': highlighterSlots.map((p) => p.toJson()).toList(),
         'recent': recentColors,
         'fingerDraw': fingerDraw,
+        'lockZoom': lockZoom,
         'hlStraight': highlighterStraight,
         'shapes': shapeRecognition,
         'hlSnap': highlighterSnap,

@@ -444,6 +444,11 @@ class _EditorScreenState extends State<EditorScreen> {
                 child: const Text('Forme automatiche'),
               ),
               CheckedPopupMenuItem(
+                value: 'lockZoom',
+                checked: ctl.lockZoom,
+                child: const Text('Blocca la grandezza del foglio'),
+              ),
+              CheckedPopupMenuItem(
                 value: 'finger',
                 checked: ctl.fingerDraw,
                 child: const Text('Scrivi anche con il dito'),
@@ -712,6 +717,7 @@ class _EditorScreenState extends State<EditorScreen> {
             constrained: false,
             minScale: isBoard ? 0.2 : 1,
             maxScale: isBoard ? 10 : 6,
+            scaleEnabled: !ctl.lockZoom,
             child: SizedBox(
               width: maxW,
               height: total,
@@ -738,6 +744,18 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           ),
           )),
+          if (ctl.lockZoom && !_present)
+            Positioned(
+              right: 12,
+              bottom: 8,
+              child: Tooltip(
+                message: 'Grandezza bloccata: tocca per sbloccare',
+                child: IconButton.filledTonal(
+                  icon: const Icon(Icons.lock_rounded, size: 18),
+                  onPressed: () => _menu('lockZoom'),
+                ),
+              ),
+            ),
           if (_pullArmed)
             Positioned(
               left: 0,
@@ -1059,6 +1077,14 @@ class _EditorScreenState extends State<EditorScreen> {
         _snack(ctl.shapeRecognition
             ? 'Forme automatiche attive: tieni ferma la penna a fine tratto'
             : 'Forme automatiche disattivate');
+        break;
+      case 'lockZoom':
+        ctl.lockZoom = !ctl.lockZoom;
+        ctl.settingsChanged();
+        setState(() {});
+        _snack(ctl.lockZoom
+            ? 'Grandezza bloccata: scorri senza ingrandire o rimpicciolire. Tocca il lucchetto per sbloccare.'
+            : 'Grandezza sbloccata: puoi di nuovo ingrandire con due dita');
         break;
       case 'finger':
         ctl.fingerDraw = !ctl.fingerDraw;
