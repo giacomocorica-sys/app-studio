@@ -290,4 +290,7 @@ public class Bridge {
     @JavascriptInterface public void listen(String lang, String id) { a.nat.listen(lang, id); }
     @JavascriptInterface public void ocrPhoto(String src, String id) { a.nat.ocrPhoto(src, id); }
     @JavascriptInterface public String inboxTake() { return WordReceiver.take(a); }
+    // ---------- compiti di Nikolina ----------
+    @JavascriptInterface public void nkConfig(String url, String key) { NkWatch.configure(a, url, key); }
+    @JavascriptInterface public void nkCheck() { NkWatch.checkAsync(a); }
 }

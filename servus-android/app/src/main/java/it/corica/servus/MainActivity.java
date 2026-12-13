@@ -132,6 +132,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         web.loadUrl(START);
 
         try { Notif.channel(this); Notif.schedule(this); } catch (Exception ignored) { }
+        try { NkWatch.schedule(this); } catch (Exception ignored) { }
         createTts();
         checkUpdate();
         web.postDelayed(() -> updater.check(true), 4000);
