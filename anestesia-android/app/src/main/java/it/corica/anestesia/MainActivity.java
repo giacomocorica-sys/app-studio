@@ -693,6 +693,25 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Apre solo alcune pagine di un PDF salvato (spec: "a-b|titolo;c-d|titolo", pagine da 1). */
+        @JavascriptInterface
+        public void openPages(String file, String spec, String title) {
+            runOnUiThread(() -> {
+                File f = new File(new File(getFilesDir(), "pdf"), new File(file).getName());
+                if (!f.exists()) { toast("PDF non trovato: allegalo di nuovo"); return; }
+                startActivity(new Intent(MainActivity.this, PagesActivity.class).putExtra("file", file).putExtra("spec", spec).putExtra("title", title));
+            });
+        }
+
+        /** Numero di pagine di un PDF salvato (0 se non leggibile): serve a riconoscere il libro. */
+        @JavascriptInterface
+        public int pdfPageCount(String file) {
+            try (android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(new File(new File(getFilesDir(), "pdf"), new File(file).getName()), android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                 android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(fd)) {
+                return r.getPageCount();
+            } catch (Exception e) { return 0; }
+        }
+
         @JavascriptInterface
         public void deletePdf(String file) { new File(new File(getFilesDir(), "pdf"), new File(file).getName()).delete(); }
 
