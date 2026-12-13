@@ -2391,7 +2391,7 @@ class _EditorScreenState extends State<EditorScreen> {
             children: [
               const ListTile(
                 title: Text('Tasto della S Pen'),
-                subtitle: Text('Tenendolo premuto mentre scrivi cancelli. Con un clic vicino allo schermo, senza toccarlo:'),
+                subtitle: Text('Tenendolo premuto mentre scrivi cancelli, come imposti nello strumento Gomma. Con un clic vicino allo schermo, senza toccarlo:'),
               ),
               for (final e in opts.entries)
                 RadioListTile<String>(
