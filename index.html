@@ -234,9 +234,6 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 <h2>Aspetto</h2>
 <div class="thm" id="thm"><button data-thm="auto">Automatico</button><button data-thm="light">Giorno</button><button data-thm="dark">Notte</button></div>
 <p class="note" style="margin-bottom:16px">Automatico segue l'impostazione del telefono.</p>
-<h2>Lingua · Language · Sprache</h2>
-<div class="thm" id="lngB" data-notr><button data-lng="auto">Automatico · Auto</button><button data-lng="it">Italiano</button><button data-lng="en">English</button><button data-lng="de">Deutsch</button></div>
-<p class="note" style="margin-bottom:16px">Traduce tutta l'app, la voce e le risposte dell'AI. Automatico usa la lingua del telefono (italiano se non è inglese o tedesco).</p>
 <h2>I tuoi protocolli</h2>
 <p class="note">Modifica dosi, concentrazioni e peso di riferimento: le modifiche restano salvate su questo telefono. TBW reale · IBW ideale (Devine) · LBW massa magra (Janmahasatian) · ABW = IBW + 0,4 × (TBW − IBW).</p>
 <div class="rg" id="pm" style="margin:0 0 12px"></div>
@@ -293,6 +290,9 @@ body.emg main{zoom:1.25}
 </style>
 
 <section class="pg" id="ce">
+<h2>Lingua · Language · Sprache</h2>
+<div class="thm" id="lngB" data-notr><button data-lng="auto">Automatico · Auto</button><button data-lng="it">Italiano</button><button data-lng="en">English</button><button data-lng="de">Deutsch</button></div>
+<p class="note" style="margin-bottom:16px">Traduce tutta l'app, la voce e le risposte dell'AI. Automatico usa la lingua del telefono (italiano se non è inglese o tedesco).</p>
 <h2>Cerca in tutta l'app</h2>
 <div style="display:flex;gap:8px"><input id="sq" type="search" placeholder="Farmaco, strumento, linea guida, crisi…" aria-label="Cerca in tutta l'app"><button class="bt" id="vS" hidden>Detta</button></div>
 <div id="favs" style="margin-top:12px"></div>
@@ -1889,7 +1889,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='14 dicembre 2026 · 1';
+const PAGE='15 dicembre 2026 · 1';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
