@@ -402,7 +402,7 @@ class _EditorScreenState extends State<EditorScreen> {
               if (!widget.inSplit)
                 const PopupMenuItem(value: 'split', child: Text('Affianca un altro quaderno…')),
               const PopupMenuDivider(),
-              const PopupMenuItem(value: 'tidy', child: Text('Riordina la pagina con l\'AI')),
+              const PopupMenuItem(value: 'tidy', child: Text('Riordina con l\'AI…')),
               const PopupMenuItem(value: 'translate', child: Text('Traduci la pagina…')),
               const PopupMenuItem(value: 'parallel', child: Text('Traduzione affiancata del documento')),
               const PopupMenuItem(value: 'pico', child: Text('Scheda dell\'articolo (PICO)')),
@@ -961,7 +961,7 @@ class _EditorScreenState extends State<EditorScreen> {
             mode: LaunchMode.externalApplication);
         break;
       case 'tidy':
-        await _tidyPage();
+        await _tidyChoose();
         break;
       case 'paper':
         await _paperSheet();
@@ -1613,7 +1613,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   /// Aggiunge una o più pagine con il testo, dopo quella corrente.
-  void _insertTextPages(String text, {String heading = ''}) {
+  void _insertTextPages(String text, {String heading = '', bool atEnd = false}) {
     final ctl = _ctl!;
     const margin = 56.0, fs = 12.0;
     final w = Storage.a4w - 2 * margin, maxH = Storage.a4h - 64 - margin;
@@ -1633,7 +1633,8 @@ class _EditorScreenState extends State<EditorScreen> {
       cur.add(p);
     }
     if (cur.isNotEmpty) chunks.add(cur.join('\n'));
-    var at = _current.clamp(0, ctl.notebook.pages.length - 1);
+    var at = atEnd ? ctl.notebook.pages.length - 1 : _current.clamp(0, ctl.notebook.pages.length - 1);
+    final first = at + 1;
     for (final c in chunks) {
       ctl.insertBlankPage(at, template: PageTemplate.plain, paper: 0xFFFFFFFF);
       at++;
@@ -1645,6 +1646,126 @@ class _EditorScreenState extends State<EditorScreen> {
               h: measure([c]) + 4, text: c, fontSize: fs, color: 0xFF111111));
     }
     _snack(chunks.length == 1 ? 'Pagina aggiunta' : '${chunks.length} pagine aggiunte');
+    if (atEnd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tops.length > first) _goToPage(first);
+      });
+    }
+  }
+
+  /// Riordina con l'AI: solo la pagina aperta o tutto il quaderno.
+  Future<void> _tidyChoose() async {
+    final n = _ctl!.notebook.pages.length;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(
+            title: Text('Riordina con l\'AI'),
+            subtitle: Text('Trasforma gli appunti in testo ordinato: titoli, sezioni, elenchi e parole chiave.'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.description_outlined),
+            title: const Text('Solo questa pagina'),
+            subtitle: Text('Pagina ${_current + 1}'),
+            onTap: () => Navigator.pop(ctx, 'page'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.menu_book_outlined),
+            title: const Text('Tutto il quaderno'),
+            subtitle: Text('$n pagine, unite in appunti unici ordinati per argomento'),
+            onTap: () => Navigator.pop(ctx, 'all'),
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (choice == 'page') await _tidyPage();
+    if (choice == 'all') await _tidyNotebook();
+  }
+
+  Future<void> _tidyNotebook() async {
+    final ctl = _ctl!;
+    await ctl.saveNow();
+    const maxPages = 80;
+    // pagine scritte; quelle di un PDF senza annotazioni solo se il quaderno è corto (non un libro intero)
+    final all = ctl.notebook.pages;
+    final pages = all
+        .where((p) => p.strokes.isNotEmpty || p.items.isNotEmpty || (p.kind == 'pdf' && all.length <= maxPages))
+        .toList();
+    if (pages.isEmpty) {
+      _snack('Il quaderno è vuoto: non c\'è niente da riordinare');
+      return;
+    }
+    final todo = pages.take(maxPages).toList();
+    final label = ValueNotifier<String>('Leggo le pagine…');
+    var cancel = false;
+    final nav = Navigator.of(context, rootNavigator: true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 16),
+          Expanded(child: ValueListenableBuilder<String>(valueListenable: label, builder: (_, v, __) => Text(v))),
+        ]),
+        actions: [TextButton(onPressed: () => cancel = true, child: const Text('Annulla'))],
+      ),
+    );
+    String? out;
+    try {
+      final parts = <String>[];
+      for (var i = 0; i < todo.length && !cancel; i++) {
+        label.value = 'Leggo la pagina ${i + 1} di ${todo.length}…';
+        final idx = ctl.notebook.pages.indexOf(todo[i]) + 1;
+        String t = '';
+        try {
+          t = (await _pageText(todo[i])).trim();
+        } catch (e) {
+          debugPrint('Pagina $idx non letta: $e');
+        }
+        if (t.isNotEmpty) parts.add('[Pagina $idx]\n$t');
+      }
+      if (!cancel && parts.isNotEmpty) {
+        label.value = 'Riordino tutto il quaderno…';
+        out = await AiQuick.ask(
+          'Riorganizzi appunti presi a mano in appunti ordinati, senza inventare nulla.',
+          'Ecco il testo di tutte le pagine del quaderno "${ctl.notebook.title}", in ordine. '
+              'Riorganizzalo in un unico insieme di appunti chiari nella stessa lingua: raggruppa per argomento '
+              'anche ciò che è sparso su pagine diverse, togli le ripetizioni, titolo generale con "# ", '
+              'sezioni con "## ", sottosezioni con "### ", elenchi puntati con "- ", termini chiave tra **asterischi**. '
+              'Correggi solo errori evidenti, non aggiungere informazioni. Rispondi solo con gli appunti.\n\n'
+              '${parts.join('\n\n')}',
+        );
+      }
+    } catch (e) {
+      debugPrint('Riordino del quaderno non riuscito: $e');
+      if (mounted) _snack('Riordino non riuscito: controlla la connessione e la chiave Gemini');
+    } finally {
+      nav.pop();
+    }
+    if (cancel) {
+      _snack('Riordino annullato');
+      return;
+    }
+    if (out == null || out.trim().isEmpty || !mounted) return;
+    if (pages.length > maxPages) _snack('Ho riordinato le prime $maxPages pagine scritte su ${pages.length}');
+    final res = await showTextResult(context,
+        title: 'Quaderno riordinato',
+        text: out,
+        note: '# titolo, ## sezione, - elenco, **grassetto**',
+        actions: {'page': 'Pagine in fondo al quaderno', 'word': 'Documento Word'});
+    if (res == null || !mounted) return;
+    if (res.$1 == 'page') {
+      _insertTextPages(SmartInk.markdownToPlain(res.$2), atEnd: true);
+    } else {
+      final nb = _ctl!.notebook;
+      final doc = await Storage.instance.createDoc(
+          '${nb.title} – appunti riordinati', SmartInk.markdownToQuill(res.$2), folder: nb.folder);
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DocScreen(notebookId: doc.id)));
+    }
   }
 
   Future<void> _tidyPage() async {
