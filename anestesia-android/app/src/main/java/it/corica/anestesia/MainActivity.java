@@ -177,10 +177,37 @@ public class MainActivity extends Activity {
         if (isOrologio(i)) WearPhone.show(this, true);
     }
 
-    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14, RQ_PDF = 15, RQ_IMG = 17;
+    private static final int RQ_VOICE = 11, RQ_SAVE = 12, RQ_OPEN = 13, RQ_AUTH = 14, RQ_PDF = 15, RQ_IMG = 17, RQ_PHOTO = 18;
+    private String photoKey = "";
+    private File photoFile;
     private String imgKey = "";
     private String pdfKey = "";
     private String pendingSave;
+
+    private String jpegB64(Uri u) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(u)) { android.graphics.BitmapFactory.decodeStream(in, null, o); }
+            int s = 1, mx = Math.max(o.outWidth, o.outHeight);
+            while (mx / s > 2400) s *= 2;
+            o = new android.graphics.BitmapFactory.Options(); o.inSampleSize = s;
+            android.graphics.Bitmap bm;
+            try (InputStream in = getContentResolver().openInputStream(u)) { bm = android.graphics.BitmapFactory.decodeStream(in, null, o); }
+            if (bm == null) return null;
+            int rot = 0;
+            try (InputStream in = getContentResolver().openInputStream(u)) {
+                int or = new android.media.ExifInterface(in).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1);
+                rot = or == 6 ? 90 : or == 3 ? 180 : or == 8 ? 270 : 0;
+            } catch (Exception ignored) { }
+            float sc = Math.min(1f, 1800f / Math.max(bm.getWidth(), bm.getHeight()));
+            android.graphics.Matrix m = new android.graphics.Matrix(); m.postScale(sc, sc); if (rot != 0) m.postRotate(rot);
+            android.graphics.Bitmap b2 = android.graphics.Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), m, true);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            b2.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, bo);
+            return android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Throwable e) { return null; }
+    }
 
     private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
 
@@ -204,6 +231,19 @@ public class MainActivity extends Activity {
                 String t = new String(readAll(in), StandardCharsets.UTF_8);
                 js("window.onBackupLoaded&&onBackupLoaded(" + JSONObject.quote(t) + ")");
             } catch (Exception e) { toast("File non leggibile"); }
+        } else if (rq == RQ_PHOTO) {
+            final ArrayList<Uri> uris = new ArrayList<>();
+            if (res == RESULT_OK) {
+                if (data != null && data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+                else if (data != null && data.getData() != null) uris.add(data.getData());
+                else if (photoFile != null && photoFile.exists() && photoFile.length() > 0) uris.add(Uri.fromFile(photoFile));
+            }
+            final String key = photoKey;
+            new Thread(() -> {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (Uri u : uris) { String b = jpegB64(u); if (b != null) arr.put(b); }
+                js("window.onPhotoB64&&onPhotoB64(" + JSONObject.quote(key) + "," + arr + ")");
+            }).start();
         } else if (rq == RQ_IMG) {
             org.json.JSONArray out = new org.json.JSONArray();
             if (res == RESULT_OK && data != null) {
@@ -742,6 +782,25 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void fullscreen(boolean on) { runOnUiThread(() -> immersive(on)); }
+
+        /** Foto (fotocamera o galleria, anche più immagini) restituita in base64 JPEG ridimensionata: serve per leggere referti. */
+        @JavascriptInterface
+        public void photoB64(String key) {
+            photoKey = key == null ? "" : key;
+            runOnUiThread(() -> {
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                Intent chooser = Intent.createChooser(pick, "Foto del referto");
+                try {
+                    File dir = new File(getCacheDir(), "photos"); dir.mkdirs();
+                    photoFile = new File(dir, "p_" + System.currentTimeMillis() + ".jpg");
+                    Uri out = androidx.core.content.FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", photoFile);
+                    Intent cam = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, out)
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{cam});
+                } catch (Exception ignored) { photoFile = null; }
+                try { startActivityForResult(chooser, RQ_PHOTO); } catch (Exception e) { toast("Fotocamera non disponibile"); }
+            });
+        }
 
         @JavascriptInterface
         public void pickImg(String key) {
