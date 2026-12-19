@@ -979,9 +979,15 @@ class Checklist {
   ];
 
   /// Gli algoritmi d'emergenza arrivano anche a chi ha già le sue checklist.
-  static List<Checklist> _withEmergency(List<Checklist> l) {
+  /// Una volta sola: se poi le elimini non ritornano.
+  static Future<List<Checklist>> _withEmergency(List<Checklist> l) async {
+    final st = await Storage.instance.loadSettings();
+    if (st['emergencyAdded'] == true) return l;
     final have = l.map((c) => c.title).toSet();
-    return [...l, ...defaults.where((d) => d.title.startsWith('Emergenza –') && !have.contains(d.title))];
+    final out = [...l, ...defaults.where((d) => d.title.startsWith('Emergenza –') && !have.contains(d.title)).map((c) => Checklist(c.title, List.of(c.items)))];
+    await save(out);
+    await Storage.instance.saveSettings({'emergencyAdded': true});
+    return out;
   }
 
   static Future<List<Checklist>> load() async {
@@ -990,12 +996,12 @@ class Checklist {
       try {
         final d = await s.userMeta('checklist').get();
         final l = (d.data()?['l'] as List?)?.map((e) => Checklist.fromJson(e as Map)).toList();
-        if (l != null && l.isNotEmpty) return _withEmergency(l);
+        if (l != null && l.isNotEmpty) return await _withEmergency(l);
       } catch (_) {}
     }
     final st = await Storage.instance.loadSettings();
     final l = ((st['checklists'] as List?) ?? []).map((e) => Checklist.fromJson(e as Map)).toList();
-    return l.isEmpty ? defaults.map((c) => Checklist(c.title, List.of(c.items))).toList() : _withEmergency(l);
+    return l.isEmpty ? defaults.map((c) => Checklist(c.title, List.of(c.items))).toList() : await _withEmergency(l);
   }
 
   static Future<void> save(List<Checklist> l) async {
