@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -2359,7 +2360,8 @@ class PagePainter extends CustomPainter {
         final tp = TextPainter(
           text: TextSpan(
               text: it.text,
-              style: TextStyle(fontSize: it.fontSize, color: Color(it.color))),
+              // sul web (iPhone/Mac) uso il carattere incluso: si vede anche offline
+              style: TextStyle(fontSize: it.fontSize, color: Color(it.color), fontFamily: kIsWeb ? 'Jakarta' : null)),
           textDirection: TextDirection.ltr,
         )..layout(maxWidth: math.max(10, it.w));
         tp.paint(canvas, Offset(it.x, it.y));
