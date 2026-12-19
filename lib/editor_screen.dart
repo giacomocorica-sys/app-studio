@@ -2135,7 +2135,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 leading: const Icon(Icons.menu_book_outlined),
                 title: const Text('Collega a una lezione coLanguage'),
                 onTap: () => Navigator.pop(ctx, 'unit')),
-            if (!kIsWeb && Platform.isAndroid)
+            if (Platform.isAndroid)
               SwitchListTile(
                   secondary: const Icon(Icons.wb_sunny_outlined),
                   title: const Text('Parola del giorno alle 8:30'),

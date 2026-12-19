@@ -37,8 +37,7 @@ std::wstring Wide(const std::string& s) {
 class WavWriter {
  public:
   bool Open(const std::wstring& path) {
-    f_ = _wfopen(path.c_str(), L"wb");
-    if (!f_) return false;
+    if (_wfopen_s(&f_, path.c_str(), L"wb") != 0 || !f_) return false;
     uint8_t header[44] = {0};
     fwrite(header, 1, 44, f_);
     return true;

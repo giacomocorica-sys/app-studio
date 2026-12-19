@@ -161,6 +161,7 @@ jobs:
           grep -n "folio-present" windows/runner/main.cpp
           sed -i 's/"flutter_window.cpp"/"flutter_window.cpp"\n  "video_encoder.cpp"\n  "windows_ocr.cpp"\n  "present_window.cpp"\n  "loopback_recorder.cpp"/' windows/runner/CMakeLists.txt
           echo 'target_link_libraries(${BINARY_NAME} PRIVATE mfplat mfreadwrite mfuuid windowsapp ole32)' >> windows/runner/CMakeLists.txt
+          echo 'set_source_files_properties(loopback_recorder.cpp PROPERTIES COMPILE_FLAGS "/wd4996 /wd4244 /wd4267 /wd4100 /wd4189 /wd4305")' >> windows/runner/CMakeLists.txt
           echo 'set_source_files_properties(windows_ocr.cpp PROPERTIES COMPILE_FLAGS "/bigobj /permissive- /wd4100 /wd4458 /wd4189")' >> windows/runner/CMakeLists.txt
           sed -i 's|#include "flutter/generated_plugin_registrant.h"|#include "flutter/generated_plugin_registrant.h"\n#include "video_encoder.h"\n#include "windows_ocr.h"\n#include "loopback_recorder.h"|' windows/runner/flutter_window.cpp
           sed -i 's|RegisterPlugins(flutter_controller_->engine());|RegisterPlugins(flutter_controller_->engine());\n  RegisterVideoEncoder(flutter_controller_->engine()->messenger());\n  RegisterWindowsOcr(flutter_controller_->engine()->messenger());\n  RegisterLoopbackRecorder(flutter_controller_->engine()->messenger());|' windows/runner/flutter_window.cpp
