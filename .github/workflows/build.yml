@@ -129,6 +129,8 @@ jobs:
           files: Folio-${{ github.run_number }}.apk
 
   windows:
+    # Windows costa il doppio dei minuti: si compila solo quando lo chiedo (release)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
