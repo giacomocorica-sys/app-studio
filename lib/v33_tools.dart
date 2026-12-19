@@ -114,15 +114,19 @@ class GuidedReading extends StatefulWidget {
     await ctl.saveNow();
     if (!context.mounted) return;
     final lines = await withProgress(context, 'Preparo il testo…', () async {
-      debugPrint('GR: update');
       await SearchIndex.update(ctl.notebook, media);
-      debugPrint('GR: texts');
       final texts = await SearchIndex.texts(ctl.notebook.id);
-      debugPrint('GR: ${texts.length}');
       final out = <String>[];
       for (var i = fromPage; i < ctl.notebook.pages.length && out.length < 4000; i++) {
         final t = texts[ctl.notebook.pages[i].id] ?? '';
-        out.addAll(t.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty));
+        for (final l in t.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty)) {
+          // paragrafi lunghi (testo digitato, PDF): una frase alla volta
+          if (l.length <= 140) {
+            out.add(l);
+          } else {
+            out.addAll(l.split(RegExp(r'(?<=[.!?;:])\s+')).map((e) => e.trim()).where((e) => e.isNotEmpty));
+          }
+        }
       }
       return out;
     });

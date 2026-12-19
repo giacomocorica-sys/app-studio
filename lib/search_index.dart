@@ -61,17 +61,11 @@ class SearchIndex {
 
   /// Aggiorna l'indice del quaderno (solo le pagine cambiate).
   static Future<void> update(Notebook nb, MediaCache media) {
-    debugPrint('SI: update called, running=${_running.containsKey(nb.id)}');
-    return _running[nb.id] ??= _update(nb, media).whenComplete(() {
-      debugPrint('SI: wc');
-      _running.remove(nb.id);
-    });
+    return _running[nb.id] ??= _update(nb, media).whenComplete(() => _running.remove(nb.id));
   }
 
   static Future<void> _update(Notebook nb, MediaCache media) async {
-    debugPrint('SI: load');
     final idx = await load(nb.id);
-    debugPrint('SI: loaded');
     final dir = (await Storage.instance.dirOf(nb.id)).path;
     final docs = <String, sf.PdfDocument>{};
     ink.DigitalInkRecognizer? recognizer;
@@ -85,12 +79,10 @@ class SearchIndex {
       final model = st['geminiModel'] as String? ?? '';
       if (key.isNotEmpty && model.isNotEmpty) gemini = GeminiClient(key, model);
     }
-    debugPrint('SI: settings ok');
     var geminiCalls = 0;
     Map<String, List<dynamic>>? scan;
     try {
       for (final p in nb.pages) {
-        debugPrint('SI: page ${p.id}');
         final h = _hash(p);
         final old = idx[p.id] as Map?;
         if (old != null && old['h'] == h) continue;
@@ -165,19 +157,15 @@ class SearchIndex {
         changed = true;
       }
       idx.removeWhere((k, _) => !nb.pages.any((p) => p.id == k));
-      debugPrint('SI: write $changed');
       if (changed) await (await _file(nb.id)).writeAsString(jsonEncode(idx));
-      debugPrint('SI: written');
     } catch (e) {
       debugPrint('Indicizzazione interrotta: $e');
     } finally {
       for (final d in docs.values) {
         d.dispose();
       }
-      debugPrint('SI: finally');
       recognizer?.close();
       ocr?.close();
-      debugPrint('SI: end');
     }
   }
 
