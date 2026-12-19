@@ -61,7 +61,11 @@ class SearchIndex {
 
   /// Aggiorna l'indice del quaderno (solo le pagine cambiate).
   static Future<void> update(Notebook nb, MediaCache media) {
-    return _running[nb.id] ??= _update(nb, media).whenComplete(() => _running.remove(nb.id));
+    debugPrint('SI: update called, running=${_running.containsKey(nb.id)}');
+    return _running[nb.id] ??= _update(nb, media).whenComplete(() {
+      debugPrint('SI: wc');
+      _running.remove(nb.id);
+    });
   }
 
   static Future<void> _update(Notebook nb, MediaCache media) async {
@@ -170,8 +174,10 @@ class SearchIndex {
       for (final d in docs.values) {
         d.dispose();
       }
+      debugPrint('SI: finally');
       recognizer?.close();
       ocr?.close();
+      debugPrint('SI: end');
     }
   }
 
