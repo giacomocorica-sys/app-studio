@@ -328,6 +328,24 @@ class ReadAloud {
     speaking = false;
     await _tts.stop();
   }
+
+  static String? _deLang;
+
+  /// Tedesco con la voce austriaca se il telefono/PC ce l'ha, altrimenti tedesca.
+  static Future<void> speakGerman(String text) async {
+    if (_deLang == null) {
+      _deLang = 'de-DE';
+      try {
+        final ok = await _tts.isLanguageAvailable('de-AT');
+        if (ok == true || ok == 1) _deLang = 'de-AT';
+      } catch (_) {}
+    }
+    try {
+      await speak(text, lang: _deLang!);
+    } catch (_) {
+      await speak(text, lang: 'de-DE');
+    }
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -766,6 +784,13 @@ class StudyReminder {
     );
     await Storage.instance.saveSettings({'remind': true, 'remindHour': hour, 'remindMin': minute});
     return true;
+  }
+
+  /// Toglie un promemoria programmato.
+  static Future<void> cancel(int id) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    await _ensure();
+    await _n.cancel(id);
   }
 
   /// Promemoria singolo (scadenze trovate nelle note).

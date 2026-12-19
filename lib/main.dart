@@ -24,6 +24,8 @@ import 'extras.dart';
 import 'smart_ink.dart';
 import 'library_screen.dart';
 import 'storage.dart';
+import 'german_tools.dart';
+import 'report.dart';
 import 'sync.dart';
 
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
@@ -63,6 +65,7 @@ Future<void> main(List<String> args) async {
     systemNavigationBarColor: Colors.transparent,
   ));
   AppPrefs.load();
+  ProblemReport.install();
   PenSettings.load();
   Timer.periodic(const Duration(minutes: 5), (_) => AppPrefs.version.value++);
   runApp(const AppStudio());
@@ -71,6 +74,10 @@ Future<void> main(List<String> args) async {
   Timer(const Duration(minutes: 2), () => SyncService.instance.weeklyBackup());
   _setupShortcuts();
   StudyReminder.refresh();
+  // parola del giorno: riprogrammo i prossimi 7 giorni con parole nuove
+  Storage.instance.loadSettings().then((st) {
+    if (st['wotd'] == true) GermanTools.scheduleWordOfDay();
+  });
 }
 
 final GlobalKey<NavigatorState> appNavigator = GlobalKey<NavigatorState>();
@@ -337,6 +344,7 @@ class AppStudio extends StatelessWidget {
           child: child ?? const SizedBox(),
         );
         if (AppPrefs.redActive) c = ColorFiltered(colorFilter: const ColorFilter.matrix(AppPrefs.redMatrix), child: c);
+        c = RepaintBoundary(key: ProblemReport.shotKey, child: c);
         if (kIsWeb) {
           // iPhone/Mac: l'accesso a Drive dura un'ora; lo rinnovo al primo tocco dopo la scadenza
           c = Listener(

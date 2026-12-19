@@ -48,6 +48,7 @@ import 'picker.dart';
 import 'auto_toc.dart';
 import 'md_pdf.dart';
 import 'lecture.dart';
+import 'german_tools.dart';
 import 'scan_ocr.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
@@ -382,6 +383,8 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuDivider(),
               if (_isGerman(nb))
                 const PopupMenuItem(value: 'addDe', child: Text('Aggiungi pagina di tedesco…')),
+              if (_isGerman(nb) || RegExp('deutsch|tedesco', caseSensitive: false).hasMatch(nb.title))
+                const PopupMenuItem(value: 'deTools', child: Text('Strumenti di tedesco…')),
               const PopupMenuItem(
                   value: 'addT', child: Text('Aggiungi pagina con modello…')),
               if (!nb.pages[_current.clamp(0, nb.pages.length - 1)].isPdf)
@@ -899,6 +902,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'addDe':
         await _addGermanPage();
+        break;
+      case 'deTools':
+        await _germanTools();
         break;
       case 'template':
         final p = ctl.notebook.pages[idx];
@@ -2081,6 +2087,102 @@ class _EditorScreenState extends State<EditorScreen> {
       if (mounted && _tops.length > at + 1) _goToPage(at + 1);
     });
     _snack('Pagina "${pick.label}" aggiunta');
+  }
+
+  Future<void> _germanTools() async {
+    final ctl = _ctl!;
+    final page = _currentPage;
+    final st = await Storage.instance.loadSettings();
+    final wotd = st['wotd'] == true;
+    if (!mounted) return;
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Strumenti di tedesco', style: TextStyle(fontWeight: FontWeight.w700))),
+            ListTile(
+                leading: const Icon(Icons.style_outlined),
+                title: const Text('Flashcard dalle parole di questa pagina'),
+                subtitle: const Text('Controllo anche articolo e plurale; vanno nel Vocabolario e in Servus Deutsch'),
+                onTap: () => Navigator.pop(ctx, 'cardsPage')),
+            ListTile(
+                leading: const Icon(Icons.library_books_outlined),
+                title: const Text('Flashcard da tutte le pagine Vokabeln'),
+                onTap: () => Navigator.pop(ctx, 'cardsAll')),
+            ListTile(
+                leading: const Icon(Icons.directions_run_rounded),
+                title: const Text('Compila la scheda verbo con l\'AI'),
+                subtitle: const Text('Scrivi l\'infinito: coniugazioni, Perfekt, Imperativ ed esempi'),
+                onTap: () => Navigator.pop(ctx, 'verb')),
+            ListTile(
+                leading: const Icon(Icons.spellcheck_rounded),
+                title: const Text('Correggi lo Schreiben'),
+                subtitle: const Text('Gli errori finiscono nella tabella "Meine Fehler"'),
+                onTap: () => Navigator.pop(ctx, 'write')),
+            ListTile(
+                leading: const Icon(Icons.record_voice_over_outlined),
+                title: const Text('Pronuncia: tocca una parola'),
+                subtitle: const Text('Voce austriaca se disponibile'),
+                onTap: () => Navigator.pop(ctx, 'speak')),
+            ListTile(
+                leading: const Icon(Icons.forum_outlined),
+                title: const Text('Ascolta un dialogo'),
+                subtitle: const Text('Quello della pagina o dialoghi d\'ospedale pronti'),
+                onTap: () => Navigator.pop(ctx, 'dialog')),
+            ListTile(
+                leading: const Icon(Icons.menu_book_outlined),
+                title: const Text('Collega a una lezione coLanguage'),
+                onTap: () => Navigator.pop(ctx, 'unit')),
+            if (!kIsWeb && Platform.isAndroid)
+              SwitchListTile(
+                  secondary: const Icon(Icons.wb_sunny_outlined),
+                  title: const Text('Parola del giorno alle 8:30'),
+                  value: wotd,
+                  onChanged: (_) => Navigator.pop(ctx, 'wotd')),
+          ]),
+        ),
+      ),
+    );
+    if (v == null || !mounted) return;
+    final media = _media!;
+    switch (v) {
+      case 'cardsPage':
+        await GermanTools.vocabToCards(context, ctl, media, [page]);
+        break;
+      case 'cardsAll':
+        await GermanTools.vocabToCards(context, ctl, media, ctl.notebook.pages);
+        break;
+      case 'verb':
+        await GermanTools.fillVerb(context, ctl, media, page);
+        break;
+      case 'write':
+        await GermanTools.correctWriting(context, ctl, media, page);
+        break;
+      case 'speak':
+        ctl.setTool(Tool.speak);
+        _snack('Tocca una parola tedesca (stampata o scritta a mano) per sentirla');
+        break;
+      case 'dialog':
+        await GermanTools.listenDialog(context, ctl, media, page);
+        break;
+      case 'unit':
+        await GermanTools.linkUnit(context, ctl, _current.clamp(0, ctl.notebook.pages.length - 1));
+        break;
+      case 'wotd':
+        await Storage.instance.saveSettings({'wotd': !wotd});
+        if (!wotd) {
+          await GermanTools.scheduleWordOfDay();
+          _snack('Ogni mattina alle 8:30 una parola dal tuo vocabolario');
+        } else {
+          for (var d = 0; d < 7; d++) {
+            await StudyReminder.cancel(7700 + d);
+          }
+          _snack('Parola del giorno disattivata');
+        }
+        break;
+    }
   }
 
   /// Riordina con l'AI: solo la pagina aperta o tutto il quaderno.
@@ -3799,6 +3901,8 @@ class _Toolbar extends StatelessWidget {
           return 'Nastro adesivo';
         case Tool.dict:
           return 'Tocca una parola per tradurla';
+        case Tool.speak:
+          return 'Tocca una parola tedesca per sentirla';
         default:
           return '';
       }
@@ -3844,6 +3948,8 @@ class _Toolbar extends StatelessWidget {
                 if (!restricted) toolBtn(Tool.tape, Icons.texture_rounded, 'Nastro adesivo (tocca per scoprire)'),
                 if (!restricted) toolBtn(Tool.laser, Icons.adjust_rounded, 'Puntatore laser'),
                 toolBtn(Tool.dict, Icons.translate_rounded, 'Dizionario: tocca una parola'),
+                if (ctl.notebook.pages.any((p) => p.template.name.startsWith('de')) || RegExp('deutsch|tedesco', caseSensitive: false).hasMatch(ctl.notebook.title))
+                  toolBtn(Tool.speak, Icons.record_voice_over_outlined, 'Pronuncia: tocca una parola tedesca'),
                 toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
                 Container(
                   width: 1,

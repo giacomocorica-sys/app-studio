@@ -26,7 +26,13 @@ class AiScreen extends StatefulWidget {
     required this.ctl,
     required this.media,
     required this.currentPage,
+    this.initialTab = 0,
+    this.wholeNotebook = true,
   });
+
+  /// 0 domande, 1 riassunto, 2 flashcard, 3 quiz
+  final int initialTab;
+  final bool wholeNotebook;
 
   final EditorController ctl;
   final MediaCache media;
@@ -40,7 +46,7 @@ class _AiScreenState extends State<AiScreen> {
   String? _key;
   String _model = '';
   bool _loading = true;
-  bool _wholeNotebook = true;
+  late bool _wholeNotebook = widget.wholeNotebook;
 
   @override
   void initState() {
@@ -95,6 +101,7 @@ class _AiScreenState extends State<AiScreen> {
     }
     return DefaultTabController(
       length: 4,
+      initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('AI del quaderno'),

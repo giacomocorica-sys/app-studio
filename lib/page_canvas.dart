@@ -11,6 +11,9 @@ import 'models.dart';
 import 'layers.dart';
 import 'pdf_cache.dart';
 import 'extras.dart';
+import 'dart:ui' as ui;
+import 'paths.dart';
+import 'equations.dart';
 import 'office_extras.dart' show WordHelp, ocrWordAt, rowsToSheet;
 import 'folio_plus.dart' show FolioLink, FolioOpen;
 import 'more_features.dart' show PenSettings;
@@ -18,6 +21,7 @@ import 'more_features2.dart' show HandTable;
 import 'study_hospital.dart' show Deadlines;
 import 'sheet_model.dart' show Workbook;
 import 'storage.dart';
+import 'io.dart';
 import 'shapes.dart';
 import 'smart_ink.dart';
 import 'templates.dart';
@@ -168,6 +172,7 @@ class _PageCanvasState extends State<PageCanvas> {
           ctl.tool == Tool.text ||
           ctl.tool == Tool.pdfText ||
           ctl.tool == Tool.dict ||
+          ctl.tool == Tool.speak ||
           ctl.tool == Tool.redact) {
         return true;
       }
@@ -218,7 +223,7 @@ class _PageCanvasState extends State<PageCanvas> {
       _mode = _Mode.pdfText;
       return;
     }
-    if (ctl.tool == Tool.dict) {
+    if (ctl.tool == Tool.dict || ctl.tool == Tool.speak) {
       _mode = _Mode.dict;
       return;
     }
@@ -534,6 +539,13 @@ class _PageCanvasState extends State<PageCanvas> {
     if (!mounted) return;
     if (word == null || word.trim().isEmpty) {
       _snack('Non trovo una parola qui: tocca il centro della parola');
+      return;
+    }
+    if (ctl.tool == Tool.speak) {
+      // pronuncia subito (tedesco austriaco), resta attivo per la parola successiva
+      final w = word.replaceAll(RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true), '');
+      _snack(w);
+      await ReadAloud.speakGerman(w);
       return;
     }
     await WordHelp.show(context, word, sentence: sentence ?? '', notebookId: ctl.notebook.id, page: ctl.notebook.pages.indexOf(page));
@@ -1227,8 +1239,30 @@ class _PageCanvasState extends State<PageCanvas> {
     });
     if (out == null || out.isEmpty || !mounted) return;
     final res = await showTextResult(context,
-        title: 'Matematica', text: out, actions: {'insert': 'Inserisci sotto'});
+        title: 'Matematica', text: out, actions: {'formula': 'Sostituisci con la formula stampata', 'insert': 'Inserisci sotto'});
     if (res == null || !mounted) return;
+    if (res.$1 == 'formula') {
+      // la formula scritta a mano diventa una formula stampata (modificabile prima)
+      final lm = RegExp(r'LaTeX:\s*(.+)').firstMatch(res.$2);
+      var latex = (lm?.group(1) ?? '').trim();
+      latex = latex.replaceAll(RegExp(r'^\$+|\$+$'), '').trim();
+      final eq = await EquationEditor.edit(context, initial: latex);
+      if (eq == null || !mounted) return;
+      final tmp = File('${(await getTemporaryDirectory()).path}/formula_${newId()}.png');
+      await tmp.writeAsBytes(eq.png);
+      final name = await Storage.instance.addMedia(ctl.notebook.id, tmp.path, 'img');
+      final codec = await ui.instantiateImageCodec(eq.png);
+      final fr = await codec.getNextFrame();
+      final ar = fr.image.height / fr.image.width;
+      fr.image.dispose();
+      final fw = math.min(page.w - b.left - 8, math.max(60.0, b.width));
+      final before = ctl.snap(page);
+      page.strokes = page.strokes.where((s) => !ids.contains(s.id)).toList();
+      page.items = [...page.items, PageItem(id: newId(), kind: 'image', x: b.left, y: b.top, w: fw, h: fw * ar, file: name)];
+      ctl.commit(page, before);
+      _clearSelection();
+      return;
+    }
     final w = math.max(220.0, b.width).clamp(60.0, page.w - b.left - 8);
     final tp = TextPainter(
       text: TextSpan(text: res.$2, style: const TextStyle(fontSize: 11)),
