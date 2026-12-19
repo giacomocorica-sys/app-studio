@@ -448,8 +448,7 @@ class _PageCanvasState extends State<PageCanvas> {
           if (isTap && page.items.any((i) => i.kind == 'check') && _toggleCheckAt(Offset(sb[0], sb[1]))) {
             _live.value = null;
           } else if (mn != null) {
-            _live.value = null;
-            widget.onOpenItem(page, mn);
+            _live.value = null; // la apre _onTap
           } else if (ctl.penGestures &&
               !_shapeLocked &&
               _rulerEdge == null &&
@@ -505,6 +504,13 @@ class _PageCanvasState extends State<PageCanvas> {
   }
 
   void _onTap(Offset local) {
+    final pp = _pagePos(local);
+    final mn = page.items.where((i) => i.kind == 'mnote' && i.rect.inflate(6).contains(pp)).firstOrNull;
+    if (mn != null) {
+      _mode = _Mode.none;
+      widget.onOpenItem(page, mn);
+      return;
+    }
     if (_mode == _Mode.text) {
       _mode = _Mode.none;
       _textTap(_pagePos(local));
