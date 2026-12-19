@@ -209,7 +209,7 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 <a class="oe" id="aiOE" href="https://www.openevidence.com/" target="_blank" rel="noopener">Approfondisci su OpenEvidence</a>
 <p class="note">Il pulsante copia la domanda e apre OpenEvidence (l'app, se installata): incollala nella barra di ricerca. OpenEvidence richiede un account da professionista sanitario.</p>
 <details class="tc" style="margin-top:12px"><summary>Impostazioni dell'assistente</summary><div class="tb">
-<label class="note" for="aiM">Modello</label><select id="aiM"></select>
+<label class="note" for="aiM">Modello</label><select id="aiM"></select><div id="aiUsed" class="note" style="margin-top:4px"></div>
 <div class="mb"><button class="bt" id="aiKr">Cambia chiave</button></div>
 <p class="note">La chiave resta salvata solo su questo telefono. Le risposte dell'AI possono contenere errori: verifica sempre con linee guida e schede tecniche.</p>
 </div></details>
@@ -774,10 +774,7 @@ async function rtRead(imgs){const st=$("#rtSt");if(!imgs||!imgs.length){st.textC
  const prompt=`You read results of ROTEM (rotational thromboelastometry, delta or sigma) from photos or screenshots. Return ONLY a JSON object whose keys are taken from this list and whose values are the numbers shown for the patient (not the reference ranges in brackets):\n${keys}\nRules: CT and CFT in seconds, amplitudes and MCF in mm, alpha in degrees, LI30/ML in %. Use a dot as decimal separator. Omit any test or parameter that is not clearly visible. If a value is shown as "<x" or ">x" use x. Do not guess.`;
  const parts=[{text:prompt},...imgs.map(b=>({inline_data:{mime_type:b.m||"image/jpeg",data:b.d||b}}))];
  const body=JSON.stringify({contents:[{role:"user",parts}],generationConfig:{temperature:0,responseMimeType:"application/json"}});
- try{let r,j,tried=[];for(let n=0;n<4;n++){if(!ai.m){try{ai.models=await aiModels(ai.k)}catch(_){}ai.m=pickModel(ai.models||[],tried);ais()}if(!ai.m)break;
-   r=await gfetch(GB+"/models/"+ai.m+":generateContent?key="+encodeURIComponent(ai.k),{method:"POST",headers:{"Content-Type":"application/json"},body});j=await r.json().catch(()=>({}));
-   if(r.ok||![404,400,429,500,503].includes(r.status)||(r.status===400&&!/model|not found|not supported/i.test((j.error&&j.error.message)||"")))break;tried.push(ai.m);ai.m=""}
-  if(!r)throw new Error(t("Nessun modello Gemini disponibile per questa chiave"));if(!r.ok)throw new Error((j.error&&j.error.message)||("Errore "+r.status));
+ try{const j=await gAI(body);
   const txt=((j.candidates||[])[0]?.content?.parts||[]).map(q=>q.text||"").join("");const m=txt.match(/\{[\s\S]*\}/);const o=m?JSON.parse(m[0]):{};
   let nset=0,first="";for(const [k,v] of Object.entries(o)){const el=document.querySelector(`[data-tool="rotem"][data-k="${k}"]`);const num=parseFloat(String(v).replace(",","."));if(el&&Number.isFinite(num)){el.value=num;nset++;if(!first)first=k[0]}}
   if(!nset){st.textContent=t("Non sono riuscito a leggere valori ROTEM nella foto: riprova più vicino e con meno riflessi.");return}
@@ -1088,6 +1085,35 @@ let ai={k:"",m:"",models:[],h:[]};try{const v=JSON.parse(localStorage.getItem("a
 const ais=()=>{try{localStorage.setItem("anest_ai",JSON.stringify({k:ai.k,m:ai.m,models:ai.models}))}catch(e){}};
 const AISYS="Sei un consulente esperto di anestesia, terapia intensiva e medicina perioperatoria che risponde a un medico specializzando in anestesia che lavora a Vienna. Rispondi in italiano, in modo conciso e pratico: prima la risposta, poi i punti chiave con dosi e unità quando servono. Cita per nome le linee guida rilevanti (ESAIC, ESICM, ERC, DAS, ASRA, SSC, ESC e altre) e dì chiaramente quando le evidenze sono incerte o le pratiche variano. Non inventare riferimenti. Ricorda che le dosi vanno verificate con la scheda tecnica e il protocollo locale."+(window.LANG==="en"?" IMPORTANT: the user has set the app to English. Answer in English, using British medical terminology.":window.LANG==="de"?" WICHTIG: Die App ist auf Deutsch eingestellt. Antworte auf Deutsch, mit österreichischer Krankenhausterminologie (z. B. Perfusor, i.v., Narkose).":"");
 function pickModel(list,skip){skip=skip||[];list=list.filter(n=>!skip.includes(n)&&!/image|tts|audio|live|embedding|robotics|computer-use|native/.test(n));const v=n=>parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/)||[0,0])[1]);const fl=list.filter(n=>/flash/.test(n)&&!/lite|exp|preview/.test(n)),fl2=list.filter(n=>/flash/.test(n));const pool=fl.length?fl:fl2.length?fl2:list;return pool.sort((a,b)=>v(b)-v(a)||a.length-b.length)[0]||""}
+/* Gemini robusto: se il modello scelto ha finito la quota gratuita (429), non risponde o è stato ritirato, passa da solo
+   al successivo (anche Flash-Lite), ricorda i modelli al limite e avvisa quale sta usando. */
+const AIQ=(()=>{try{return JSON.parse(localStorage.getItem("anest_aiq")||"{}")}catch(e){return {}}})();
+const aiqSave=()=>{try{localStorage.setItem("anest_aiq",JSON.stringify(AIQ))}catch(e){}};
+function aiNote(m){let t=document.getElementById("aiToast");if(!t){t=document.createElement("div");t.id="aiToast";t.style.cssText="position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 80px);transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:12px;font:600 14px system-ui,sans-serif;z-index:100000;max-width:90vw;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.25)";document.body.appendChild(t)}t.textContent=m;t.style.opacity="1";clearTimeout(aiNote.h);aiNote.h=setTimeout(()=>{t.style.opacity="0"},5000)}
+function aiOrder(){const L=(ai.models||[]).filter(n=>!/image|tts|audio|live|embedding|robotics|computer-use|native|vision|aqa/.test(n));const v=n=>parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/)||[0,0])[1]);
+ const rk=n=>/flash/.test(n)&&!/lite|exp|preview/.test(n)?0:/flash-lite/.test(n)&&!/exp|preview/.test(n)?1:/flash/.test(n)?2:/pro/.test(n)&&!/exp|preview/.test(n)?3:4;
+ return [...new Set([ai.m,...L.sort((a,b)=>rk(a)-rk(b)||v(b)-v(a)||a.length-b.length)].filter(Boolean))].slice(0,12)}
+function aiRetry(j){try{const d=((j.error||{}).details||[]).find(x=>/RetryInfo/.test(x["@type"]||""));if(d&&d.retryDelay)return parseFloat(d.retryDelay)||0}catch(e){}const m=String((j.error||{}).message||"").match(/retry in ([\d.]+)s/i);return m?parseFloat(m[1]):0}
+async function gAI(body){
+ if(!ai.models||!ai.models.length){try{ai.models=await aiModels(ai.k);ais()}catch(_){}}
+ if(!ai.m){ai.m=pickModel(ai.models||[]);ais()}
+ const order=aiOrder(),tried=[],skipped=[];let last="",waited=false;
+ for(let n=0;n<10;n++){const now=Date.now();const m=order.find(x=>!tried.includes(x)&&!(AIQ[x]>now));
+  if(!m){const soon=order.filter(x=>AIQ[x]>now).sort((a,b)=>AIQ[a]-AIQ[b])[0];const w=soon?Math.ceil((AIQ[soon]-now)/1000):999;if(!waited&&w<=35){waited=true;aiNote("🤖 Gemini al limite: riprovo tra "+w+" s");await new Promise(r=>setTimeout(r,w*1000+300));tried.length=0;continue}break}
+  tried.push(m);let r,j;
+  try{r=await Promise.race([gfetch(GB+"/models/"+m+":generateContent?key="+encodeURIComponent(ai.k),{method:"POST",headers:{"Content-Type":"application/json"},body}),new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),60000))]);j=await r.json().catch(()=>({}))}
+  catch(e){AIQ[m]=Date.now()+5*60e3;aiqSave();skipped.push(m+" (non risponde)");last="Gemini non risponde: controlla la connessione e riprova";continue}
+  if(r.ok){const prev=ai.used||"";ai.used=m;try{localStorage.setItem("anest_ai_used",m)}catch(e){}
+   if(m!==prev){if(m!==ai.m)aiNote("🤖 Gemini: "+ai.m+" è al limite, ora uso "+m);else if(prev)aiNote("🤖 Gemini: di nuovo "+m)}
+   const u=document.getElementById("aiUsed");if(u)u.textContent=m!==ai.m?"In uso: "+m+" (al posto di "+ai.m+", al limite)":"In uso: "+m;
+   return j}
+  const msg=(j.error&&j.error.message)||("Errore "+r.status);last=msg;
+  if(r.status===429||/quota|RESOURCE_EXHAUSTED/i.test(msg)){const sec=aiRetry(j);AIQ[m]=Date.now()+(/limit: ?0\b/.test(msg)?12*3600e3:sec?sec*1000+500:60e3);aiqSave();skipped.push(m+" (quota)");continue}
+  if([404,500,503].includes(r.status)||/not found|deprecated|no longer|not supported|overloaded|unavailable/i.test(msg)){AIQ[m]=Date.now()+(r.status===404?864e5:12e4);aiqSave();skipped.push(m+" ("+r.status+")");continue}
+  throw new Error(msg)}
+ if(skipped.length&&/quota|RESOURCE_EXHAUSTED|429/i.test(last+skipped.join(" ")))throw new Error(t("Limite gratuito di Gemini raggiunto per tutti i modelli di questa chiave: riprova più tardi")+" ("+skipped.join(", ")+")");
+ throw new Error(last||t("Nessun modello Gemini disponibile per questa chiave"))}
+try{window.__gAI=gAI}catch(e){}
 async function aiModels(k){const r=await gfetch(GB+"/models?pageSize=100&key="+encodeURIComponent(k));const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error&&j.error.message)||("Errore "+r.status));return (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")).map(m=>m.name.replace("models/","")).filter(n=>n.startsWith("gemini"))}
 function mdLite(t){const L=esc(t).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").split("\n");let o="",lst=null;const close=()=>{if(lst){o+=`</${lst}>`;lst=null}};
  for(const ln of L){let m;if((m=ln.match(/^\s*[-*•]\s+(.*)/))){if(lst!=="ul"){close();o+="<ul>";lst="ul"}o+=`<li>${m[1]}</li>`}else if((m=ln.match(/^\s*\d+[.)]\s+(.*)/))){if(lst!=="ol"){close();o+="<ol>";lst="ol"}o+=`<li>${m[1]}</li>`}else if((m=ln.match(/^#{1,6}\s+(.*)/))){close();o+=`<h4>${m[1]}</h4>`}else if(ln.trim()){close();o+=`<p>${ln}</p>`}else close()}
@@ -1099,12 +1125,7 @@ async function aiAsk(){const q=$("#aiQ").value.trim();if(!q)return;if(!ai.k){rAi
  ai.h.push({role:"user",parts:[{text:pre+q}]});$("#aiQ").value="";ai.last=q;rAi();const wait=document.createElement("div");wait.className="ans";wait.textContent="Sto pensando…";$("#aiChat").appendChild(wait);$("#aiGo").disabled=true;
  try{const body=JSON.stringify({systemInstruction:{parts:[{text:AISYS}]},contents:ai.h,generationConfig:{temperature:0.3}});
   // se il modello salvato è stato ritirato o è senza quota, aggiorna l'elenco e riprova con un altro
-  let r,j,tried=[];for(let n=0;n<4;n++){if(!ai.m){try{ai.models=await aiModels(ai.k)}catch(_){}ai.m=pickModel(ai.models||[],tried);ais()}if(!ai.m)break;
-   r=await gfetch(GB+"/models/"+ai.m+":generateContent?key="+encodeURIComponent(ai.k),{method:"POST",headers:{"Content-Type":"application/json"},body});j=await r.json().catch(()=>({}));
-   if(r.ok||![404,400,429,500,503].includes(r.status)||(r.status===400&&!/model|not found|not supported/i.test((j.error&&j.error.message)||"")))break;
-   tried.push(ai.m);ai.m=""}
-  if(!r)throw new Error(t("Nessun modello Gemini disponibile per questa chiave"));
-  if(!r.ok)throw new Error((j.error&&j.error.message)||("Errore "+r.status));
+  const j=await gAI(body);
   const tx=((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||"").join("")||"Nessuna risposta (il contenuto potrebbe essere stato bloccato).";ai.h.push({role:"model",parts:[{text:tx}]})}
  catch(e){ai.h.pop();$("#aiQ").value=q;wait.remove();const er=document.createElement("div");er.className="ans";er.textContent=window.AndroidApp?"Errore: "+e.message:(/fetch|network|Failed/i.test(e.message)?"Serve internet. In questa anteprima su claude.ai l'assistente non può collegarsi: usalo nell'app sul telefono.":"Errore: "+e.message);$("#aiChat").appendChild(er);$("#aiGo").disabled=false;return}
  $("#aiGo").disabled=false;rAi();$("#aiChat").lastElementChild?.scrollIntoView({block:"start"})}
@@ -1695,8 +1716,7 @@ async function debAI(key,force){const box=$(`#dbai_${key}`);if(!box)return;const
  const ref=DBREF[key]||"le linee guida internazionali di riferimento per questa emergenza";
  const sys="Sei un istruttore esperto di simulazione e di gestione delle crisi in anestesia e terapia intensiva. Analizzi il debriefing di un'emergenza reale o simulata per un medico specializzando, in italiano, in modo conciso e costruttivo. Basati sulle linee guida indicate e su altre linee guida internazionali pertinenti, citandole per nome e anno; non inventare riferimenti né raccomandazioni. Se i dati registrati non bastano per un giudizio, dillo. I tempi sono quelli delle spunte nell'app, che possono differire dai tempi reali di esecuzione."+(window.LANG==="en"?" IMPORTANT: write the whole analysis in English.":window.LANG==="de"?" WICHTIG: Schreibe die gesamte Analyse auf Deutsch (österreichische Krankenhausterminologie).":"");
  const q=`Linea guida di riferimento: ${ref}.\n\nStruttura la risposta così:\n**Sintesi** (2 frasi)\n**In linea con le linee guida**\n**Ritardi, omissioni o sequenza da rivedere** (con il riferimento)\n**3 azioni concrete per la prossima volta**\n**Riferimenti**\n\n${debText(d,debNotes($(`#deb_${key}`)))}`;
- try{const r=await gfetch(GB+"/models/"+ai.m+":generateContent?key="+encodeURIComponent(ai.k),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{role:"user",parts:[{text:q}]}],generationConfig:{temperature:0.2}})});
-  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error&&j.error.message)||("Errore "+r.status));
+ try{const j=await gAI(JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:[{role:"user",parts:[{text:q}]}],generationConfig:{temperature:0.2}}));
   const t=((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||"").join("")||"Nessuna risposta.";debAiCache[sig]=t;if($(`#dbai_${key}`))$(`#dbai_${key}`).innerHTML=mdLite(t)}
  catch(e){box.innerHTML=`<p class="note">${esc(e.message)}. Il resto del debriefing funziona anche offline.</p>`}}
 const debNotes=box=>{const o={};box.querySelectorAll("[data-dn]").forEach(t=>o[t.dataset.dn]=t.value.trim());return o};
