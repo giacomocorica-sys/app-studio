@@ -90,6 +90,26 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/apps").setMethodCallHandler { call, result ->
+            when (call.method) {
+                // apre un'app installata cercandola per nome (es. "Anestesia")
+                "launchLabel" -> try {
+                    val want = (call.argument<String>("label") ?: "").lowercase()
+                    val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val hit = packageManager.queryIntentActivities(main, 0).firstOrNull {
+                        it.loadLabel(packageManager).toString().lowercase().contains(want) && it.activityInfo.packageName != packageName
+                    }
+                    if (hit == null) result.success(false) else {
+                        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(ComponentName(hit.activityInfo.packageName, hit.activityInfo.name))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success(true)
+                    }
+                } catch (e: Exception) { result.success(false) }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/print").setMethodCallHandler { call, result ->
             try {
                 val path = call.argument<String>("path")!!

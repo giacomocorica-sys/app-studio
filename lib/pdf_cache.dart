@@ -62,7 +62,29 @@ class PdfPageCache extends ChangeNotifier {
       return;
     }
     _pending.add(key);
-    _render(index, width, key);
+    // Coda: si disegnano prima le pagine chieste per ultime (quelle che stai
+    // guardando) e al massimo 2 alla volta; scorrendo veloce in un libro
+    // grande le pagine già superate non vengono più disegnate (meno batteria).
+    _queue.add((index, width, key));
+    while (_queue.length > 12) {
+      final old = _queue.removeAt(0);
+      _pending.remove(old.$3);
+    }
+    _pump();
+  }
+
+  final List<(int, int, String)> _queue = [];
+  int _running = 0;
+
+  void _pump() {
+    while (_running < 2 && _queue.isNotEmpty && !_disposed) {
+      final job = _queue.removeLast();
+      _running++;
+      _render(job.$1, job.$2, job.$3).whenComplete(() {
+        _running--;
+        _pump();
+      });
+    }
   }
 
   Future<void> _render(int index, int width, String key) async {

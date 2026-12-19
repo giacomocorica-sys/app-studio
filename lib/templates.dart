@@ -586,5 +586,106 @@ void drawTemplate(
       s.text('espressioni utili', Offset(m + 80, h - 127), 8, soft);
       ruled(h - 88, h - m, 22, left: m, right: w - m);
       return;
+    case PageTemplate.anPreop:
+      header('Valutazione preoperatoria', 'Per lo studio e i casi: usa sigle, niente nomi o date di nascita');
+      void field(String l, double x, double y, double x2) {
+        s.text(l, Offset(x, y), 9, soft, bold: true);
+        s.line(Offset(x + l.length * 5.4 + 8, y + 12), Offset(x2, y + 12), 0.6, line);
+      }
+      field('Caso / sigla', m, 88, w / 2 - 12);
+      field('Intervento', w / 2, 88, w - m);
+      field('Età', m, 112, m + 90);
+      field('Peso kg', m + 100, 112, m + 200);
+      field('Altezza cm', m + 210, 112, m + 320);
+      field('BMI', m + 330, 112, w - m);
+      var y = 140.0;
+      void section(String t, List<String> checks, {int lines = 2}) {
+        s.rect(Rect.fromLTWH(m, y, w - 2 * m, 18), 0, strong, fill: tint);
+        s.text(t, Offset(m + 6, y + 3), 9.5, ink, bold: true);
+        y += 24;
+        var x = m;
+        for (final c in checks) {
+          final cw = 18 + c.length * 5.0;
+          if (x + cw > w - m) {
+            x = m;
+            y += 16;
+          }
+          s.rect(Rect.fromLTWH(x, y + 1, 8, 8), 0.8, strong);
+          s.text(c, Offset(x + 11, y - 1), 8.5, ink);
+          x += cw + 8;
+        }
+        y += checks.isEmpty ? 0 : 18;
+        for (var i = 0; i < lines; i++) {
+          s.line(Offset(m, y + 12), Offset(w - m, y + 12), 0.5, line);
+          y += 18;
+        }
+        y += 4;
+      }
+      section('ASA', ['I', 'II', 'III', 'IV', 'V', 'E'], lines: 0);
+      section('Vie aeree', ['Mallampati I', 'II', 'III', 'IV', 'Apertura bocca <3 cm', 'DTM <6 cm', 'Collo rigido', 'Dentatura a rischio', 'Barba', 'OSA / STOP-BANG ≥3']);
+      section('Cardiovascolare', ['Ipertensione', 'Cardiopatia ischemica', 'Scompenso', 'Valvulopatia', 'Aritmie / FA', 'PM / ICD', 'METs <4']);
+      section('Respiratorio', ['BPCO', 'Asma', 'Fumo', 'Infezione recente']);
+      section('Altro', ['Diabete', 'IRC', 'Epatopatia', 'Coagulopatia', 'Anticoagulanti / antiaggreganti', 'Gravidanza', 'Allergie', 'PONV pregressa', 'Reflusso / stomaco pieno']);
+      section('Esami e terapia', [], lines: 3);
+      s.rect(Rect.fromLTWH(m, y, w - 2 * m, 18), 0, strong, fill: tint);
+      s.text('Piano proposto', Offset(m + 6, y + 3), 9.5, ink, bold: true);
+      ruled(y + 36, h - m, 18, left: m, right: w - m);
+      return;
+
+    case PageTemplate.anMachine:
+      header('Checklist dell\'apparecchio', 'Prima della seduta · data e sala in alto a destra');
+      s.text('Data / sala', Offset(w - m - 200, 88), 9, soft, bold: true);
+      s.line(Offset(w - m - 140, 100), Offset(w - m, 100), 0.6, line);
+      const groups = [
+        ('Alimentazione e gas', ['Apparecchio collegato alla rete e acceso', 'O₂, aria, N₂O dal centrale: pressioni ok', 'Bombola O₂ di riserva piena e chiusa']),
+        ('Circuito e ventilatore', ['Autotest superato', 'Test di tenuta del circuito', 'Calce sodata: colore e scadenza', 'Valvole e pallone funzionanti', 'Allarmi di pressione e volume impostati']),
+        ('Vaporizzatori', ['Livello e chiusura', 'Montati correttamente, uno solo aperto']),
+        ('Aspirazione', ['Aspiratore funzionante', 'Sondino Yankauer pronto']),
+        ('Monitoraggio', ['ECG, SpO₂, PA non invasiva', 'Capnografia e analisi dei gas', 'Allarmi attivi con limiti adeguati']),
+        ('Vie aeree', ['Maschere e cannule di Guedel', 'Laringoscopio (luce) e lame', 'Tubi delle misure giuste, cuffia testata', 'Mandrino, bougie, presidi sovraglottici', 'Videolaringoscopio disponibile', 'Carrello vie aeree difficili verificato']),
+        ('Farmaci ed emergenza', ['Farmaci preparati ed etichettati', 'Farmaci d\'emergenza e defibrillatore', 'Dantrolene: posizione nota', 'Sugammadex disponibile']),
+      ];
+      var yy = 118.0;
+      for (final g in groups) {
+        s.rect(Rect.fromLTWH(m, yy, w - 2 * m, 18), 0, strong, fill: tint);
+        s.text(g.$1, Offset(m + 6, yy + 3), 9.5, ink, bold: true);
+        yy += 24;
+        for (final c in g.$2) {
+          s.rect(Rect.fromLTWH(m + 4, yy + 1, 9, 9), 0.8, strong);
+          s.text(c, Offset(m + 20, yy - 1), 9, ink);
+          s.line(Offset(m, yy + 15), Offset(w - m, yy + 15), 0.3, line);
+          yy += 19;
+        }
+        yy += 6;
+      }
+      s.text('Firma / note', Offset(m, yy + 4), 9, soft, bold: true);
+      ruled(yy + 30, h - m, 18, left: m, right: w - m);
+      return;
+
+    case PageTemplate.anPlan:
+      header('Piano anestesiologico', 'Caso di studio: sigla, niente dati identificativi');
+      const rowsP = [
+        ('Tecnica', 'generale · loco-regionale · combinata · sedazione'),
+        ('Vie aeree', 'piano A / B / C · presidi · posizione'),
+        ('Induzione', 'farmaci e dosi (mg/kg → mg)'),
+        ('Mantenimento', 'TIVA / inalatoria · target · curarizzazione'),
+        ('Monitoraggio', 'standard · invasivo · BIS · TOF'),
+        ('Accessi', 'periferici · CVC · arteriosa'),
+        ('Fluidi e sangue', 'obiettivi · emoderivati · acido tranexamico'),
+        ('Analgesia', 'multimodale · blocchi · PCA'),
+        ('PONV', 'Apfel · profilassi'),
+        ('Rischi specifici', 'cosa può andare storto e cosa faccio'),
+        ('Risveglio e destinazione', 'estubazione · recovery · terapia intensiva'),
+      ];
+      final rh2 = (h - 100 - m) / rowsP.length;
+      for (var i = 0; i < rowsP.length; i++) {
+        final top = 92 + i * rh2;
+        s.text(rowsP[i].$1, Offset(m, top + 2), 10, ink, bold: true);
+        s.text(rowsP[i].$2, Offset(m, top + 16), 7.5, soft);
+        s.line(Offset(m + 130, top + 4), Offset(m + 130, top + rh2 - 6), 0.5, line);
+        ruled(top + 18, top + rh2 - 4, 17, left: m + 138, right: w - m);
+        s.line(Offset(m, top + rh2 - 2), Offset(w - m, top + rh2 - 2), 0.8, strong);
+      }
+      return;
   }
 }

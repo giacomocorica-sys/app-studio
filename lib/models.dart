@@ -205,6 +205,9 @@ enum PageTemplate {
   deCases,
   deWriting,
   deDialog,
+  anPreop,
+  anMachine,
+  anPlan,
 }
 
 extension PageTemplateInfo on PageTemplate {
@@ -266,6 +269,12 @@ extension PageTemplateInfo on PageTemplate {
         return 'Schreiben con correzioni';
       case PageTemplate.deDialog:
         return 'Dialogo';
+      case PageTemplate.anPreop:
+        return 'Valutazione preoperatoria';
+      case PageTemplate.anMachine:
+        return 'Checklist dell\'apparecchio';
+      case PageTemplate.anPlan:
+        return 'Piano anestesiologico';
     }
   }
 
@@ -294,6 +303,10 @@ extension PageTemplateInfo on PageTemplate {
       case PageTemplate.deWriting:
       case PageTemplate.deDialog:
         return 'Tedesco';
+      case PageTemplate.anPreop:
+      case PageTemplate.anMachine:
+      case PageTemplate.anPlan:
+        return 'Anestesia';
       default:
         return 'Base';
     }

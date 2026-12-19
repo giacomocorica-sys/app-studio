@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'v32_tools.dart';
+import 'reading_modes.dart';
+import 'report.dart';
 import 'cloud_gate.dart';
 import 'io.dart';
 import 'media_cache.dart';
@@ -1477,6 +1480,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: const Text('Altri strumenti'),
           shape: const Border(),
           children: [
+            _tool(Icons.account_tree_outlined, 'Indice per argomento', 'Tutti i quaderni raggruppati dall\'AI', inDrawer, () => TopicIndex.open(context, _open)),
+            _tool(Icons.rule_folder_outlined, 'Le mie linee guida', 'Con l\'anno e l\'avviso se sono vecchie', inDrawer, () => GuidelinesView.open(context, _open)),
+            _tool(Icons.palette_outlined, 'Colori di lettura', 'Seppia, crema, salvia, notte calda…', inDrawer, () => ReadingMode.sheet(context)),
+            _tool(Icons.verified_user_outlined, 'Verifica il backup', 'Controlla che si possa ripristinare', inDrawer, () => BackupCheck.run(context)),
+            if (AnestesiaLink.available) _tool(Icons.medication_outlined, 'App Anestesia', 'Calcolo dosi', inDrawer, () => AnestesiaLink.open(context)),
+            _tool(Icons.bug_report_outlined, 'Segnala un problema', 'Versione, errori e foto dello schermo', inDrawer, () => ProblemReport.open(context)),
             _tool(Icons.calendar_month_outlined, 'Ripasso della settimana', 'Riepilogo dall\'AI', inDrawer, () => WeeklyReview.show(context)),
             _tool(Icons.insights_outlined, 'Statistiche di studio', null, inDrawer, () => StudyStats.screen(context)),
             _tool(Icons.event_note_outlined, 'Piano di studio per un esame', null, inDrawer, () async {

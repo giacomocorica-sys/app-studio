@@ -49,6 +49,9 @@ import 'auto_toc.dart';
 import 'md_pdf.dart';
 import 'lecture.dart';
 import 'german_tools.dart';
+import 'reading_modes.dart';
+import 'v32_tools.dart';
+import 'report.dart';
 import 'scan_ocr.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
@@ -409,10 +412,7 @@ class _EditorScreenState extends State<EditorScreen> {
               if (!widget.inSplit)
                 const PopupMenuItem(value: 'split', child: Text('Affianca un altro quaderno…')),
               const PopupMenuDivider(),
-              const PopupMenuItem(value: 'tidy', child: Text('Riordina con l\'AI…')),
-              const PopupMenuItem(value: 'translate', child: Text('Traduci la pagina…')),
-              const PopupMenuItem(value: 'parallel', child: Text('Traduzione affiancata del documento')),
-              const PopupMenuItem(value: 'pico', child: Text('Scheda dell\'articolo (PICO)')),
+              const PopupMenuItem(value: 'aiMenu', child: Text('AI…')),
               const PopupMenuItem(value: 'more', child: Text('Altri strumenti…')),
               PopupMenuItem(
                   value: 'read', child: Text(ReadAloud.speaking ? 'Ferma la lettura' : 'Leggi ad alta voce')),
@@ -427,6 +427,12 @@ class _EditorScreenState extends State<EditorScreen> {
                 checked: ctl.ruler.value != null,
                 child: const Text('Righello'),
               ),
+              CheckedPopupMenuItem(
+                value: 'protractor',
+                checked: _protractor.value != null,
+                child: const Text('Goniometro'),
+              ),
+              const PopupMenuItem(value: 'readmode', child: Text('Colori di lettura…')),
               PopupMenuItem(
                   value: 'timer',
                   child: Text(_studyEnd == null ? 'Timer di studio…' : 'Ferma il timer di studio')),
@@ -789,6 +795,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           if (_zoomWin) _zoomBoxOverlay(ctl, pages, tops, widths, baseW, left),
           _RulerOverlay(ctl: ctl),
+          ProtractorOverlay(pos: _protractor),
           if (_studyEnd != null)
             Positioned(top: 8, left: 12, child: _studyPill()),
           if (_present)
@@ -1020,6 +1027,9 @@ class _EditorScreenState extends State<EditorScreen> {
       case 'pico':
         await _articleCard();
         break;
+      case 'aiMenu':
+        await _aiMenu();
+        break;
       case 'more':
         await _moreTools();
         break;
@@ -1051,6 +1061,17 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'ruler':
         _toggleRuler();
+        break;
+      case 'protractor':
+        _toggleProtractor();
+        break;
+      case 'readmode':
+        if (ctl.darkPages) {
+          ctl.darkPages = false;
+          ctl.settingsChanged();
+        }
+        await ReadingMode.sheet(context);
+        if (mounted) setState(() {});
         break;
       case 'timer':
         if (_studyEnd != null) {
@@ -2185,6 +2206,86 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  /// Tutte le funzioni AI in un posto solo (il menu ⋮ resta corto).
+  Future<void> _aiMenu() async {
+    final ctl = _ctl!;
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        builder: (_, sc) => ListView(controller: sc, children: [
+          const ListTile(
+              title: Text('AI', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('Gemini gratuito: non usarlo con dati di pazienti (controlla con "Controllo privacy")')),
+          for (final e in <(String, IconData, String, String?)>[
+            ('chat', Icons.chat_outlined, 'Domande, riassunto, flashcard e quiz', 'Su questa pagina o tutto il quaderno'),
+            ('quiz', Icons.quiz_outlined, 'Quiz a risposta multipla', null),
+            ('voice', Icons.record_voice_over_outlined, 'Interrogazione a voce', 'Ti fa domande, rispondi a voce e ti dà un voto'),
+            ('tidy', Icons.auto_fix_high_outlined, 'Riordina con l\'AI…', 'Pagina o quaderno → appunti ordinati'),
+            ('explain', Icons.lightbulb_outline, 'Spiegami questa pagina', 'In italiano semplice'),
+            ('concept', Icons.hub_outlined, 'Mappa concettuale', null),
+            ('translate', Icons.translate_rounded, 'Traduci la pagina…', null),
+            ('parallel', Icons.view_column_outlined, 'Traduzione affiancata del documento', null),
+            ('pico', Icons.science_outlined, 'Scheda dell\'articolo (PICO)', null),
+            ('privacy', Icons.privacy_tip_outlined, 'Controllo privacy del quaderno', 'Cerca nomi, date di nascita, codici prima di usare l\'AI'),
+          ])
+            ListTile(
+                leading: Icon(e.$2),
+                title: Text(e.$3),
+                subtitle: e.$4 == null ? null : Text(e.$4!),
+                onTap: () => Navigator.pop(ctx, e.$1)),
+        ]),
+      ),
+    );
+    if (v == null || !mounted) return;
+    switch (v) {
+      case 'chat':
+      case 'quiz':
+        await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => AiScreen(ctl: ctl, media: _media!, currentPage: _current, initialTab: v == 'quiz' ? 3 : 0)));
+        break;
+      case 'voice':
+        await ctl.saveNow();
+        await SearchIndex.update(ctl.notebook, _media!);
+        if (!mounted) return;
+        await VoiceQuiz.open(context, ctl.notebook.id, ctl.notebook.title);
+        break;
+      case 'tidy':
+        await _tidyChoose();
+        break;
+      case 'explain':
+        final t = await withProgress(context, 'Leggo la pagina…', () => _pageText(_currentPage));
+        if (t == null || t.trim().isEmpty || !mounted) {
+          _snack('Non trovo testo su questa pagina');
+          return;
+        }
+        await ExplainSimple.show(context, t.length > 6000 ? t.substring(0, 6000) : t);
+        break;
+      case 'concept':
+        await _moreToolsAction('concept');
+        break;
+      case 'translate':
+        await _translatePage();
+        break;
+      case 'parallel':
+        await _menu('parallel');
+        break;
+      case 'pico':
+        await _articleCard();
+        break;
+      case 'privacyX':
+        break;
+      case 'privacy':
+        await ctl.saveNow();
+        await SearchIndex.update(ctl.notebook, _media!);
+        if (!mounted) return;
+        await PrivacyCheck.run(context, ctl.notebook.id, ctl.notebook.title);
+        break;
+    }
+  }
+
   /// Riordina con l'AI: solo la pagina aperta o tutto il quaderno.
   Future<void> _tidyChoose() async {
     final n = _ctl!.notebook.pages.length;
@@ -2843,20 +2944,35 @@ class _EditorScreenState extends State<EditorScreen> {
       return;
     }
     final c = TextEditingController(text: 'Pagina ${idx + 1}');
+    var kind = '';
     final t = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Segna questa pagina'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Titolo nell\'indice'),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Segna questa pagina'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(
+              controller: c,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Titolo nell\'indice'),
+              onSubmitted: (v) => Navigator.pop(ctx, '$kind$v'),
+            ),
+            const SizedBox(height: 14),
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final k in BookmarkKinds.kinds)
+                ChoiceChip(
+                  label: Text(k.$2),
+                  avatar: CircleAvatar(backgroundColor: k.$3, radius: 6),
+                  selected: kind == k.$1,
+                  onSelected: (_) => setS(() => kind = k.$1),
+                ),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, '$kind${c.text}'), child: const Text('Segna')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Segna')),
-        ],
       ),
     );
     if (t == null || t.trim().isEmpty) return;
@@ -3142,10 +3258,12 @@ class _EditorScreenState extends State<EditorScreen> {
     _snack('Segnato al minuto ${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}');
   }
 
-  Future<void> _moreTools() async {
+  Future<void> _moreToolsAction(String v) => _moreTools(v);
+
+  Future<void> _moreTools([String? preset]) async {
     final ctl = _ctl!;
     final nb = ctl.notebook;
-    final v = await showModalBottomSheet<String>(
+    final v = preset ?? await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => DraggableScrollableSheet(
@@ -3168,6 +3286,9 @@ class _EditorScreenState extends State<EditorScreen> {
             ('publink', Icons.link_rounded, 'Link di sola lettura'),
             ('doubt', Icons.help_outline, 'Aggiungi un dubbio per il tutor'),
             ('calc', Icons.calculate_outlined, 'Calcolatrice'),
+            ('stamp', Icons.approval_outlined, 'Timbro (da ripassare, chiedere al tutor…)'),
+            if (AnestesiaLink.available) ('anest', Icons.medication_outlined, 'Apri l\'app Anestesia (calcolo dosi)'),
+            ('report', Icons.bug_report_outlined, 'Segnala un problema'),
             if (Platform.isWindows) ('snip', Icons.screenshot_monitor_outlined, 'Ritaglio dello schermo nella pagina'),
             if (nb.isShared) ('chat', Icons.chat_bubble_outline, 'Chat del quaderno'),
           ])
@@ -3206,6 +3327,20 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'occlusion':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => OcclusionScreen(notebookId: nb.id)));
+        break;
+      case 'stamp':
+        final st = await StudyStamps.pick(context);
+        if (st == null || !mounted) return;
+        final pg = _currentPage;
+        ctl.addItem(pg, stampItem(st.$1, st.$2, pg.w - 60 - st.$1.length * 7.2, 24));
+        ctl.setTool(Tool.lasso);
+        _snack('Timbro messo in alto a destra: col lazo lo sposti dove vuoi');
+        break;
+      case 'anest':
+        await AnestesiaLink.open(context);
+        break;
+      case 'report':
+        await ProblemReport.open(context);
         break;
       case 'listen':
         await SearchIndex.update(nb, _media!);
@@ -3521,7 +3656,21 @@ class _EditorScreenState extends State<EditorScreen> {
   ];
 
   Widget _darkWrap(EditorController ctl, Widget child) =>
-      ctl.darkPages ? ColorFiltered(colorFilter: const ColorFilter.matrix(_nightMatrix), child: child) : child;
+      ctl.darkPages ? ColorFiltered(colorFilter: const ColorFilter.matrix(_nightMatrix), child: child) : ReadingMode.wrap(child);
+
+  final ValueNotifier<ProtractorPos?> _protractor = ValueNotifier(null);
+
+  void _toggleProtractor() {
+    if (_protractor.value != null) {
+      _protractor.value = null;
+    } else {
+      final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
+      final c = box == null ? const Offset(300, 400) : box.localToGlobal(box.size.center(Offset.zero));
+      _protractor.value = ProtractorPos(c, 0);
+      _snack('Goniometro: spostalo con un dito, ruotalo con due, tocca l\'arco per misurare un angolo');
+    }
+    setState(() {});
+  }
 
   // ---------------------------------------------------------------------------
   // Condivisione in tempo reale

@@ -22,6 +22,10 @@ jobs:
           flutter create --org it.corica --project-name app_studio --platforms web --no-pub .
           rm -rf test
           if [ -d web_ci ]; then cp -r web_ci/* web/; fi
+      - name: Test automatici
+        run: |
+          flutter pub get
+          flutter test unit_tests/
       - name: PDF.js in locale (funziona anche offline)
         run: |
           flutter pub get

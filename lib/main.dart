@@ -26,6 +26,7 @@ import 'library_screen.dart';
 import 'storage.dart';
 import 'german_tools.dart';
 import 'report.dart';
+import 'reading_modes.dart';
 import 'sync.dart';
 
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
@@ -66,6 +67,7 @@ Future<void> main(List<String> args) async {
   ));
   AppPrefs.load();
   ProblemReport.install();
+  ReadingMode.load();
   PenSettings.load();
   Timer.periodic(const Duration(minutes: 5), (_) => AppPrefs.version.value++);
   runApp(const AppStudio());

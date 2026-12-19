@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -1000,10 +1001,19 @@ class _PageCanvasState extends State<PageCanvas> {
     for (final it in page.items) {
       if (_inPoly(it.rect.center, poly)) selI.add(it.id);
     }
+    Rect polyBounds() {
+      var r = Rect.fromPoints(poly.first, poly.first);
+      for (final p in poly) {
+        r = r.expandToInclude(Rect.fromPoints(p, p));
+      }
+      return r;
+    }
+
     setState(() {
       _selStrokes = selS;
       _selItems = selI;
-      _selBounds = _computeBounds();
+      // su un PDF si può cerchiare anche solo il testo stampato (es. una tabella)
+      _selBounds = _computeBounds() ?? (page.isPdf ? polyBounds() : null);
     });
   }
 
@@ -1193,6 +1203,102 @@ class _PageCanvasState extends State<PageCanvas> {
       action: SnackBarAction(label: 'Apri', onPressed: () => FolioOpen.open(context, nb.id)),
     ));
   }
+
+  /// Tabella stampata nel PDF (zona cerchiata col lazo) → foglio Excel.
+  /// Usa il testo del PDF; se è una scansione la legge l'AI.
+  Future<void> _pdfTableSelection() async {
+    final b = _selBounds;
+    if (b == null) return;
+    final rows = await withProgress(context, 'Leggo la tabella…', () async {
+      final lines = await widget.media.pdfLines(page.src, page.pdfIndex);
+      final words = <(String, Rect)>[
+        for (final l in lines)
+          for (final w in l.words)
+            if (b.inflate(2).contains(w.bounds.center) && w.text.trim().isNotEmpty) (w.text.trim(), w.bounds)
+      ];
+      if (words.length >= 4) {
+        words.sort((a, c) => a.$2.center.dy.compareTo(c.$2.center.dy));
+        // righe: parole con centro verticale vicino
+        final rowsW = <List<(String, Rect)>>[];
+        for (final w in words) {
+          if (rowsW.isNotEmpty && (rowsW.last.first.$2.center.dy - w.$2.center.dy).abs() < w.$2.height * 0.6) {
+            rowsW.last.add(w);
+          } else {
+            rowsW.add([w]);
+          }
+        }
+        // colonne: inizi delle celle (spazio grande tra parole) raggruppati su tutta la tabella
+        final starts = <double>[];
+        final cellsPerRow = <List<(double, String)>>[];
+        for (final r in rowsW) {
+          r.sort((a, c) => a.$2.left.compareTo(c.$2.left));
+          final cells = <(double, String)>[];
+          for (final w in r) {
+            final gap = cells.isEmpty ? 1e9 : w.$2.left - _lastRight;
+            if (cells.isEmpty || gap > math.max(7.0, w.$2.height * 0.9)) {
+              cells.add((w.$2.left, w.$1));
+            } else {
+              cells[cells.length - 1] = (cells.last.$1, '${cells.last.$2} ${w.$1}');
+            }
+            _lastRight = w.$2.right;
+          }
+          cellsPerRow.add(cells);
+          starts.addAll(cells.map((c) => c.$1));
+        }
+        starts.sort();
+        final cols = <double>[];
+        for (final x in starts) {
+          if (cols.isEmpty || x - cols.last > 14) cols.add(x);
+        }
+        int colOf(double x) {
+          var best = 0;
+          for (var i = 0; i < cols.length; i++) {
+            if ((cols[i] - x).abs() < (cols[best] - x).abs()) best = i;
+          }
+          return best;
+        }
+
+        return [
+          for (final r in cellsPerRow)
+            () {
+              final row = List<String>.filled(cols.length, '');
+              for (final c in r) {
+                final k = colOf(c.$1);
+                row[k] = row[k].isEmpty ? c.$2 : '${row[k]} ${c.$2}';
+              }
+              return row;
+            }()
+        ];
+      }
+      // PDF scansionato: legge l'AI dall'immagine
+      final png = await SmartInk.renderRegion(page, widget.media, b, maxPx: 1800, pad: 4);
+      if (png == null) return <List<String>>[];
+      final out = await AiQuick.ask('Trascrivi tabelle da immagini, fedelmente.',
+          'Trascrivi la tabella in JSON: una lista di righe, ogni riga una lista di celle (testo). Rispondi solo con il JSON.',
+          png: png);
+      final st = out.indexOf('['), en = out.lastIndexOf(']');
+      if (st < 0 || en <= st) return <List<String>>[];
+      return [
+        for (final r in jsonDecode(out.substring(st, en + 1)) as List)
+          if (r is List) [for (final c in r) '$c']
+      ];
+    });
+    if (!mounted) return;
+    if (rows == null || rows.isEmpty) {
+      _snack('Non trovo una tabella nella zona cerchiata');
+      return;
+    }
+    final nb = await Storage.instance.createOffice('sheet', 'Tabella da ${ctl.notebook.title}', Workbook([rowsToSheet(rows, 'Tabella')]).toJson(),
+        folder: ctl.notebook.folder);
+    _clearSelection();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Creato il foglio Excel con ${rows.length} righe'),
+      action: SnackBarAction(label: 'Apri', onPressed: () => FolioOpen.open(context, nb.id)),
+    ));
+  }
+
+  double _lastRight = 0;
 
   Future<void> _eventSelection() async {
     final strokes = page.strokes.where((s) => _selStrokes.contains(s.id)).toList();
@@ -2030,6 +2136,11 @@ class _PageCanvasState extends State<PageCanvas> {
                                 child: Padding(padding: EdgeInsets.all(8), child: Icon(Icons.open_with_rounded, color: Color(0xFF2B5FD9))),
                               ),
                             ),
+                          if (page.isPdf && _selBounds != null)
+                            IconButton(
+                                tooltip: 'Tabella del PDF → Excel',
+                                icon: const Icon(Icons.grid_on_rounded),
+                                onPressed: _pdfTableSelection),
                           if (_selStrokes.isNotEmpty)
                             IconButton(
                                 tooltip: 'Tabella disegnata a mano → Excel',
