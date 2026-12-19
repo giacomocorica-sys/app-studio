@@ -46,6 +46,7 @@ import 'tool_sheets.dart';
 import 'io_helpers.dart';
 import 'picker.dart';
 import 'auto_toc.dart';
+import 'md_pdf.dart';
 import 'scan_ocr.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
@@ -1265,7 +1266,30 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _insertImage(ImageSource src) async {
     final ctl = _ctl!;
     final x = await ImagePicker().pickImage(source: src, maxWidth: 2400, imageQuality: 88);
-    if (x == null) return;
+    if (x == null || !mounted) return;
+    final how = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Inserisci la foto così com\'è'),
+            onTap: () => Navigator.pop(ctx, 'photo'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_awesome_outlined),
+            title: const Text('Trasformala in un PDF scritto dall\'AI'),
+            subtitle: const Text('Trascrive testo, scrittura a mano e tabelle in pagine ordinate'),
+            onTap: () => Navigator.pop(ctx, 'ai'),
+          ),
+        ]),
+      ),
+    );
+    if (how == null || !mounted) return;
+    if (how == 'ai') {
+      await _photoToPdf(x.path);
+      return;
+    }
     final name = await Storage.instance.addMedia(ctl.notebook.id, x.path, 'img');
     final bytes = await File(x.path).readAsBytes();
     final codec = await ui.instantiateImageCodec(bytes);
@@ -1289,6 +1313,50 @@ class _EditorScreenState extends State<EditorScreen> {
     );
     ctl.setTool(Tool.lasso);
     _snack('Foto inserita: con il lazo puoi spostarla e ridimensionarla');
+  }
+
+  /// Foto → testo ordinato dall'AI → pagine PDF inserite dopo la pagina aperta.
+  Future<void> _photoToPdf(String path) async {
+    final ctl = _ctl!;
+    final md = await withProgress(context, 'Leggo la foto…', () async {
+      final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+      final frame = await codec.getNextFrame();
+      final png = (await frame.image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+      frame.image.dispose();
+      return AiQuick.ask(
+        'Trascrivi documenti fotografati in testo pulito, fedele all\'originale, senza inventare nulla.',
+        'Trascrivi tutto il contenuto di questa foto (testo stampato e scrittura a mano) nella sua lingua originale, '
+            'come documento ordinato in markdown: titolo con "# ", sezioni con "## ", sottosezioni con "### ", '
+            'elenchi con "- " o "1. ", termini importanti tra **asterischi**, tabelle in formato | col | col |. '
+            'Mantieni l\'ordine e i numeri esatti (dosi, valori, unità). Se una parte è illeggibile scrivi [illeggibile]. '
+            'Rispondi solo con il documento.',
+        png: png,
+      );
+    });
+    if (md == null || md.trim().isEmpty || !mounted) {
+      if (mounted) _snack('Non sono riuscito a leggere la foto');
+      return;
+    }
+    final res = await showTextResult(context,
+        title: 'Testo dalla foto',
+        text: md,
+        note: 'Correggi pure il testo: # titolo, ## sezione, - elenco, **grassetto**, | tabella |',
+        actions: {'pdf': 'Crea le pagine PDF'});
+    if (res == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final pdf = await MarkdownPdf.build(res.$2, 'foto_${DateTime.now().millisecondsSinceEpoch}');
+      final pages = await Storage.instance.addPdf(ctl.notebook.id, pdf);
+      ctl.insertPages(_current, pages);
+      _snack(pages.length == 1 ? 'Pagina PDF aggiunta' : '${pages.length} pagine PDF aggiunte');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tops.length > _current + 1) _goToPage(_current + 1);
+      });
+    } catch (e) {
+      _snack('PDF non creato: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _insertSignature() async {
