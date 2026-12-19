@@ -301,6 +301,45 @@ class Storage {
     return nb;
   }
 
+  /// Quaderno con pagine pronte (inglese medico, viaggio, liste di casa…).
+  Future<Notebook> createPreset(String title, int cover, List<PageTemplate> templates, {String folder = ''}) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nb = Notebook(
+      id: newId(),
+      title: title,
+      created: now,
+      updated: now,
+      hasPdf: false,
+      folder: folder,
+      cover: cover,
+      pages: [for (final t in templates) PageModel(id: newId(), kind: 'blank', w: a4w, h: a4h, template: t)],
+    );
+    await (await dirOf(nb.id)).create(recursive: true);
+    await save(nb);
+    return nb;
+  }
+
+  Future<Notebook> createEnglish({String folder = ''}) => createPreset('Medical English', 0xFF1F4E8C, const [
+        PageTemplate.enVocab,
+        PageTemplate.enVocab,
+        PageTemplate.enPhrases,
+        PageTemplate.enPhrases,
+        PageTemplate.lines,
+      ], folder: folder);
+
+  Future<Notebook> createTravel({String folder = ''}) => createPreset('Viaggio', 0xFF2A9D8F, const [
+        PageTemplate.trItinerary,
+        PageTemplate.trItinerary,
+        PageTemplate.trPacking,
+        PageTemplate.lines,
+      ], folder: folder);
+
+  Future<Notebook> createHouseLists({String folder = ''}) => createPreset('Casa e spesa', 0xFFE9A23B, const [
+        PageTemplate.shopping,
+        PageTemplate.shopping,
+        PageTemplate.lines,
+      ], folder: folder);
+
   Future<Notebook> createAgenda(int year, {String folder = '', int cover = 0xFFB5462F}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     PageModel pg(PageTemplate t, DateTime d) => PageModel(
@@ -439,6 +478,17 @@ class Storage {
     } catch (_) {
       return [];
     }
+  }
+
+  /// Id della cartella con quel nome; se non esiste la crea.
+  Future<String> ensureFolder(String name, {int color = 0xFF6F4E9C}) async {
+    final l = await folders();
+    for (final f in l) {
+      if (f.name.toLowerCase() == name.toLowerCase()) return f.id;
+    }
+    final f = FolderInfo(newId(), name, color);
+    await saveFolders([...l, f]);
+    return f.id;
   }
 
   Future<void> saveFolders(List<FolderInfo> list, {bool fromSync = false}) async {

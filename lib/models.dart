@@ -208,6 +208,12 @@ enum PageTemplate {
   anPreop,
   anMachine,
   anPlan,
+  anDrug,
+  enVocab,
+  enPhrases,
+  trItinerary,
+  trPacking,
+  shopping,
 }
 
 extension PageTemplateInfo on PageTemplate {
@@ -275,6 +281,18 @@ extension PageTemplateInfo on PageTemplate {
         return 'Checklist dell\'apparecchio';
       case PageTemplate.anPlan:
         return 'Piano anestesiologico';
+      case PageTemplate.anDrug:
+        return 'Scheda farmaco';
+      case PageTemplate.enVocab:
+        return 'Vocabulary (inglese medico)';
+      case PageTemplate.enPhrases:
+        return 'Clinical phrases';
+      case PageTemplate.trItinerary:
+        return 'Itinerario di viaggio';
+      case PageTemplate.trPacking:
+        return 'Valigia e documenti';
+      case PageTemplate.shopping:
+        return 'Lista della spesa';
     }
   }
 
@@ -306,7 +324,15 @@ extension PageTemplateInfo on PageTemplate {
       case PageTemplate.anPreop:
       case PageTemplate.anMachine:
       case PageTemplate.anPlan:
+      case PageTemplate.anDrug:
         return 'Anestesia';
+      case PageTemplate.enVocab:
+      case PageTemplate.enPhrases:
+        return 'Inglese';
+      case PageTemplate.trItinerary:
+      case PageTemplate.trPacking:
+      case PageTemplate.shopping:
+        return 'Vita';
       default:
         return 'Base';
     }

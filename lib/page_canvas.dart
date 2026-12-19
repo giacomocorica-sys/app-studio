@@ -1677,6 +1677,91 @@ class _PageCanvasState extends State<PageCanvas> {
     });
   }
 
+  /// Usa lo stile del primo tratto selezionato come penna attiva.
+  void _copyStyle() {
+    final st = page.strokes.firstWhere((x) => _selStrokes.contains(x.id));
+    final hl = st.type == PenType.highlighter;
+    ctl.setTool(hl ? Tool.highlighter : Tool.pen);
+    final p = ctl.activePreset;
+    p.color = st.color;
+    p.width = st.width;
+    p.opacity = st.opacity;
+    p.type = st.type;
+    ctl.settingsChanged();
+    _clearSelection();
+    _snack('Stile copiato nella penna attiva');
+  }
+
+  /// Raddrizza la scrittura storta: ruota i tratti selezionati sulla retta di
+  /// regressione dei punti e li appoggia sulla riga più vicina.
+  void _straighten() {
+    final sel = page.strokes.where((x) => _selStrokes.contains(x.id)).toList();
+    var n = 0;
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    double minX = double.infinity, maxX = -double.infinity, maxY = -double.infinity;
+    for (final st in sel) {
+      for (var i = 0; i < st.length; i++) {
+        final x = st.x(i), y = st.y(i);
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+        n++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (n < 4 || maxX - minX < 20) {
+      _snack('Seleziona almeno una parola scritta in orizzontale');
+      return;
+    }
+    final den = n * sxx - sx * sx;
+    final slope = den.abs() < 1e-6 ? 0.0 : (n * sxy - sx * sy) / den;
+    final ang = math.atan(slope);
+    if (ang.abs() > 0.6) {
+      _snack('La scrittura è troppo inclinata per raddrizzarla in automatico');
+      return;
+    }
+    final cx = sx / n, cy = sy / n;
+    final ca = math.cos(-ang), sa = math.sin(-ang);
+    // dopo la rotazione: appoggio la base sulla riga del modello più vicina (28 pt)
+    var lowest = -double.infinity;
+    final rotated = <Stroke>[];
+    for (final st in sel) {
+      final pts = List<double>.of(st.pts);
+      for (var i = 0; i < st.length; i++) {
+        final dx = st.x(i) - cx, dy = st.y(i) - cy;
+        pts[i * Stroke.stride] = cx + dx * ca - dy * sa;
+        pts[i * Stroke.stride + 1] = cy + dx * sa + dy * ca;
+        if (pts[i * Stroke.stride + 1] > lowest) lowest = pts[i * Stroke.stride + 1];
+      }
+      rotated.add(st.copyWithPoints(pts, st.id));
+    }
+    const ruleStep = 28.0;
+    final target = (lowest / ruleStep).round() * ruleStep - 3;
+    final shift = (target - lowest).abs() < 12 ? target - lowest : 0.0;
+    final before = ctl.snap(page);
+    final byId = {for (final r in rotated) r.id: r};
+    page.strokes = [
+      for (final st in page.strokes)
+        if (byId.containsKey(st.id))
+          () {
+            final r = byId[st.id]!;
+            final pts = List<double>.of(r.pts);
+            for (var i = 0; i < r.length; i++) {
+              pts[i * Stroke.stride + 1] += shift;
+            }
+            return r.copyWithPoints(pts, r.id);
+          }()
+        else
+          st
+    ];
+    ctl.commit(page, before);
+    _clearSelection();
+    _snack('Raddrizzata di ${(ang * 180 / math.pi).abs().toStringAsFixed(1)}°');
+  }
+
   Future<void> _recolorSelection() async {
     final c = await showDialog<int>(
       context: context,
@@ -2038,6 +2123,17 @@ class _PageCanvasState extends State<PageCanvas> {
                       onLongPress: () => _startMediaEdit(it),
                     ),
                   )
+                else if (it.kind == 'mnote')
+                  Positioned(
+                    left: it.x * k - 8,
+                    top: it.y * k - 8,
+                    width: it.w * k + 16,
+                    height: it.h * k + 16,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => widget.onOpenItem(page, it),
+                    ),
+                  )
                 else if (it.kind == 'check')
                   Positioned(
                     left: it.x * k - 6,
@@ -2096,6 +2192,16 @@ class _PageCanvasState extends State<PageCanvas> {
                               tooltip: 'Colore',
                               icon: const Icon(Icons.palette_outlined),
                               onPressed: _recolorSelection),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Copia lo stile (colore, spessore, penna)',
+                                icon: const Icon(Icons.colorize_outlined),
+                                onPressed: _copyStyle),
+                          if (_selStrokes.isNotEmpty)
+                            IconButton(
+                                tooltip: 'Raddrizza e allinea la scrittura',
+                                icon: const Icon(Icons.straighten_rounded),
+                                onPressed: _straighten),
                           if (_selStrokes.isNotEmpty)
                             IconButton(
                                 tooltip: 'Converti in testo',
@@ -2368,6 +2474,19 @@ class PagePainter extends CustomPainter {
         break;
       case 'redact':
         canvas.drawRect(r, Paint()..color = const Color(0xFF000000));
+        break;
+      case 'mnote':
+        // 80. nota a margine: piccola etichetta colorata, il testo è nella colonna laterale
+        final rr = RRect.fromRectAndRadius(r, Radius.circular(r.width * 0.22));
+        canvas.drawRRect(rr, Paint()..color = Color(it.color));
+        final lp = Paint()
+          ..color = const Color(0xAA000000)
+          ..strokeWidth = r.height * 0.08
+          ..strokeCap = StrokeCap.round;
+        for (var q = 0; q < 3; q++) {
+          final y = r.top + r.height * (0.3 + q * 0.2);
+          canvas.drawLine(Offset(r.left + r.width * 0.22, y), Offset(r.right - r.width * (q == 2 ? 0.4 : 0.22), y), lp);
+        }
         break;
       case 'tape':
         paintTape(canvas, it);

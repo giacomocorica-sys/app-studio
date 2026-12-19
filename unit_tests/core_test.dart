@@ -5,6 +5,8 @@ import 'package:app_studio/german_units.dart';
 import 'package:app_studio/lecture.dart';
 import 'package:app_studio/reading_modes.dart';
 import 'package:app_studio/v32_tools.dart';
+import 'package:app_studio/v33_tools.dart';
+import 'package:app_studio/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -100,6 +102,32 @@ void main() {
           expect(w.contains('|'), isTrue, reason: w);
         }
       }
+    });
+  });
+
+  group('Versione 3.3', () {
+    test('Pulizia spazio: tipi di file', () {
+      expect(fileKindOf('a/b/source.PDF'), 'PDF');
+      expect(fileKindOf('rec_1.m4a'), 'Audio');
+      expect(fileKindOf('lezione.webm'), 'Video');
+      expect(fileKindOf('foto.jpeg'), 'Immagini');
+      expect(fileKindOf('notebook.json'), 'Altro');
+    });
+
+    test('Note a margine: ordine dall\'alto', () {
+      final p = PageModel(id: 'p', kind: 'blank', w: 595, h: 842, template: PageTemplate.lines);
+      p.items = [
+        PageItem(id: 'b', kind: 'mnote', x: 567, y: 300, w: 18, h: 18, text: 'due'),
+        PageItem(id: 't', kind: 'text', x: 10, y: 10, w: 50, h: 20, text: 'x'),
+        PageItem(id: 'a', kind: 'mnote', x: 567, y: 80, w: 18, h: 18, text: 'uno'),
+      ];
+      expect(MarginNotes.of(p).map((e) => e.text).toList(), ['uno', 'due']);
+    });
+
+    test('Nuovi modelli nei gruppi giusti', () {
+      expect(PageTemplate.anDrug.group, 'Anestesia');
+      expect(PageTemplate.enVocab.group, 'Inglese');
+      expect(PageTemplate.shopping.group, 'Vita');
     });
   });
 }

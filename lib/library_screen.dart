@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'v32_tools.dart';
+import 'v33_tools.dart';
 import 'reading_modes.dart';
 import 'report.dart';
 import 'cloud_gate.dart';
@@ -128,7 +129,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _importPath(String path, String fileName) async {
+  Future<void> _importPath(String path, String fileName, {String? folder}) async {
     setState(() => _busy = true);
     try {
       var name = fileName;
@@ -170,7 +171,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       if (low.endsWith('.pdf')) name = name.substring(0, name.length - 4);
-      final nb = await Storage.instance.importPdf(path, name, folder: _folderId);
+      final nb = await Storage.instance.importPdf(path, name, folder: folder ?? _folderId);
       if (!mounted) return;
       setState(() => _busy = false);
       await _open(nb.id);
@@ -180,6 +181,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _snack('Non riesco ad aprire il file: $e');
     }
   }
+
+  final _searchCtl = SearchController();
 
   void _onQuery(String v) {
     setState(() => _query = v);
@@ -484,6 +487,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 },
               ),
               _BigOption(
+                icon: Icons.language_rounded,
+                color: const Color(0xFF1F4E8C),
+                title: 'Quaderno di inglese medico',
+                subtitle: 'Vocabulary con pronuncia (americano) e frasi cliniche',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createEnglish(folder: _folderId);
+                  await _open(nb.id);
+                },
+              ),
+              _BigOption(
+                icon: Icons.flight_takeoff_rounded,
+                color: const Color(0xFF2A9D8F),
+                title: 'Quaderno di viaggio',
+                subtitle: 'Itinerario giorno per giorno, valigia e documenti',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createTravel(folder: _folderId);
+                  await _open(nb.id);
+                },
+              ),
+              _BigOption(
+                icon: Icons.shopping_cart_outlined,
+                color: const Color(0xFFE9A23B),
+                title: 'Liste di casa e spesa',
+                subtitle: 'Da condividere con ⋮ → Condividi in tempo reale',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final nb = await Storage.instance.createHouseLists(folder: _folderId);
+                  await _open(nb.id);
+                },
+              ),
+              _BigOption(
                 icon: Icons.menu_book_outlined,
                 color: const Color(0xFF0F8B8D),
                 title: 'Diario della specializzazione',
@@ -559,9 +595,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onTap: () async {
                     Navigator.pop(ctx);
                     final path = await scanDocumentPdf();
-                    if (path == null) return;
+                    if (path == null || !mounted) return;
                     final d = DateTime.now();
-                    await _importPath(path, 'Scansione ${d.day}-${d.month}-${d.year}.pdf');
+                    final info = await _askScanInfo('Scansione ${d.day}-${d.month}-${d.year}');
+                    if (info == null) return;
+                    final folder = await Storage.instance.ensureFolder('Documenti');
+                    if (info.$2 != null) await Scadenze.add(info.$1, info.$2!, 'doc');
+                    await _importPath(path, '${info.$1}.pdf', folder: folder);
+                    _refresh();
                   },
                 ),
               _BigOption(
@@ -1190,6 +1231,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         padding: EdgeInsets.only(left: 8),
                         child: Icon(Icons.search_rounded),
                       ),
+                      controller: _searchCtl,
+                      trailing: [
+                        IconButton(
+                          tooltip: 'Cerca a voce',
+                          icon: const Icon(Icons.mic_none_rounded),
+                          onPressed: () async {
+                            final q = await voiceQuery(context);
+                            if (q == null || q.isEmpty || !mounted) return;
+                            _searchCtl.text = q;
+                            _onQuery(q);
+                          },
+                        ),
+                      ],
                       elevation: const WidgetStatePropertyAll(0),
                       backgroundColor:
                           WidgetStatePropertyAll(theme.colorScheme.surfaceContainerHigh),
@@ -1487,6 +1541,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (AnestesiaLink.available) _tool(Icons.medication_outlined, 'App Anestesia', 'Calcolo dosi', inDrawer, () => AnestesiaLink.open(context)),
             _tool(Icons.bug_report_outlined, 'Segnala un problema', 'Versione, errori e foto dello schermo', inDrawer, () => ProblemReport.open(context)),
             _tool(Icons.calendar_month_outlined, 'Ripasso della settimana', 'Riepilogo dall\'AI', inDrawer, () => WeeklyReview.show(context)),
+            _tool(Icons.event_available_outlined, 'Scadenze', 'Corsi, ACLS/ATLS, esami, documenti: promemoria 30, 7 e 1 giorno prima', inDrawer, () => _push(const Scadenze())),
+            _tool(Icons.cleaning_services_outlined, 'Pulizia dello spazio', 'Quanto occupa ogni quaderno; audio e video eliminabili', inDrawer, () => _push(const StorageCleanup())),
+            if (Platform.isAndroid) _tool(Icons.notifications_active_outlined, 'Riepilogo della domenica', 'Notifica alle 18 con il ripasso della settimana', inDrawer, () => _weeklyToggle()),
+            _tool(Icons.update_rounded, 'Sposta i giorni saltati del piano', 'Le righe non fatte vanno nei prossimi giorni e nel calendario', inDrawer, () => StudyPlanShift.run(context)),
             _tool(Icons.insights_outlined, 'Statistiche di studio', null, inDrawer, () => StudyStats.screen(context)),
             _tool(Icons.event_note_outlined, 'Piano di studio per un esame', null, inDrawer, () async {
               final id = await StudyPlan.create(context);
@@ -1612,6 +1670,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool _isArchived(NotebookMeta m) =>
       !_pinned.contains(m.id) && DateTime.now().millisecondsSinceEpoch - m.updated > 180 * 86400000;
+
+  /// Nome del documento scansionato e, se serve, la sua scadenza.
+  Future<(String, DateTime?)?> _askScanInfo(String def) async {
+    final t = TextEditingController(text: def);
+    DateTime? exp;
+    return showDialog<(String, DateTime?)>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setS) => AlertDialog(
+          title: const Text('Salva in "Documenti"'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: t, autofocus: true, decoration: const InputDecoration(labelText: 'Nome (es. Meldezettel, carta d\'identità)')),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_outlined),
+              title: Text(exp == null ? 'Scade? (facoltativo)' : 'Scade il ${exp!.day}/${exp!.month}/${exp!.year}'),
+              subtitle: exp == null ? null : const Text('Promemoria 30, 7 e 1 giorno prima'),
+              trailing: exp == null ? null : IconButton(icon: const Icon(Icons.close), onPressed: () => setS(() => exp = null)),
+              onTap: () async {
+                final p = await showDatePicker(
+                    context: c,
+                    initialDate: DateTime.now().add(const Duration(days: 365)),
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime(DateTime.now().year + 20));
+                if (p != null) setS(() => exp = p);
+              },
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annulla')),
+            FilledButton(
+                onPressed: () => Navigator.pop(c, (t.text.trim().isEmpty ? def : t.text.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), ' '), exp)),
+                child: const Text('Salva')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _weeklyToggle() async {
+    final st = await Storage.instance.loadSettings();
+    final on = st['weeklyNotice'] != true;
+    await Storage.instance.saveSettings({'weeklyNotice': on});
+    await WeeklyNotice.schedule(on);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(on ? 'Ogni domenica alle 18 ricevi il riepilogo della settimana' : 'Riepilogo della domenica disattivato')));
+  }
 
   Widget _tool(IconData icon, String title, String? sub, bool inDrawer, VoidCallback f) => ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),

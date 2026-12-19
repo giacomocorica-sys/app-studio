@@ -934,7 +934,55 @@ class Checklist {
       'Farmaci d\'emergenza e pallone autoespansibile',
       'Documentazione e consegna pronte',
     ]),
+    // Algoritmi d'emergenza (sintesi didattica: segui sempre il protocollo del tuo ospedale)
+    Checklist('Emergenza – Intubazione difficile imprevista (DAS)', [
+      'Chiama aiuto subito; dichiara "intubazione difficile"',
+      'Piano A: max 3 tentativi (+1 di un esperto), ottimizza posizione, videolaringoscopio, bougie, BURP',
+      'Mantieni ossigenazione tra i tentativi (maschera, ossigenazione apnoica)',
+      'Piano B: presidio sovraglottico di 2ª generazione (max 3 tentativi)',
+      'Se ventili: fermati e pensa – svegliare, intubare dal presidio con fibroscopio, tracheotomia/cricotiroidotomia?',
+      'Piano C: ventilazione in maschera a 2 operatori con cannula; considera sugammadex se rocuronio',
+      'CICO (non intubo, non ossigeno): dichiara CICO',
+      'Piano D: cricotiroidotomia con bisturi (bisturi n.10, bougie, tubo 6.0)',
+      'Dopo: documenta, informa il paziente, segnala come vie aeree difficili',
+    ]),
+    Checklist('Emergenza – Anafilassi perioperatoria', [
+      'Chiama aiuto, sospendi i possibili trigger (antibiotico, curaro, clorexidina, lattice)',
+      'ABC: O2 100%, assicura le vie aeree, solleva le gambe',
+      'Adrenalina IV a boli titolati (adulto 50 µg, ripetibili) o 0,5 mg IM se senza accesso',
+      'Cristalloidi rapidi (20 ml/kg), considera vasopressori/infusione di adrenalina se refrattaria',
+      'Se arresto: RCP e adrenalina da protocollo ALS',
+      'Terapia di seconda linea dopo la stabilizzazione (antistaminico, corticosteroide)',
+      'Triptasi: subito, a 1–2 ore e dopo 24 ore',
+      'Documenta e invia a consulenza allergologica',
+    ]),
+    Checklist('Emergenza – Ipertermia maligna', [
+      'Riconosci: EtCO2 che sale senza causa, tachicardia, rigidità, acidosi, febbre tardiva',
+      'Chiama aiuto, sospendi gli alogenati e la succinilcolina',
+      'Iperventila con O2 100% a flussi alti; filtri a carbone se disponibili',
+      'Passa a TIVA, termina o accorcia la chirurgia',
+      'Dantrolene 2,5 mg/kg IV, ripeti fino a risposta (anche oltre 10 mg/kg se serve)',
+      'Raffredda attivamente; tratta iperkaliemia, acidosi e aritmie',
+      'Monitora diuresi, CK, mioglobina, emogas',
+      'Ricovero in terapia intensiva; informa il paziente e la famiglia (test genetico)',
+    ]),
+    Checklist('Emergenza – Tossicità da anestetici locali (LAST)', [
+      'Interrompi l\'iniezione, chiama aiuto',
+      'Vie aeree e O2 100%, evita ipossia e acidosi',
+      'Convulsioni: benzodiazepine (evita il propofol a dosi alte se instabile)',
+      'Emulsione lipidica 20%: bolo 1,5 ml/kg in 2–3 min (peso ideale), poi infusione 0,25 ml/kg/min',
+      'Se instabile: ripeti il bolo e aumenta l\'infusione secondo protocollo (dose max ~12 ml/kg)',
+      'Arresto: RCP prolungata, adrenalina a dosi ridotte (≤1 µg/kg), evita vasopressina e lidocaina',
+      'Considera circolazione extracorporea se refrattario',
+      'Monitora per almeno 4–6 ore dopo',
+    ]),
   ];
+
+  /// Gli algoritmi d'emergenza arrivano anche a chi ha già le sue checklist.
+  static List<Checklist> _withEmergency(List<Checklist> l) {
+    final have = l.map((c) => c.title).toSet();
+    return [...l, ...defaults.where((d) => d.title.startsWith('Emergenza –') && !have.contains(d.title))];
+  }
 
   static Future<List<Checklist>> load() async {
     final s = SyncService.instance;
@@ -942,12 +990,12 @@ class Checklist {
       try {
         final d = await s.userMeta('checklist').get();
         final l = (d.data()?['l'] as List?)?.map((e) => Checklist.fromJson(e as Map)).toList();
-        if (l != null && l.isNotEmpty) return l;
+        if (l != null && l.isNotEmpty) return _withEmergency(l);
       } catch (_) {}
     }
     final st = await Storage.instance.loadSettings();
     final l = ((st['checklists'] as List?) ?? []).map((e) => Checklist.fromJson(e as Map)).toList();
-    return l.isEmpty ? defaults.map((c) => Checklist(c.title, List.of(c.items))).toList() : l;
+    return l.isEmpty ? defaults.map((c) => Checklist(c.title, List.of(c.items))).toList() : _withEmergency(l);
   }
 
   static Future<void> save(List<Checklist> l) async {

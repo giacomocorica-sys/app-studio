@@ -51,6 +51,7 @@ import 'lecture.dart';
 import 'german_tools.dart';
 import 'reading_modes.dart';
 import 'v32_tools.dart';
+import 'v33_tools.dart';
 import 'report.dart';
 import 'scan_ocr.dart';
 
@@ -1813,6 +1814,14 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Future<void> _openItem(PageModel page, PageItem it) async {
+    if (it.kind == 'mnote') {
+      await MarginNotes.open(context, _ctl!, page, focus: it.id, goTo: _goToPage);
+      return;
+    }
+    if (it.kind == 'link' && it.text == 'app:anestesia') {
+      await AnestesiaLink.open(context);
+      return;
+    }
     if (it.kind == 'link' && FolioLink.isLink(it.text)) {
       await FolioLink.open(context, it.text);
       return;
@@ -2020,7 +2029,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   /// Aggiunge una o più pagine con il testo, dopo quella corrente.
-  void _insertTextPages(String text, {String heading = '', bool atEnd = false}) {
+  void _insertTextPages(String text, {String heading = '', bool atEnd = false, int? after, bool quiet = false}) {
     final ctl = _ctl!;
     const margin = 56.0, fs = 12.0;
     final w = Storage.a4w - 2 * margin, maxH = Storage.a4h - 64 - margin;
@@ -2040,7 +2049,7 @@ class _EditorScreenState extends State<EditorScreen> {
       cur.add(p);
     }
     if (cur.isNotEmpty) chunks.add(cur.join('\n'));
-    var at = atEnd ? ctl.notebook.pages.length - 1 : _current.clamp(0, ctl.notebook.pages.length - 1);
+    var at = after ?? (atEnd ? ctl.notebook.pages.length - 1 : _current.clamp(0, ctl.notebook.pages.length - 1));
     final first = at + 1;
     for (final c in chunks) {
       ctl.insertBlankPage(at, template: PageTemplate.plain, paper: 0xFFFFFFFF);
@@ -2052,7 +2061,7 @@ class _EditorScreenState extends State<EditorScreen> {
               id: 'body_${newId()}', kind: 'text', x: margin, y: 64, w: w,
               h: measure([c]) + 4, text: c, fontSize: fs, color: 0xFF111111));
     }
-    _snack(chunks.length == 1 ? 'Pagina aggiunta' : '${chunks.length} pagine aggiunte');
+    if (!quiet) _snack(chunks.length == 1 ? 'Pagina aggiunta' : '${chunks.length} pagine aggiunte');
     if (atEnd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _tops.length > first) _goToPage(first);
@@ -2156,6 +2165,21 @@ class _EditorScreenState extends State<EditorScreen> {
                 leading: const Icon(Icons.menu_book_outlined),
                 title: const Text('Collega a una lezione coLanguage'),
                 onTap: () => Navigator.pop(ctx, 'unit')),
+            ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Foto di un cartello, modulo o lettera → parole nuove'),
+                subtitle: const Text('Aggiunge una pagina Vokabeln con le parole utili'),
+                onTap: () => Navigator.pop(ctx, 'photoVocab')),
+            ListTile(
+                leading: const Icon(Icons.headphones_outlined),
+                title: const Text('Ripeti in cuffia parole e frasi'),
+                subtitle: const Text('Tedesco → italiano → esempio, a ciclo'),
+                onTap: () => Navigator.pop(ctx, 'listen')),
+            ListTile(
+                leading: const Icon(Icons.bar_chart_rounded),
+                title: const Text('Livello di un testo (A1/A2/B1…)'),
+                subtitle: const Text('E le parole che non hai ancora nel vocabolario'),
+                onTap: () => Navigator.pop(ctx, 'level')),
             if (Platform.isAndroid)
               SwitchListTile(
                   secondary: const Icon(Icons.wb_sunny_outlined),
@@ -2190,6 +2214,15 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'unit':
         await GermanTools.linkUnit(context, ctl, _current.clamp(0, ctl.notebook.pages.length - 1));
+        break;
+      case 'photoVocab':
+        await PhotoVocab.run(context, ctl, _current.clamp(0, ctl.notebook.pages.length - 1));
+        break;
+      case 'listen':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VocabListen()));
+        break;
+      case 'level':
+        await TextLevel.run(context);
         break;
       case 'wotd':
         await Storage.instance.saveSettings({'wotd': !wotd});
@@ -2230,6 +2263,11 @@ class _EditorScreenState extends State<EditorScreen> {
             ('parallel', Icons.view_column_outlined, 'Traduzione affiancata del documento', null),
             ('pico', Icons.science_outlined, 'Scheda dell\'articolo (PICO)', null),
             ('privacy', Icons.privacy_tip_outlined, 'Controllo privacy del quaderno', 'Cerca nomi, date di nascita, codici prima di usare l\'AI'),
+            ('margin', Icons.help_outline_rounded, 'Domande a margine → lista per il tutor', 'Raccoglie le righe con il "?"'),
+            ('guided', Icons.speed_rounded, 'Lettura guidata riga per riga', 'Velocità regolabile'),
+            ('pubmed', Icons.biotech_outlined, 'Articoli correlati su PubMed', null),
+            ('slides', Icons.slideshow_outlined, 'Quaderno → diapositive (journal club)', null),
+            ('chapters', Icons.summarize_outlined, 'Riassunto all\'inizio di ogni capitolo', 'Usa l\'indice del PDF o i titoli'),
           ])
             ListTile(
                 leading: Icon(e.$2),
@@ -2275,7 +2313,26 @@ class _EditorScreenState extends State<EditorScreen> {
       case 'pico':
         await _articleCard();
         break;
-      case 'privacyX':
+      case 'margin':
+        await MarginQuestions.run(context, ctl, _media!);
+        break;
+      case 'guided':
+        await GuidedReading.open(context, ctl, _media!, _current.clamp(0, ctl.notebook.pages.length - 1));
+        break;
+      case 'pubmed':
+        await ctl.saveNow();
+        await SearchIndex.update(ctl.notebook, _media!);
+        if (!mounted) return;
+        await PubMedRelated.run(context, ctl.notebook.id, ctl.notebook.title);
+        break;
+      case 'slides':
+        await ctl.saveNow();
+        if (!mounted) return;
+        final id = await NotebookToSlides.run(context, ctl, _media!);
+        if (id != null && mounted) _snack('Diapositive create nella libreria');
+        break;
+      case 'chapters':
+        await _chapterSummaries();
         break;
       case 'privacy':
         await ctl.saveNow();
@@ -2980,6 +3037,109 @@ class _EditorScreenState extends State<EditorScreen> {
     ctl.pagesChanged();
   }
 
+  /// 63. Un riassunto all'inizio di ogni capitolo (indice del PDF o titoli trovati).
+  Future<void> _chapterSummaries() async {
+    final ctl = _ctl!;
+    final pages = ctl.notebook.pages;
+    var src = ctl.notebook.toc ?? const <Map<String, dynamic>>[];
+    if (src.isEmpty && pages.any((p) => p.kind == 'pdf')) {
+      try {
+        ctl.notebook.toc = await Storage.instance.readPdfToc(ctl.notebook);
+        src = ctl.notebook.toc ?? const [];
+      } catch (_) {}
+      if (src.isEmpty) src = await AutoToc.cached(ctl.notebook.id) ?? await AutoToc.build(ctl.notebook);
+    }
+    final pos = {for (var i = 0; i < pages.length; i++) pages[i].id: i};
+    final top = <(String, int)>[];
+    final minL = src.isEmpty ? 0 : src.map((e) => ((e['l'] as num?)?.toInt() ?? 0)).reduce(math.min);
+    for (final e in src) {
+      final i = pos[e['p']];
+      if (i == null || ((e['l'] as num?)?.toInt() ?? 0) != minL) continue;
+      if (top.isEmpty || top.last.$2 != i) top.add(('${e['t']}', i));
+    }
+    if (top.length < 2) {
+      _snack('Non trovo almeno due capitoli: aggiungi segnalibri o usa un PDF con indice');
+      return;
+    }
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Riassunto per capitolo'),
+        content: Text('Ho trovato ${top.length} capitoli. Prima di ognuno aggiungo una pagina con il riassunto (punti chiave, definizioni, numeri). '
+            'Con Gemini gratuito ci vuole circa un minuto ogni 10 capitoli.\n\nNon usarlo con dati di pazienti.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Crea')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await ctl.saveNow();
+    await SearchIndex.update(ctl.notebook, _media!);
+    final texts = await SearchIndex.texts(ctl.notebook.id);
+    final ranges = <(String, int, int)>[
+      for (var k = 0; k < top.length; k++) (top[k].$1, top[k].$2, k + 1 < top.length ? top[k + 1].$2 : pages.length),
+    ];
+    final summaries = <int, String>{};
+    final progress = ValueNotifier<String>('Capitolo 1 di ${ranges.length}');
+    var cancel = false;
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 16),
+          Expanded(child: ValueListenableBuilder<String>(valueListenable: progress, builder: (_, v, __) => Text(v))),
+        ]),
+        actions: [TextButton(onPressed: () => cancel = true, child: const Text('Interrompi'))],
+      ),
+    );
+    var failed = 0;
+    try {
+      for (var k = 0; k < ranges.length && !cancel; k++) {
+        progress.value = 'Capitolo ${k + 1} di ${ranges.length}: ${ranges[k].$1}';
+        final b = StringBuffer();
+        for (var i = ranges[k].$2; i < ranges[k].$3 && b.length < 14000; i++) {
+          b.writeln(texts[pages[i].id] ?? '');
+        }
+        final t = b.toString().trim();
+        if (t.length < 200) continue;
+        String? out;
+        for (var tries = 0; tries < 2 && out == null && !cancel; tries++) {
+          try {
+            out = await SmartInk.ask(
+                'Riassumi capitoli di libri e appunti di medicina in italiano, in modo chiaro e fedele al testo.',
+                'Capitolo: "${ranges[k].$1}". Scrivi un riassunto breve (massimo 250 parole) con: punti chiave (elenco), '
+                'definizioni importanti, numeri/dosi se presenti. Usa # per il titolo e - per gli elenchi. Testo:\n\n$t');
+          } catch (e) {
+            if ('$e'.contains('429')) await Future.delayed(const Duration(seconds: 61));
+          }
+        }
+        if (out == null) {
+          failed++;
+        } else {
+          summaries[k] = out;
+        }
+      }
+    } finally {
+      nav.pop();
+    }
+    if (summaries.isEmpty || !mounted) {
+      _snack(cancel ? 'Interrotto' : 'Non sono riuscito a creare i riassunti: controlla la connessione e la chiave Gemini');
+      return;
+    }
+    // dall'ultimo al primo, così le posizioni dei capitoli precedenti non cambiano
+    for (final k in summaries.keys.toList()..sort((a, b) => b.compareTo(a))) {
+      _insertTextPages(SmartInk.markdownToPlain(summaries[k]!),
+          heading: 'RIASSUNTO – ${ranges[k].$1.toUpperCase()}', after: ranges[k].$2 - 1, quiet: true);
+    }
+    _snack('${summaries.length} riassunti aggiunti all\'inizio dei capitoli${failed > 0 ? ' ($failed non riusciti)' : ''}');
+  }
+
   Future<void> _indexSheet() async {
     final ctl = _ctl!;
     final pages = ctl.notebook.pages;
@@ -3287,6 +3447,8 @@ class _EditorScreenState extends State<EditorScreen> {
             ('doubt', Icons.help_outline, 'Aggiungi un dubbio per il tutor'),
             ('calc', Icons.calculate_outlined, 'Calcolatrice'),
             ('stamp', Icons.approval_outlined, 'Timbro (da ripassare, chiedere al tutor…)'),
+            ('mnotes', Icons.sticky_note_2_outlined, 'Note a margine'),
+            ('drug', Icons.medication_liquid_outlined, 'Nuova scheda farmaco'),
             if (AnestesiaLink.available) ('anest', Icons.medication_outlined, 'Apri l\'app Anestesia (calcolo dosi)'),
             ('report', Icons.bug_report_outlined, 'Segnala un problema'),
             if (Platform.isWindows) ('snip', Icons.screenshot_monitor_outlined, 'Ritaglio dello schermo nella pagina'),
@@ -3338,6 +3500,23 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'anest':
         await AnestesiaLink.open(context);
+        break;
+      case 'mnotes':
+        await MarginNotes.open(context, ctl, _currentPage, goTo: _goToPage);
+        break;
+      case 'drug':
+        final at = _current.clamp(0, ctl.notebook.pages.length - 1);
+        ctl.insertBlankPage(at, template: PageTemplate.anDrug, paper: 0xFFFFFFFF);
+        final pg = ctl.notebook.pages[at + 1];
+        if (AnestesiaLink.available) {
+          const label = '→ Calcola la dose nell\'app Anestesia';
+          ctl.addItem(pg, PageItem(id: newId(), kind: 'text', x: pg.w - 300, y: 30, w: 260, h: 20, text: label, fontSize: 12, color: 0xFF1E4FD8));
+          ctl.addItem(pg, PageItem(id: newId(), kind: 'link', x: pg.w - 303, y: 27, w: 266, h: 26, text: 'app:anestesia'));
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _goToPage(at + 1);
+        });
+        _snack(AnestesiaLink.available ? 'Scheda farmaco aggiunta: il link in alto apre il calcolatore' : 'Scheda farmaco aggiunta');
         break;
       case 'report':
         await ProblemReport.open(context);

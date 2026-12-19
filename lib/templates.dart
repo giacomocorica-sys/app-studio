@@ -687,5 +687,128 @@ void drawTemplate(
         s.line(Offset(m, top + rh2 - 2), Offset(w - m, top + rh2 - 2), 0.8, strong);
       }
       return;
+    case PageTemplate.anDrug:
+      header('Scheda farmaco', 'Ricontrolla sempre dosi e diluizioni col protocollo del tuo ospedale');
+      void f2(String l, double y) {
+        s.text(l, Offset(m, y), 9.5, ink, bold: true);
+        s.line(Offset(m + 120, y + 12), Offset(w - m, y + 12), 0.6, line);
+      }
+      f2('Nome / classe', 88);
+      f2('Meccanismo', 112);
+      const blocks = [
+        'Indicazioni',
+        'Dose (mg/kg · bolo · infusione)',
+        'Diluizione e preparazione',
+        'Inizio d\'azione · picco · durata',
+        'Effetti collaterali',
+        'Controindicazioni e cautele',
+        'Interazioni · antidoto',
+        'Note pratiche (pediatria, anziani, IRC, gravidanza)',
+      ];
+      final bh2 = (h - 150 - m) / blocks.length;
+      for (var i = 0; i < blocks.length; i++) {
+        final top = 142 + i * bh2;
+        s.rect(Rect.fromLTWH(m, top, w - 2 * m, 17), 0, strong, fill: tint);
+        s.text(blocks[i], Offset(m + 6, top + 3), 9, ink, bold: true);
+        ruled(top + 34, top + bh2 - 4, 17, left: m, right: w - m);
+      }
+      return;
+
+    case PageTemplate.enVocab:
+      header('Vocabulary', 'Inglese medico (americano) · word, pronunciation, Italian, example');
+      final ec = [m, m + 150, m + 260, m + 390, w - m - 26, w - m];
+      final en = ['Word', 'Pronunciation', 'Italiano', 'Collocation', 'ok'];
+      for (var i = 0; i < en.length; i++) {
+        s.text(en[i], Offset(ec[i] + 4, 86), 9, soft, bold: true);
+      }
+      s.line(Offset(m, 102), Offset(w - m, 102), 0.9, strong);
+      for (var y = 102.0; y + 54 <= h - m + 1; y += 54) {
+        final mid = y + 26;
+        for (final x in ec) {
+          s.line(Offset(x, y), Offset(x, mid), 0.5, line);
+        }
+        s.line(Offset(m, mid), Offset(w - m, mid), 0.4, line);
+        s.text('e.g.', Offset(m + 3, mid + 8), 8, soft);
+        s.line(Offset(m + 30, y + 50), Offset(w - m, y + 50), 0.4, line);
+        s.line(Offset(m, y + 54), Offset(w - m, y + 54), 0.8, strong);
+      }
+      return;
+
+    case PageTemplate.enPhrases:
+      header('Clinical phrases', 'Frasi utili in inglese · situazione → frase → traduzione');
+      const sits = ['History taking', 'Pre-op visit & consent', 'Induction & airway', 'Handover (SBAR)', 'Recovery & pain', 'Talking to family', 'Case presentation'];
+      final sh = (h - 96 - m) / sits.length;
+      for (var i = 0; i < sits.length; i++) {
+        final top = 90 + i * sh;
+        s.rect(Rect.fromLTWH(m, top, w - 2 * m, 17), 0, strong, fill: tint);
+        s.text(sits[i], Offset(m + 6, top + 3), 9.5, ink, bold: true);
+        for (var y = top + 38; y < top + sh - 4; y += 34) {
+          s.line(Offset(m, y), Offset(w - m, y), 0.6, line);
+          s.line(Offset(m + 16, y + 16), Offset(w - m, y + 16), 0.35, line);
+        }
+      }
+      return;
+
+    case PageTemplate.trItinerary:
+      header('Itinerario', 'Giorno per giorno · prenotazioni · spostamenti');
+      s.text('Viaggio', const Offset(m, 88), 9.5, soft, bold: true);
+      s.line(const Offset(m + 52, 100), Offset(w - m, 100), 0.6, line);
+      final dh = (h - 120 - m) / 5;
+      for (var i = 0; i < 5; i++) {
+        final top = 114 + i * dh;
+        s.rect(Rect.fromLTWH(m, top, 62, dh - 8), 0, strong, fill: tint);
+        s.text('Giorno', Offset(m + 6, top + 6), 8.5, soft);
+        s.text('Data', Offset(m + 6, top + 30), 8.5, soft);
+        final x0 = m + 70;
+        s.text('Mattina', Offset(x0, top + 2), 8.5, soft, bold: true);
+        s.text('Pomeriggio', Offset(x0, top + (dh - 8) / 3 + 2), 8.5, soft, bold: true);
+        s.text('Sera · dove dormo', Offset(x0, top + 2 * (dh - 8) / 3 + 2), 8.5, soft, bold: true);
+        ruled(top + 18, top + dh - 10, 16, left: x0, right: w - m);
+      }
+      return;
+
+    case PageTemplate.trPacking:
+      header('Valigia e documenti', 'Spunta mentre prepari');
+      const cols2 = [
+        ('Documenti', ['Carta d\'identità / passaporto', 'Permesso di soggiorno', 'Patente', 'Tessera sanitaria / assicurazione', 'Carte di credito', 'Biglietti e prenotazioni', 'Contanti']),
+        ('Elettronica', ['Telefono e caricatore', 'Power bank', 'Adattatore prese', 'Cuffie', 'Tablet / S Pen', 'Orologio e caricatore']),
+        ('Salute', ['Farmaci abituali', 'Antidolorifico', 'Cerotti', 'Crema solare', 'Occhiali / lenti']),
+        ('Vestiti', ['Intimo', 'Magliette', 'Pantaloni', 'Felpa / giacca', 'Costume', 'Scarpe comode', 'Pigiama']),
+      ];
+      final cw2 = (w - 2 * m - 12) / 2;
+      for (var g = 0; g < cols2.length; g++) {
+        final x = m + (g % 2) * (cw2 + 12);
+        var y = 90.0 + (g ~/ 2) * ((h - 100 - m) / 2);
+        s.rect(Rect.fromLTWH(x, y, cw2, 18), 0, strong, fill: tint);
+        s.text(cols2[g].$1, Offset(x + 6, y + 3), 9.5, ink, bold: true);
+        y += 26;
+        for (final it in cols2[g].$2) {
+          s.rect(Rect.fromLTWH(x + 2, y + 1, 9, 9), 0.8, strong);
+          s.text(it, Offset(x + 16, y - 1), 9, ink);
+          y += 19;
+        }
+        for (var k = 0; k < 4; k++) {
+          s.rect(Rect.fromLTWH(x + 2, y + 1, 9, 9), 0.8, strong);
+          s.line(Offset(x + 16, y + 11), Offset(x + cw2, y + 11), 0.4, line);
+          y += 19;
+        }
+      }
+      return;
+
+    case PageTemplate.shopping:
+      header('Lista della spesa', 'Condividila in tempo reale: le spunte si vedono su tutti i telefoni');
+      const reparti = ['Frutta e verdura', 'Pane e pasta', 'Latticini e uova', 'Carne e pesce', 'Dispensa', 'Bevande', 'Casa e igiene', 'Altro'];
+      final rw = (w - 2 * m - 12) / 2;
+      final rh3 = (h - 96 - m) / 4;
+      for (var i = 0; i < reparti.length; i++) {
+        final x = m + (i % 2) * (rw + 12);
+        final top = 90 + (i ~/ 2) * rh3;
+        s.text(reparti[i], Offset(x, top), 9.5, ink, bold: true);
+        for (var y = top + 22; y < top + rh3 - 8; y += 20) {
+          s.rect(Rect.fromLTWH(x, y - 9, 9, 9), 0.8, strong);
+          s.line(Offset(x + 14, y), Offset(x + rw, y), 0.5, line);
+        }
+      }
+      return;
   }
 }

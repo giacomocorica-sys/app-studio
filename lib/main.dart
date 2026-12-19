@@ -27,6 +27,7 @@ import 'storage.dart';
 import 'german_tools.dart';
 import 'report.dart';
 import 'reading_modes.dart';
+import 'v33_tools.dart' show WeeklyNotice;
 import 'sync.dart';
 
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
@@ -79,6 +80,7 @@ Future<void> main(List<String> args) async {
   // parola del giorno: riprogrammo i prossimi 7 giorni con parole nuove
   Storage.instance.loadSettings().then((st) {
     if (st['wotd'] == true) GermanTools.scheduleWordOfDay();
+    if (st['weeklyNotice'] == true) WeeklyNotice.schedule(true);
   });
 }
 
