@@ -141,8 +141,19 @@ class _PageCanvasState extends State<PageCanvas> {
   // ---------------------------------------------------------------------------
   // Input
 
+  final _selBarKey = GlobalKey();
+
+  /// I tocchi sulla barra della selezione (elimina, colore, raddrizza…) vanno ai pulsanti.
+  bool _onSelBar(PointerDownEvent e) {
+    final bar = _selBarKey.currentContext?.findRenderObject() as RenderBox?;
+    if (bar == null || !bar.hasSize || !bar.attached) return false;
+    final l = bar.globalToLocal(e.position);
+    return (Offset.zero & bar.size).inflate(4).contains(l);
+  }
+
   bool _allow(PointerDownEvent e) {
     if (ctl.tool == Tool.hand) return false;
+    if (_onSelBar(e)) return false;
     final me = _mediaEdit;
     if (me != null) {
       final it = page.items.where((i) => i.id == me).firstOrNull;
@@ -2083,6 +2094,7 @@ class _PageCanvasState extends State<PageCanvas> {
               (r) {
                 r
                   ..allow = _allow
+                  ..exclude = _onSelBar
                   ..palmGuard = (() => !ctl.fingerDraw)
                   ..onStart = _onStart
                   ..onUpdate = _onUpdate
@@ -2187,6 +2199,7 @@ class _PageCanvasState extends State<PageCanvas> {
                     scale: 1 / widget.zoom,
                     alignment: Alignment.topLeft,
                     child: Material(
+                      key: _selBarKey,
                       elevation: 4,
                       borderRadius: BorderRadius.circular(24),
                       child: Row(
@@ -2302,6 +2315,7 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
   VoidCallback? onEnd;
   VoidCallback? onCancel;
   void Function(Offset local)? onTap;
+  bool Function(PointerDownEvent e)? exclude;
 
   static int _activeStylus = 0;
   int? _drawingPointer;
@@ -2312,6 +2326,7 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   bool isPointerAllowed(PointerDownEvent event) {
+    if (exclude?.call(event) ?? false) return false;
     if (allow?.call(event) ?? false) return true;
     if (event.kind == PointerDeviceKind.touch &&
         _activeStylus > 0 &&
