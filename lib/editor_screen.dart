@@ -3111,7 +3111,7 @@ class _EditorScreenState extends State<EditorScreen> {
         String? out;
         for (var tries = 0; tries < 2 && out == null && !cancel; tries++) {
           try {
-            out = await SmartInk.ask(
+            out = await AiQuick.ask(
                 'Riassumi capitoli di libri e appunti di medicina in italiano, in modo chiaro e fedele al testo.',
                 'Capitolo: "${ranges[k].$1}". Scrivi un riassunto breve (massimo 250 parole) con: punti chiave (elenco), '
                 'definizioni importanti, numeri/dosi se presenti. Usa # per il titolo e - per gli elenchi. Testo:\n\n$t');

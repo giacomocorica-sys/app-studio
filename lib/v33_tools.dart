@@ -875,7 +875,7 @@ class NotebookToSlides {
     );
     if (how == null || !context.mounted) return null;
     final nb = ctl.notebook;
-    return withProgress(context, 'Preparo le diapositive…', () async {
+    return withProgress<String?>(context, 'Preparo le diapositive…', () async {
       final deck = Deck(w: 960, h: 540);
       final id = newId();
       final dir = await Storage.instance.dirOf(id);
@@ -1170,7 +1170,7 @@ class _MarginNotesSheetState extends State<_MarginNotesSheet> {
                 : ListView(children: [
                     for (final r in rows)
                       ListTile(
-                        tileColor: r.$3.id == widget.focus ? Color(r.$3.color).withValues(alpha: 0.25) : null,
+                        tileColor: r.$3.id == widget.focus ? Color(r.$3.color).withOpacity(0.25) : null,
                         leading: CircleAvatar(radius: 10, backgroundColor: Color(r.$3.color)),
                         title: Text(r.$3.text),
                         subtitle: _all ? Text('Pagina ${r.$1 + 1}') : null,
