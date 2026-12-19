@@ -28,15 +28,19 @@ class ReadingMode {
         0, 0, 0, 1, 0,
       ];
 
-  static List<double> _sepia() => const [
-        0.393 * 0.9 + 0.1, 0.769 * 0.9, 0.189 * 0.9, 0, 0, //
-        0.349 * 0.9, 0.686 * 0.9 + 0.1, 0.168 * 0.9, 0, 0,
-        0.272 * 0.8, 0.534 * 0.8, 0.131 * 0.8 + 0.1, 0, 0,
+  // Seppia vera: prima scala di grigi (luminanza), poi tinta calda; così le
+  // righe chiare restano visibili e non si "brucia" il bianco.
+  static List<double> _sepia() => _lumaTint(240, 224, 190);
+
+  static List<double> _lumaTint(double r, double g, double b) => [
+        0.299 * r / 255, 0.587 * r / 255, 0.114 * r / 255, 0, 0, //
+        0.299 * g / 255, 0.587 * g / 255, 0.114 * g / 255, 0, 0,
+        0.299 * b / 255, 0.587 * b / 255, 0.114 * b / 255, 0, 0,
         0, 0, 0, 1, 0,
       ];
 
   // Notte: inverte la luminosità (bianco → scuro) mantenendo i colori riconoscibili.
-  static List<double> _night(double r, double g, double b) {
+  static List<double> _night(double r, double g, double b, {List<double> base = const [26, 28, 32]}) {
     // inversione + rotazione di 180° della tinta ≈ luminosità invertita
     const inv = <double>[
       0.333, -0.667, -0.667, 0, 255, //
@@ -44,11 +48,18 @@ class ReadingMode {
       -0.667, -0.667, 0.333, 0, 255,
       0, 0, 0, 1, 0,
     ];
-    // poi tinta (r,g,b) sul risultato
-    return [
-      for (var row = 0; row < 4; row++)
-        for (var col = 0; col < 5; col++) inv[row * 5 + col] * (row == 0 ? r : row == 1 ? g : row == 2 ? b : 1),
-    ];
+    final tint = [r, g, b, 1.0];
+    final out = <double>[];
+    for (var row = 0; row < 4; row++) {
+      // il fondo non è nero pieno ma un grigio/marrone scuro (più riposante)
+      final bs = row < 3 ? base[row] : 0.0;
+      final k = row < 3 ? 1 - bs / 255 : 1.0;
+      for (var col = 0; col < 5; col++) {
+        final v = inv[row * 5 + col] * tint[row] * k;
+        out.add(col == 4 && row < 3 ? v + bs : v);
+      }
+    }
+    return out;
   }
 
   static final all = <ReadingMode>[
@@ -58,7 +69,7 @@ class ReadingMode {
     ReadingMode('sage', 'Verde salvia', 'Riposante per le letture lunghe', _tint(226, 237, 222), const Color(0xFFE2EDDE)),
     ReadingMode('grey', 'Grigio carta', 'Meno contrasto, meno abbagliamento', _tint(232, 232, 228), const Color(0xFFE8E8E4)),
     ReadingMode('night', 'Notte scura', 'Fondo scuro, testo chiaro', _night(0.92, 0.92, 0.95), const Color(0xFF26282E), dark: true),
-    ReadingMode('amber', 'Notte calda', 'Fondo scuro con filtro ambra: meno luce blu prima di dormire', _night(1.0, 0.78, 0.5),
+    ReadingMode('amber', 'Notte calda', 'Fondo scuro con filtro ambra: meno luce blu prima di dormire', _night(1.0, 0.8, 0.52, base: const [34, 26, 16]),
         const Color(0xFF2E2418),
         dark: true),
   ];

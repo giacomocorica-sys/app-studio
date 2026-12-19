@@ -112,11 +112,12 @@ void _setupShortcuts() {
 
 /// Dal widget nella schermata Home: apre l'ultimo quaderno usato.
 Future<void> _handleLaunch(String action) async {
-  if (action != 'open_last') return;
+  if (action != 'open_last' && action != 'record_last') return;
+  final record = action == 'record_last';
   for (var i = 0; i < 60 && appNavigator.currentState == null; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 50));
   }
-  final metas = await Storage.instance.list();
+  final metas = (await Storage.instance.list()).where((m) => !record || (!m.isDoc && !m.isSheet && !m.isSlides && m.kind != 'folder')).toList();
   if (metas.isEmpty) return;
   metas.sort((a, b) => b.updated.compareTo(a.updated));
   final m = metas.first;
@@ -133,7 +134,7 @@ Future<void> _handleLaunch(String action) async {
               ? SheetScreen(notebookId: m.id)
               : m.isSlides
                   ? SlidesScreen(notebookId: m.id)
-                  : EditorScreen(notebookId: m.id)));
+                  : EditorScreen(notebookId: m.id, autoRecord: record)));
 }
 
 /// Avvio separato per la nota rapida dalla schermata di blocco (Android):

@@ -23,6 +23,11 @@ class QuickWidget : AppWidgetProvider() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             v.setOnClickPendingIntent(R.id.w_last, PendingIntent.getActivity(context, 2, last, flags))
+            val rec = Intent(context, MainActivity::class.java).apply {
+                putExtra("app_studio_action", "record_last")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            v.setOnClickPendingIntent(R.id.w_rec, PendingIntent.getActivity(context, 4, rec, flags))
             val lib = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }

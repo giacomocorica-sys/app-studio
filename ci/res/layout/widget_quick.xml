@@ -11,6 +11,10 @@
         android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
         android:background="@drawable/widget_btn" android:text="📖  Ultimo quaderno"
         android:textColor="#F7F1E3" android:textSize="14sp"/>
+    <TextView android:id="@+id/w_rec" android:layout_width="0dp" android:layout_weight="0.8"
+        android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
+        android:background="@drawable/widget_btn" android:text="●  Registra"
+        android:textColor="#FF8A80" android:textSize="14sp"/>
     <TextView android:id="@+id/w_lib" android:layout_width="0dp" android:layout_weight="0.7"
         android:layout_height="match_parent" android:layout_margin="4dp" android:gravity="center"
         android:background="@drawable/widget_btn" android:text="▦  Libreria"
