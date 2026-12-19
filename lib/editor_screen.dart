@@ -47,6 +47,7 @@ import 'io_helpers.dart';
 import 'picker.dart';
 import 'auto_toc.dart';
 import 'md_pdf.dart';
+import 'lecture.dart';
 import 'scan_ocr.dart';
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
@@ -1208,6 +1209,15 @@ class _EditorScreenState extends State<EditorScreen> {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.audio_file_outlined),
+              title: const Text('Registrazione di una lezione'),
+              subtitle: const Text('Audio o video (Zoom, Meet, Teams…): la trascrivo e riassumo'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _importRecording();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.content_paste_rounded),
               title: const Text('Incolla ritaglio'),
               subtitle: const Text('L\'ultimo ritaglio fatto col lazo (anche da un PDF)'),
@@ -1439,12 +1449,66 @@ class _EditorScreenState extends State<EditorScreen> {
   // ---------------------------------------------------------------------------
   // Note vocali sincronizzate con la scrittura
 
+  bool _recSystem = false;
+
   Future<void> _startRecording() async {
+    final dir0 = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
+    if (SystemAudio.available) {
+      // PC: anche l'audio delle lezioni online (qualsiasi app di videochiamata)
+      if (!mounted) return;
+      final src = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Cosa registro?')),
+            ListTile(
+              leading: const Icon(Icons.cast_for_education_outlined),
+              title: const Text('Lezione online: audio del computer + microfono'),
+              subtitle: const Text('Zoom, Google Meet, Teams, Webex, Skype… anche nel browser'),
+              onTap: () => Navigator.pop(ctx, 'both'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.speaker_outlined),
+              title: const Text('Solo audio del computer'),
+              subtitle: const Text('Ascolti in silenzio: la tua voce non viene registrata'),
+              onTap: () => Navigator.pop(ctx, 'sys'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.mic_none),
+              title: const Text('Solo microfono'),
+              subtitle: const Text('Lezione in aula o nota vocale'),
+              onTap: () => Navigator.pop(ctx, 'mic'),
+            ),
+          ]),
+        ),
+      );
+      if (src == null || !mounted) return;
+      if (src != 'mic') {
+        final name = 'aud_${newId()}.wav';
+        try {
+          await SystemAudio.start('$dir0/$name', withMic: src == 'both');
+        } catch (e) {
+          _snack('Registrazione non avviata: $e');
+          return;
+        }
+        PaperFeel.muted = true;
+        setState(() {
+          _recSystem = true;
+          _recStart = DateTime.now().millisecondsSinceEpoch;
+          _recFile = name;
+          _recPage = _current;
+        });
+        _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) setState(() {});
+        });
+        return;
+      }
+    }
     if (!await _recorder.hasPermission()) {
       _snack('Serve il permesso del microfono');
       return;
     }
-    final dir = (await Storage.instance.dirOf(_ctl!.notebook.id)).path;
+    final dir = dir0;
     final name = 'aud_${newId()}.m4a';
     await _recorder.start(
       const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 96000),
@@ -1464,7 +1528,17 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _stopRecording() async {
     final start = _recStart, file = _recFile;
     _recTimer?.cancel();
-    await _recorder.stop();
+    if (_recSystem) {
+      _recSystem = false;
+      try {
+        final warn = await withProgress(context, 'Salvo la registrazione…', () => SystemAudio.stop());
+        if (warn != null) _snack(warn);
+      } catch (e) {
+        _snack('Registrazione non riuscita: $e');
+      }
+    } else {
+      await _recorder.stop();
+    }
     PaperFeel.muted = false;
     if (start == null || file == null) return;
     final dur = DateTime.now().millisecondsSinceEpoch - start;
@@ -1505,8 +1579,13 @@ class _EditorScreenState extends State<EditorScreen> {
             Text('Registrazione ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
                 style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600)),
             const SizedBox(width: 8),
-            const Expanded(
-              child: Text('Scrivi pure: i tratti restano collegati all\'audio',
+            Expanded(
+              child: Text(
+                  _recSystem
+                      ? 'Audio del computer: scrivi pure, i tratti restano collegati'
+                      : (Platform.isAndroid
+                          ? 'Solo microfono (Android non permette di registrare Zoom/Meet): scrivi pure'
+                          : 'Scrivi pure: i tratti restano collegati all\'audio'),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.black54)),
             ),
@@ -1527,8 +1606,21 @@ class _EditorScreenState extends State<EditorScreen> {
       _pos = Duration.zero;
       _isPlaying = true;
     });
+    _silences = const [];
+    if (it.file.toLowerCase().endsWith('.wav')) {
+      // per saltare le pause lunghe (solo WAV, cioè le registrazioni dal PC)
+      unawaited(File('$dir/${it.file}').readAsBytes().then((b) => _silences = findSilences(b)));
+    }
     _posSub = _player.onPositionChanged.listen((d) {
       if (!mounted) return;
+      if (_skipSilence) {
+        for (final r in _silences) {
+          if (d.inMilliseconds >= r.$1 && d.inMilliseconds < r.$2 - 300) {
+            _player.seek(Duration(milliseconds: r.$2 - 200));
+            break;
+          }
+        }
+      }
       setState(() => _pos = d);
       _ctl!.playback.value = PlaybackState(it.st, it.st + it.duration, it.st + d.inMilliseconds);
     });
@@ -1538,6 +1630,85 @@ class _EditorScreenState extends State<EditorScreen> {
       _ctl!.playback.value = null;
     });
     await _player.play(DeviceFileSource('$dir/${it.file}'));
+    try {
+      await _player.setPlaybackRate(_rate);
+    } catch (_) {}
+  }
+
+  double _rate = 1.0;
+  bool _skipSilence = false;
+  List<(int, int)> _silences = const [];
+
+  Future<void> _cycleRate() async {
+    const rates = [1.0, 1.25, 1.5, 1.75, 2.0];
+    _rate = rates[(rates.indexOf(_rate) + 1) % rates.length];
+    try {
+      await _player.setPlaybackRate(_rate);
+    } catch (_) {}
+    setState(() {});
+  }
+
+  /// Cerca una parola nella trascrizione e salta a quel punto dell'audio.
+  Future<void> _searchInRecording(PageItem it) async {
+    final page = _pageOfItem(it);
+    final cur = page?.items.firstWhere((i) => i.id == it.id, orElse: () => it) ?? it;
+    if (cur.text.trim().isEmpty) {
+      _snack('Prima trascrivi la registrazione: poi puoi cercarci dentro');
+      return;
+    }
+    final q = TextEditingController();
+    final hits = ValueNotifier<List<(int, String)>>([]);
+    final line = RegExp(r'^\[(\d+):(\d{2})(?::(\d{2}))?\]\s*(.*)$');
+    final rows = <(int, String)>[];
+    var last = 0;
+    for (final l in cur.text.split('\n')) {
+      final m = line.firstMatch(l.trim());
+      if (m != null) {
+        final a = int.parse(m.group(1)!), b = int.parse(m.group(2)!);
+        last = m.group(3) != null ? (a * 3600 + b * 60 + int.parse(m.group(3)!)) : a * 60 + b;
+        rows.add((last, m.group(4)!));
+      } else if (l.trim().isNotEmpty) {
+        rows.add((last, l.trim()));
+      }
+    }
+    void run(String v) {
+      final t = v.trim().toLowerCase();
+      hits.value = t.isEmpty ? [] : rows.where((r) => r.$2.toLowerCase().contains(t)).take(60).toList();
+    }
+
+    final sec = await showDialog<int>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Cerca nella registrazione'),
+        content: SizedBox(
+          width: 420,
+          height: 380,
+          child: Column(children: [
+            TextField(controller: q, autofocus: true, decoration: const InputDecoration(hintText: 'Parola o frase…'), onChanged: run),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ValueListenableBuilder<List<(int, String)>>(
+                valueListenable: hits,
+                builder: (_, v, __) => v.isEmpty
+                    ? const Center(child: Text('Scrivi per cercare: tocchi un risultato e l\'audio salta lì'))
+                    : ListView(children: [
+                        for (final h in v)
+                          ListTile(
+                            dense: true,
+                            leading: Text('${h.$1 ~/ 60}:${(h.$1 % 60).toString().padLeft(2, '0')}'),
+                            title: Text(h.$2, maxLines: 3, overflow: TextOverflow.ellipsis),
+                            onTap: () => Navigator.pop(c, h.$1),
+                          ),
+                      ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (sec == null) return;
+    if (_playing?.id != it.id || !_isPlaying) await _playAudio(it);
+    await _player.seek(Duration(seconds: sec));
   }
 
   void _closePlayer() {
@@ -1587,14 +1758,25 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
               ),
               Text(f(total)),
-              IconButton(
-                  tooltip: 'Trascrivi',
-                  icon: const Icon(Icons.subtitles_outlined),
-                  onPressed: () => _transcribe(it)),
-              IconButton(
-                  tooltip: 'Riassumi la nota vocale',
-                  icon: const Icon(Icons.summarize_outlined),
-                  onPressed: () => _summarizeAudio(it)),
+              TextButton(
+                  onPressed: _cycleRate,
+                  child: Text('${_rate == _rate.roundToDouble() ? _rate.toStringAsFixed(0) : _rate.toString()}×')),
+              PopupMenuButton<String>(
+                tooltip: 'Altro',
+                onSelected: (v) {
+                  if (v == 'search') _searchInRecording(it);
+                  if (v == 'tr') _transcribe(it);
+                  if (v == 'sum') _summarizeAudio(it);
+                  if (v == 'skip') setState(() => _skipSilence = !_skipSilence);
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'search', child: ListTile(leading: Icon(Icons.manage_search_rounded), title: Text('Cerca nella registrazione'))),
+                  const PopupMenuItem(value: 'tr', child: ListTile(leading: Icon(Icons.subtitles_outlined), title: Text('Trascrivi'))),
+                  const PopupMenuItem(value: 'sum', child: ListTile(leading: Icon(Icons.summarize_outlined), title: Text('Riassunto e flashcard'))),
+                  if (it.file.toLowerCase().endsWith('.wav'))
+                    CheckedPopupMenuItem(value: 'skip', checked: _skipSilence, child: const Text('Salta le pause lunghe')),
+                ],
+              ),
               IconButton(icon: const Icon(Icons.close), onPressed: _closePlayer),
             ],
           ),
@@ -1641,6 +1823,8 @@ class _EditorScreenState extends State<EditorScreen> {
     return null;
   }
 
+  /// Trascrizione di una registrazione: Gemini (senza limite di durata, a
+  /// pezzi) oppure, sul PC, Whisper offline per le lezioni con casi clinici.
   Future<void> _transcribe(PageItem it, {bool quiet = false}) async {
     final ctl = _ctl!;
     var text = it.text;
@@ -1651,23 +1835,75 @@ class _EditorScreenState extends State<EditorScreen> {
         _snack('File audio non trovato su questo dispositivo');
         return;
       }
-      final bytes = await f.readAsBytes();
-      if (bytes.length > 19 * 1024 * 1024) {
-        _snack('Registrazione troppo lunga per la trascrizione gratuita (max ~25 minuti)');
-        return;
+      var engine = 'gemini';
+      var model = 'small';
+      if (WhisperLocal.available && mounted) {
+        final smallReady = await WhisperLocal.ready('small'), baseReady = await WhisperLocal.ready('base');
+        if (!mounted) return;
+        final pick = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const ListTile(title: Text('Come trascrivo?')),
+              ListTile(
+                leading: const Icon(Icons.cloud_outlined),
+                title: const Text('Gemini (online)'),
+                subtitle: const Text('Veloce e preciso, riconosce chi parla. L\'audio passa da Google: niente dati di pazienti.'),
+                onTap: () => Navigator.pop(ctx, 'gemini'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text('Whisper sul PC (offline, privato)${smallReady ? '' : ' · la prima volta scarica ~470 MB'}'),
+                subtitle: const Text('Niente esce dal computer: adatto alle lezioni con casi clinici. Più lento.'),
+                onTap: () => Navigator.pop(ctx, 'whisper:small'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bolt_outlined),
+                title: Text('Whisper veloce (offline)${baseReady ? '' : ' · la prima volta scarica ~140 MB'}'),
+                subtitle: const Text('Meno preciso, ma molto più rapido sul portatile'),
+                onTap: () => Navigator.pop(ctx, 'whisper:base'),
+              ),
+            ]),
+          ),
+        );
+        if (pick == null) return;
+        engine = pick.split(':').first;
+        if (pick.contains(':')) model = pick.split(':').last;
       }
       if (!mounted) return;
-      final out = await withProgress(
-          context,
-          'Trascrivo la registrazione…',
-          () => AiQuick.ask(
-                'Trascrivi registrazioni audio di lezioni e riunioni in modo fedele.',
-                'Trascrivi questa registrazione nella lingua parlata. Metti un riferimento di tempo [mm:ss] '
-                    'all\'inizio di ogni paragrafo. Rispondi solo con la trascrizione.',
-                audio: bytes,
-                audioMime: 'audio/mp4',
-              ));
-      if (out == null || !mounted) return;
+      final label = ValueNotifier<String>('Preparo…');
+      final cancel = CancelToken();
+      final nav = Navigator.of(context, rootNavigator: true);
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AlertDialog(
+          content: Row(children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(child: ValueListenableBuilder<String>(valueListenable: label, builder: (_, v, __) => Text(v))),
+          ]),
+          actions: [TextButton(onPressed: () => cancel.cancelled = true, child: const Text('Annulla'))],
+        ),
+      );
+      String? out;
+      try {
+        if (engine == 'whisper') {
+          out = await WhisperLocal.transcribe(f.path, model: model, onProgress: (v) => label.value = v, cancel: cancel);
+        } else {
+          final bytes = await f.readAsBytes();
+          final dur = it.duration > 0 ? it.duration : wavDurationMs(bytes);
+          out = await LongTranscriber.transcribe(bytes, audioMimeOf(f.path),
+              durationMs: dur, onProgress: (v) => label.value = v, cancel: cancel, name: it.file);
+        }
+      } on NeedsGeminiKey {
+        if (mounted) _snack('Serve la chiave Gemini: Impostazioni → AI');
+      } catch (e) {
+        if (mounted) _snack(cancel.cancelled ? 'Trascrizione annullata' : 'Trascrizione non riuscita: $e');
+      } finally {
+        nav.pop();
+      }
+      if (out == null || out.trim().isEmpty || !mounted) return;
       text = out;
       final page = _pageOfItem(it);
       if (page != null) {
@@ -1679,10 +1915,81 @@ class _EditorScreenState extends State<EditorScreen> {
     final res = await showTextResult(context,
         title: 'Trascrizione',
         text: text,
-        note: 'Salvata con la nota vocale: la trovi anche nella ricerca e nell\'AI.',
-        actions: {'page': 'Inserisci in una pagina'});
+        note: 'Salvata con la registrazione: la trovi nella ricerca, nell\'AI e cercando dentro il lettore audio.',
+        actions: {'notes': 'Riassunto + flashcard', 'page': 'Inserisci in una pagina'});
     if (res == null) return;
-    _insertTextPages(res.$2, heading: 'TRASCRIZIONE');
+    if (res.$1 == 'notes') {
+      await _lectureNotes(res.$2);
+    } else {
+      _insertTextPages(res.$2, heading: 'TRASCRIZIONE');
+    }
+  }
+
+  /// Dalla trascrizione: appunti strutturati in pagine + flashcard di ripasso.
+  Future<void> _lectureNotes(String transcript) async {
+    final ctl = _ctl!;
+    final r = await withProgress(context, 'Preparo riassunto e flashcard…', () async {
+      final sum = await LongTranscriber.summarize(transcript);
+      final cards = await LongTranscriber.flashcards(transcript);
+      return (sum, cards);
+    });
+    if (r == null || !mounted) return;
+    final res = await showTextResult(context,
+        title: 'Appunti della lezione',
+        text: r.$1,
+        note: '${r.$2.length} flashcard pronte. Correggi pure il testo prima di salvarlo.',
+        actions: {'page': 'Pagine nel quaderno', 'word': 'Documento Word'});
+    if (res == null || !mounted) return;
+    if (res.$1 == 'page') {
+      _insertTextPages(SmartInk.markdownToPlain(res.$2), heading: 'APPUNTI DELLA LEZIONE');
+    } else {
+      final nb = ctl.notebook;
+      final doc = await Storage.instance.createDoc('${nb.title} – lezione', SmartInk.markdownToQuill(res.$2), folder: nb.folder);
+      if (mounted) unawaited(Navigator.of(context).push(MaterialPageRoute(builder: (_) => DocScreen(notebookId: doc.id))));
+    }
+    if (r.$2.isNotEmpty) {
+      final n = await addFlashcards(ctl.notebook.id, r.$2, page: _current + 1);
+      _snack('$n flashcard aggiunte al ripasso del quaderno');
+    }
+  }
+
+  /// Importa una registrazione (audio o video di Zoom, Meet, Teams…).
+  Future<void> _importRecording() async {
+    final ctl = _ctl!;
+    final r = await FolioPicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['m4a', 'mp3', 'wav', 'aac', 'ogg', 'oga', 'flac', 'mp4', 'webm', 'mov', 'mkv']);
+    final f = (r == null || r.files.isEmpty) ? null : r.files.first;
+    if (f == null || f.path == null || !mounted) return;
+    final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : 'm4a';
+    final dir = (await Storage.instance.dirOf(ctl.notebook.id)).path;
+    final name = 'aud_${newId()}.$ext';
+    await File(f.path!).copy('$dir/$name');
+    var dur = 0;
+    try {
+      final p = AudioPlayer();
+      await p.setSourceDeviceFile('$dir/$name');
+      dur = (await p.getDuration())?.inMilliseconds ?? 0;
+      await p.dispose();
+    } catch (_) {}
+    if (dur == 0 && ext == 'wav') dur = wavDurationMs(await File('$dir/$name').readAsBytes()) ?? 0;
+    final page = _currentPage;
+    final n = page.items.where((i) => i.kind == 'audio').length;
+    final item = PageItem(id: newId(), kind: 'audio', x: 20, y: 20 + n * 34.0, w: 170, h: 28, file: name, duration: dur, st: 0);
+    ctl.addItem(page, item);
+    if (!mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Registrazione aggiunta'),
+        content: Text('"${f.name}" è nella pagina. Vuoi trascriverla e preparare riassunto e flashcard adesso?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Dopo')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Trascrivi')),
+        ],
+      ),
+    );
+    if (go == true && mounted) await _transcribe(item);
   }
 
   /// Aggiunge una o più pagine con il testo, dopo quella corrente.
@@ -2931,11 +3238,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final page = _pageOfItem(it);
     final text = page?.items.firstWhere((i) => i.id == it.id, orElse: () => it).text ?? it.text;
     if (text.trim().isEmpty || !mounted) return;
-    final out = await withProgress(context, 'Riassumo…', () => AiQuick.ask('Riassumi trascrizioni di lezioni e riunioni in italiano.',
-        'Riassumi in punti elenco i contenuti principali, poi elenca eventuali cose da fare o da approfondire.\n\n$text'));
-    if (out == null || !mounted) return;
-    final res = await showTextResult(context, title: 'Riassunto della nota vocale', text: out, actions: {'page': 'Inserisci in una pagina'});
-    if (res != null) _insertTextPages(SmartInk.markdownToPlain(res.$2), heading: 'RIASSUNTO');
+    await _lectureNotes(text);
   }
 
   /// Riassunto strutturato di un articolo scientifico in una pagina.

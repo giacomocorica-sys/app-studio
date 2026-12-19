@@ -600,6 +600,8 @@ enum ProcessStartMode { normal, inheritStdio, detached, detachedWithStdio }
 
 class Process {
   bool kill([dynamic signal]) => false;
+  Stream<List<int>> get stdout => const Stream<List<int>>.empty();
+  Stream<List<int>> get stderr => const Stream<List<int>>.empty();
   int get pid => 0;
   Future<int> get exitCode async => 0;
   static Future<ProcessResult> run(String executable, List<String> arguments,
