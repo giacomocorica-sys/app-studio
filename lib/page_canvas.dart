@@ -442,8 +442,14 @@ class _PageCanvasState extends State<PageCanvas> {
         if (s != null && s.length > 0) {
           final sb = s.bounds();
           final isTap = (sb[2] - sb[0]) < 4 && (sb[3] - sb[1]) < 4;
+          final mn = !isTap
+              ? null
+              : page.items.where((i) => i.kind == 'mnote' && i.rect.inflate(6).contains(Offset(sb[0], sb[1]))).firstOrNull;
           if (isTap && page.items.any((i) => i.kind == 'check') && _toggleCheckAt(Offset(sb[0], sb[1]))) {
             _live.value = null;
+          } else if (mn != null) {
+            _live.value = null;
+            widget.onOpenItem(page, mn);
           } else if (ctl.penGestures &&
               !_shapeLocked &&
               _rulerEdge == null &&

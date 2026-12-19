@@ -512,7 +512,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 icon: Icons.shopping_cart_outlined,
                 color: const Color(0xFFE9A23B),
                 title: 'Liste di casa e spesa',
-                subtitle: 'Da condividere con ⋮ → Condividi in tempo reale',
+                subtitle: 'Da condividere: menu del quaderno → Condividi in tempo reale',
                 onTap: () async {
                   Navigator.pop(ctx);
                   final nb = await Storage.instance.createHouseLists(folder: _folderId);
