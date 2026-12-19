@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show FontVariation;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'ai.dart' show geminiMessenger;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -340,6 +341,7 @@ class AppStudio extends StatelessWidget {
 
   Widget _app(BuildContext context) {
     return MaterialApp(
+      scaffoldMessengerKey: geminiMessenger,
       title: 'Folio',
       themeMode: AppPrefs.mode,
       builder: (context, child) {

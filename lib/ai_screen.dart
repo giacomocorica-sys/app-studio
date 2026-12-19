@@ -76,6 +76,11 @@ class _AiScreenState extends State<AiScreen> {
 
   GeminiClient get client => GeminiClient(_key!, _model);
 
+  String get _shownModel {
+    final a = GeminiClient.activeModel.value;
+    return a.isNotEmpty && a != _model ? '$a (al posto di $_model, al limite)' : _model;
+  }
+
   Future<List<Map<String, dynamic>>> material() =>
       NotebookMaterial.parts(widget.ctl.notebook, widget.media, scope);
 
@@ -147,8 +152,8 @@ class _AiScreenState extends State<AiScreen> {
               ),
               child: Text(
                 _wholeNotebook
-                    ? 'Materiale: tutto il quaderno · $_model'
-                    : 'Materiale: pagina ${widget.currentPage + 1} · $_model',
+                    ? 'Materiale: tutto il quaderno · $_shownModel'
+                    : 'Materiale: pagina ${widget.currentPage + 1} · $_shownModel',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(color: const Color(0xFFE9DCC0)),
               ),
             ),
