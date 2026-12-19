@@ -422,17 +422,37 @@ void drawTemplate(
         s.text(a.$1, Offset(lx + 12, 55), 10, a.$2, bold: true);
         lx += 46;
       }
-      s.text('scrivi l\'articolo col suo colore · ok = la so', Offset(lx + 6, 56), 9, soft);
-      final cols = [m, m + 38, m + 168, m + 238, m + 348, w - m - 22, w - m];
-      final names = ['Art.', 'Wort', 'Plural', 'Italiano', 'Beispiel', 'ok'];
+      s.text('articolo col suo colore · sotto ogni parola, una riga intera per l\'esempio', Offset(lx + 6, 56), 9, soft);
+      final cols = [m, m + 38, m + 200, m + 300, w - m - 26, w - m];
+      final names = ['Art.', 'Wort', 'Plural', 'Italiano', 'ok'];
       for (var i = 0; i < names.length; i++) {
         s.text(names[i], Offset(cols[i] + 4, 86), 9, soft, bold: true);
       }
-      for (var y = 104.0; y < h - m; y += 24) {
-        s.line(Offset(m, y), Offset(w - m, y), 0.6, line);
+      s.line(Offset(m, 102), Offset(w - m, 102), 0.9, strong);
+      // ogni parola: riga della parola + riga intera per l'esempio
+      for (var y = 102.0; y + 54 <= h - m + 1; y += 54) {
+        final mid = y + 26;
+        for (final x in cols) {
+          s.line(Offset(x, y), Offset(x, mid), 0.5, line);
+        }
+        s.line(Offset(m, mid), Offset(w - m, mid), 0.4, line);
+        s.text('Bsp.', Offset(m + 3, mid + 8), 8, soft);
+        s.line(Offset(m + 30, y + 50), Offset(w - m, y + 50), 0.4, line);
+        s.line(Offset(m, y + 54), Offset(w - m, y + 54), 0.8, strong);
       }
-      for (final x in cols) {
-        s.line(Offset(x, 82), Offset(x, h - m), 0.5, line);
+      return;
+
+    case PageTemplate.deExamples:
+      header('Beispielsätze', 'Esempi: frase in tedesco e traduzione');
+      s.text('Wort / Thema', const Offset(m, 88), 10, soft, bold: true);
+      s.line(const Offset(m + 76, 100), Offset(w - m, 100), 0.6, line);
+      var n = 1;
+      for (var y = 116.0; y + 62 <= h - m + 1; y += 62, n++) {
+        s.text('$n', Offset(m, y + 10), 10, soft, bold: true);
+        s.text('de', Offset(m + 18, y + 12), 8, soft);
+        s.line(Offset(m + 36, y + 24), Offset(w - m, y + 24), 0.7, strong);
+        s.text('it', Offset(m + 18, y + 36), 8, soft);
+        s.line(Offset(m + 36, y + 48), Offset(w - m, y + 48), 0.4, line);
       }
       return;
 
@@ -449,28 +469,34 @@ void drawTemplate(
         fx += 22 + f.length * 5.6;
       }
       const pers = ['ich', 'du', 'er / sie / es', 'wir', 'ihr', 'sie / Sie'];
+      const rh = 24.0;
       final c1 = m + 86, c2 = m + 86 + (w - 2 * m - 86) / 2;
-      s.text('Präsens', Offset(c1 + 6, 146), 10, ink, bold: true);
-      s.text('Präteritum', Offset(c2 + 6, 146), 10, ink, bold: true);
+      s.text('Präsens', Offset(c1 + 6, 144), 10, ink, bold: true);
+      s.text('Präteritum', Offset(c2 + 6, 144), 10, ink, bold: true);
       for (var i = 0; i < pers.length; i++) {
-        final y = 164.0 + i * 26;
+        final y = 160.0 + i * rh;
         s.text(pers[i], Offset(m + 4, y + 6), 10, soft);
-        s.line(Offset(m, y + 24), Offset(w - m, y + 24), 0.6, line);
+        s.line(Offset(m, y + rh), Offset(w - m, y + rh), 0.6, line);
       }
-      s.rect(Rect.fromLTWH(m, 160, w - 2 * m, 26.0 * pers.length + 4), 0.8, strong);
-      s.line(Offset(c1, 160), Offset(c1, 164.0 + 26 * pers.length), 0.6, line);
-      s.line(Offset(c2, 160), Offset(c2, 164.0 + 26 * pers.length), 0.6, line);
-      var y0 = 164.0 + 26 * pers.length + 22;
-      for (final r in [('Perfekt', 'ich habe / bin + Partizip II'), ('Imperativ', 'du · ihr · Sie')]) {
-        s.text(r.$1, Offset(m, y0), 10, ink, bold: true);
-        s.text(r.$2, Offset(m + 70, y0 + 1), 8, soft);
-        s.line(Offset(m, y0 + 30), Offset(w - m, y0 + 30), 0.6, line);
-        y0 += 46;
-      }
+      s.rect(Rect.fromLTWH(m, 158, w - 2 * m, rh * pers.length + 2), 0.8, strong);
+      s.line(Offset(c1, 158), Offset(c1, 160.0 + rh * pers.length), 0.6, line);
+      s.line(Offset(c2, 158), Offset(c2, 160.0 + rh * pers.length), 0.6, line);
+      var y0 = 160.0 + rh * pers.length + 16;
+      // Perfekt e Imperativ affiancati, così resta più spazio agli esempi
+      s.text('Perfekt', Offset(m, y0), 10, ink, bold: true);
+      s.text('habe / bin + Partizip II', Offset(m + 48, y0 + 1), 8, soft);
+      s.line(Offset(m, y0 + 30), Offset(w / 2 - 10, y0 + 30), 0.6, line);
+      s.text('Imperativ', Offset(w / 2, y0), 10, ink, bold: true);
+      s.text('du · ihr · Sie', Offset(w / 2 + 58, y0 + 1), 8, soft);
+      s.line(Offset(w / 2, y0 + 30), Offset(w - m, y0 + 30), 0.6, line);
+      y0 += 44;
       s.rect(Rect.fromLTWH(m, y0, w - 2 * m, 20), 0, strong, fill: tint);
       s.text('Beispielsätze', Offset(m + 6, y0 + 4), 10, ink, bold: true);
-      s.text('frasi d\'esempio', Offset(m + 92, y0 + 5), 8, soft);
-      ruled(y0 + 44, h - m, 24, left: m, right: w - m);
+      s.text('frasi d\'esempio · riga piena: tedesco, riga chiara: italiano', Offset(m + 92, y0 + 5), 8, soft);
+      for (var y = y0 + 44; y < h - m; y += 44) {
+        s.line(Offset(m, y), Offset(w - m, y), 0.7, line);
+        if (y + 20 < h - m) s.line(Offset(m + 16, y + 20), Offset(w - m, y + 20), 0.35, line);
+      }
       return;
 
     case PageTemplate.deCases:

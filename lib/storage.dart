@@ -290,6 +290,7 @@ class Storage {
         pg(PageTemplate.deVocab),
         pg(PageTemplate.deVerb),
         pg(PageTemplate.deVerb),
+        pg(PageTemplate.deExamples),
         pg(PageTemplate.deCases),
         pg(PageTemplate.deWriting),
         pg(PageTemplate.deDialog),

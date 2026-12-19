@@ -201,6 +201,7 @@ enum PageTemplate {
   deLesson,
   deVocab,
   deVerb,
+  deExamples,
   deCases,
   deWriting,
   deDialog,
@@ -257,6 +258,8 @@ extension PageTemplateInfo on PageTemplate {
         return 'Vokabeln (der · die · das)';
       case PageTemplate.deVerb:
         return 'Scheda verbo';
+      case PageTemplate.deExamples:
+        return 'Esempi (Beispielsätze)';
       case PageTemplate.deCases:
         return 'Casi e declinazioni';
       case PageTemplate.deWriting:
@@ -286,6 +289,7 @@ extension PageTemplateInfo on PageTemplate {
       case PageTemplate.deLesson:
       case PageTemplate.deVocab:
       case PageTemplate.deVerb:
+      case PageTemplate.deExamples:
       case PageTemplate.deCases:
       case PageTemplate.deWriting:
       case PageTemplate.deDialog:

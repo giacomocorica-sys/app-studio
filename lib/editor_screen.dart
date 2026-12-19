@@ -360,9 +360,9 @@ class _EditorScreenState extends State<EditorScreen> {
             onPressed: _insertMenu,
           ),
           IconButton(
-            tooltip: 'Aggiungi pagina',
+            tooltip: _isGerman(nb) ? 'Aggiungi pagina di tedesco' : 'Aggiungi pagina',
             icon: const Icon(Icons.note_add_outlined),
-            onPressed: () => _addPage(withTemplate: false),
+            onPressed: () => _isGerman(nb) ? _addGermanPage() : _addPage(withTemplate: false),
           ),
           PopupMenuButton<String>(
             onSelected: _menu,
@@ -378,6 +378,8 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(
                   value: 'project', child: Text('Apri il progetto in Claude')),
               const PopupMenuDivider(),
+              if (_isGerman(nb))
+                const PopupMenuItem(value: 'addDe', child: Text('Aggiungi pagina di tedesco…')),
               const PopupMenuItem(
                   value: 'addT', child: Text('Aggiungi pagina con modello…')),
               if (!nb.pages[_current.clamp(0, nb.pages.length - 1)].isPdf)
@@ -892,6 +894,9 @@ class _EditorScreenState extends State<EditorScreen> {
     switch (v) {
       case 'addT':
         await _addPage(withTemplate: true);
+        break;
+      case 'addDe':
+        await _addGermanPage();
         break;
       case 'template':
         final p = ctl.notebook.pages[idx];
@@ -1651,6 +1656,56 @@ class _EditorScreenState extends State<EditorScreen> {
         if (mounted && _tops.length > first) _goToPage(first);
       });
     }
+  }
+
+  static bool _isGerman(Notebook nb) => nb.pages.any((p) => p.template.name.startsWith('de'));
+
+  /// Quaderno di tedesco: aggiunge una pagina scegliendo il tipo (parole, verbi, esempi…).
+  Future<void> _addGermanPage() async {
+    final ctl = _ctl!;
+    const types = [
+      (PageTemplate.deVocab, Icons.translate_rounded, 'Parole (Vokabeln)', 'der · die · das, plurale, traduzione e una riga per l\'esempio'),
+      (PageTemplate.deVerb, Icons.directions_run_rounded, 'Verbo', 'coniugazione, Perfekt, Imperativ ed esempi'),
+      (PageTemplate.deExamples, Icons.format_quote_rounded, 'Esempi (Beispielsätze)', 'frasi in tedesco con la traduzione sotto'),
+      (PageTemplate.deCases, Icons.table_chart_outlined, 'Casi e declinazioni', 'Nominativ, Akkusativ, Dativ, Genitiv e preposizioni'),
+      (PageTemplate.deLesson, Icons.school_outlined, 'Lezione', 'parole nuove, grammatica, frasi, domande e compiti'),
+      (PageTemplate.deWriting, Icons.edit_note_rounded, 'Schreiben', 'testo con margine per le correzioni e i tuoi errori'),
+      (PageTemplate.deDialog, Icons.forum_outlined, 'Dialogo', 'battute A/B ed espressioni utili'),
+    ];
+    final pick = await showModalBottomSheet<PageTemplate>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(title: Text('Aggiungi pagina di tedesco'), subtitle: Text('Viene inserita dopo la pagina aperta')),
+            for (final t in types)
+              ListTile(
+                leading: Icon(t.$2),
+                title: Text(t.$3),
+                subtitle: Text(t.$4),
+                onTap: () => Navigator.pop(ctx, t.$1),
+              ),
+            ListTile(
+              leading: const Icon(Icons.more_horiz_rounded),
+              title: const Text('Altri modelli…'),
+              onTap: () => Navigator.pop(ctx, PageTemplate.plain),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (pick == PageTemplate.plain) {
+      await _addPage(withTemplate: true);
+      return;
+    }
+    final at = _current.clamp(0, ctl.notebook.pages.length - 1);
+    ctl.insertBlankPage(at, template: pick);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tops.length > at + 1) _goToPage(at + 1);
+    });
+    _snack('Pagina "${pick.label}" aggiunta');
   }
 
   /// Riordina con l'AI: solo la pagina aperta o tutto il quaderno.
