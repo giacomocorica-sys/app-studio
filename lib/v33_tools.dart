@@ -111,9 +111,14 @@ class GuidedReading extends StatefulWidget {
   final List<String> lines;
 
   static Future<void> open(BuildContext context, EditorController ctl, MediaCache media, int fromPage) async {
+    await ctl.saveNow();
+    if (!context.mounted) return;
     final lines = await withProgress(context, 'Preparo il testo…', () async {
+      debugPrint('GR: update');
       await SearchIndex.update(ctl.notebook, media);
+      debugPrint('GR: texts');
       final texts = await SearchIndex.texts(ctl.notebook.id);
+      debugPrint('GR: ${texts.length}');
       final out = <String>[];
       for (var i = fromPage; i < ctl.notebook.pages.length && out.length < 4000; i++) {
         final t = texts[ctl.notebook.pages[i].id] ?? '';
