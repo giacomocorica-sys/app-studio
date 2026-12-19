@@ -713,8 +713,9 @@ public class MainActivity extends Activity {
         public void pickPdf(String key) {
             pdfKey = key == null ? "" : key;
             runOnUiThread(() -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(pdfKey.isEmpty() ? "*/*" : "application/pdf");
-                if (pdfKey.isEmpty()) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                boolean multi = pdfKey.isEmpty() || pdfKey.equals("book:");
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(multi ? "*/*" : "application/pdf");
+                if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/zip", "application/x-zip-compressed", "application/octet-stream"});
                 try { startActivityForResult(i, RQ_PDF); } catch (Exception e) { toast("Selezione dei file non disponibile"); }
             });
         }
