@@ -24,7 +24,7 @@ class MarkdownPdf {
     final ink = sf.PdfSolidBrush(sf.PdfColor(25, 28, 36));
     final accent = sf.PdfSolidBrush(sf.PdfColor(27, 42, 74));
 
-    String clean(String t) => t.replaceAll('**', '').replaceAll('__', '').replaceAll(RegExp(r'(?<!\w)\*(?!\s)|(?<!\s)\*(?!\w)'), '').trim();
+    String clean(String t) => t.replaceAll('→', '->').replaceAll('←', '<-').replaceAll('**', '').replaceAll('__', '').replaceAll(RegExp(r'(?<!\w)\*(?!\s)|(?<!\s)\*(?!\w)'), '').trim();
 
     void text(String t, sf.PdfFont font, {double indent = 0, double before = 0, double after = 5, sf.PdfBrush? brush, String? bullet}) {
       y += before;
@@ -96,7 +96,7 @@ class MarkdownPdf {
       } else if (l.startsWith('# ')) {
         text(clean(l.substring(2)), f(20, b: true), after: 10, brush: accent);
       } else if (RegExp(r'^[-*•] ').hasMatch(l)) {
-        text(clean(l.substring(2)), f(11), indent: 16 + (lead >= 2 ? 16 : 0), bullet: lead >= 2 ? '◦' : '•', after: 3);
+        text(clean(l.substring(2)), f(11), indent: 16 + (lead >= 2 ? 16 : 0), bullet: lead >= 2 ? '–' : '•', after: 3);
       } else if (RegExp(r'^\d+[.)] ').hasMatch(l)) {
         final m = RegExp(r'^(\d+[.)]) (.*)$').firstMatch(l)!;
         text(clean(m.group(2)!), f(11), indent: 20, bullet: m.group(1), after: 3);
