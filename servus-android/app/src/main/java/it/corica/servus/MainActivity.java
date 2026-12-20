@@ -58,6 +58,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private File webFile() { return new File(new File(getFilesDir(), "web"), "index.html"); }
 
+    /** Parole mandate da Folio aprendo l'app. */
+    private int wordsFrom(Intent i) {
+        if (i == null || !WordReceiver.ACT.equals(i.getAction())) return 0;
+        String list = i.getStringExtra("list");
+        i.removeExtra("list");
+        return list == null ? 0 : WordReceiver.storeList(this, list);
+    }
+
     static String actionOf(Intent i) {
         if (i == null) return null;
         try {
@@ -81,6 +89,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
         } catch (Exception ignored) { }
         pendingAction = actionOf(getIntent());
+        wordsFrom(getIntent());
         web = new WebView(this);
         web.setBackgroundColor(0xFFFAFAFA);
         setContentView(web);
@@ -258,6 +267,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         setIntent(i);
+        if (wordsFrom(i) > 0) js("window.__inbox&&window.__inbox()");
         String act = actionOf(i);
         if (act != null) {
             pendingAction = null;

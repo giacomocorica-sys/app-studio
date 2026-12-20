@@ -77,16 +77,27 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "folio/servus").setMethodCallHandler { call, result ->
             when (call.method) {
                 "installed" -> result.success(try { packageManager.getPackageInfo("it.corica.servus.app", 0); true } catch (e: Exception) { false })
-                "addWord" -> try {
-                    val i = Intent("it.corica.servus.ADD_WORD").apply {
-                        component = ComponentName("it.corica.servus.app", "it.corica.servus.WordReceiver")
-                        putExtra("de", call.argument<String>("de") ?: "")
-                        putExtra("it", call.argument<String>("it") ?: "")
-                        putExtra("ex", call.argument<String>("ex") ?: "")
+                // Ogni parola va a Servus con un messaggio "con ricevuta": se Servus non risponde
+                // (app addormentata dal risparmio energetico o versione vecchia) apro Servus con le parole.
+                "addWord", "addWords" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val list: List<Map<String, String>> = if (call.method == "addWords")
+                        (call.argument<List<Map<String, String>>>("list") ?: emptyList())
+                    else listOf(mapOf("de" to (call.argument<String>("de") ?: ""), "it" to (call.argument<String>("it") ?: ""), "ex" to (call.argument<String>("ex") ?: "")))
+                    servusSend(list, 0, ArrayList()) { missed ->
+                        if (missed.isEmpty()) { result.success("ok"); return@servusSend }
+                        try {
+                            val arr = org.json.JSONArray()
+                            for (w in missed) arr.put(org.json.JSONObject(w))
+                            startActivity(Intent("it.corica.servus.ADD_WORD").apply {
+                                component = ComponentName("it.corica.servus.app", "it.corica.servus.MainActivity")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra("list", arr.toString())
+                            })
+                            result.success("opened")
+                        } catch (e: Exception) { result.success("fail") }
                     }
-                    sendBroadcast(i)
-                    result.success(true)
-                } catch (e: Exception) { result.success(false) }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -182,5 +193,33 @@ class MainActivity : FlutterFragmentActivity() {
         super.onNewIntent(intent)
         val a = intent.getStringExtra("app_studio_action")
         if (a != null) channel?.invokeMethod("action", a)
+    }
+
+    /** Invia le parole una alla volta e raccoglie quelle che Servus non ha confermato. */
+    private fun servusSend(list: List<Map<String, String>>, k: Int, missed: ArrayList<Map<String, String>>, done: (List<Map<String, String>>) -> Unit) {
+        if (k >= list.size) { done(missed); return }
+        val w = list[k]
+        val h = Handler(Looper.getMainLooper())
+        var finished = false
+        val next = { ok: Boolean ->
+            if (!finished) {
+                finished = true
+                if (!ok) missed.add(w)
+                servusSend(list, k + 1, missed, done)
+            }
+        }
+        try {
+            val i = Intent("it.corica.servus.ADD_WORD").apply {
+                component = ComponentName("it.corica.servus.app", "it.corica.servus.WordReceiver")
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                putExtra("de", w["de"] ?: "")
+                putExtra("it", w["it"] ?: "")
+                putExtra("ex", w["ex"] ?: "")
+            }
+            sendOrderedBroadcast(i, null, object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context?, x: Intent?) { next(resultData == "ok") }
+            }, h, 0, null, null)
+            h.postDelayed({ next(false) }, 3000)
+        } catch (e: Exception) { next(false) }
     }
 }

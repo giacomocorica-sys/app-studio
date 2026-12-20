@@ -1,3 +1,23 @@
+  Future<void> _toServus() async {
+    final r = _r;
+    final word = '${r?['lemma'] ?? widget.word}';
+    final ex = widget.sentence.isNotEmpty ? widget.sentence : '${r?['esempio'] ?? ''}';
+    String res = 'fail';
+    try {
+      res = '${await _servusCh.invokeMethod('addWord', {'de': word, 'it': '${r?['traduzione'] ?? ''}', 'ex': ex})}';
+    } catch (_) {}
+    if (mounted) {
+      Navigator.pop(context);
+      _snack(
+          context,
+          res == 'ok' || res == 'true'
+              ? '«$word» aggiunta al ripasso di Servus Deutsch'
+              : res == 'opened'
+                  ? 'Servus Deutsch non rispondeva in sottofondo: l\'ho aperto per aggiungere «$word»'
+                  : 'Non riesco a raggiungere Servus Deutsch');
+    }
+  }
+
 // Funzioni aggiuntive per Word, Excel, PowerPoint e quaderni:
 // modelli Excel, tabella da foto, bibliografia, revisioni e commenti,
 // cestino, telecomando della presentazione, aiuto per il tedesco.

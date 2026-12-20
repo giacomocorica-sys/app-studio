@@ -128,7 +128,8 @@ class GermanTools {
       ),
     );
     if (go != true || !context.mounted) return;
-    var added = 0, toServus = 0;
+    var added = 0;
+    final toSend = <Map<String, String>>[];
     final cards = <(String, String)>[];
     final servusOk = !kIsWeb && Platform.isAndroid && (await _servus.invokeMethod<bool>('installed').catchError((_) => false) ?? false);
     for (var i = 0; i < rows.length; i++) {
@@ -141,16 +142,26 @@ class GermanTools {
       final ex = '${r['bsp'] ?? ''}'.trim();
       if (await VocabStore.add(word, it, grammar: plural.isEmpty ? '' : 'Plural: $plural', example: ex)) added++;
       cards.add((word, [it, if (plural.isNotEmpty) 'Plural: $plural', if (ex.isNotEmpty) ex].join('\n')));
-      if (servusOk) {
-        try {
-          if (await _servus.invokeMethod<bool>('addWord', {'de': word, 'it': it, 'ex': ex}) == true) toServus++;
-        } catch (_) {}
+      if (servusOk) toSend.add({'de': word, 'it': it, 'ex': ex});
+    }
+    var servusRes = '';
+    if (toSend.isNotEmpty) {
+      try {
+        servusRes = '${await _servus.invokeMethod('addWords', {'list': toSend})}';
+      } catch (_) {
+        servusRes = 'fail';
       }
     }
     await addFlashcards(ctl.notebook.id, cards);
     if (!context.mounted) return;
-    _snack(context,
-        '$added parole nel Vocabolario tedesco e ${cards.length} flashcard nel quaderno${servusOk ? ' · $toServus inviate a Servus Deutsch' : ''}');
+    final servusMsg = toSend.isEmpty
+        ? ''
+        : servusRes == 'ok'
+            ? ' · ${toSend.length} aggiunte a Servus Deutsch'
+            : servusRes == 'opened'
+                ? ' · Servus Deutsch non rispondeva in sottofondo: l\'ho aperto per aggiungerle'
+                : ' · non sono riuscito a raggiungere Servus Deutsch';
+    _snack(context, '$added parole nel Vocabolario tedesco e ${cards.length} flashcard nel quaderno$servusMsg');
   }
 
   static String _fixArt(Map r) {
