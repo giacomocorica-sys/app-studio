@@ -257,10 +257,18 @@ class ScanOcr {
           final h = (l[2] as num).toDouble() * k;
           final x = (l[3] as num).toDouble() * k, y = (l[1] as num).toDouble() * k;
           final w = (l.length > 4 ? (l[4] as num).toDouble() : 1600 - (l[3] as num).toDouble()) * k;
-          final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, math.max(4.0, h * 0.8));
+          // grandezza scelta perché la riga occupi la stessa larghezza della scansione:
+          // così ogni parola cade sopra la parola vera (dizionario, evidenziatore, selezione)
+          final txt = '${l[0]}';
+          var size = math.max(4.0, h * 0.8);
           try {
-            g.drawString('${l[0]}', font,
-                bounds: Rect.fromLTWH(x, y, w, h));
+            final mw = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size).measureString(txt).width;
+            if (mw > 0) size = (size * w / mw).clamp(3.0, h * 1.6);
+          } catch (_) {}
+          final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size);
+          try {
+            g.drawString(txt, font,
+                bounds: Rect.fromLTWH(x, y + (h - size) / 2, w + size, math.max(h, size * 1.3)));
             wrote++;
           } catch (_) {}
         }
