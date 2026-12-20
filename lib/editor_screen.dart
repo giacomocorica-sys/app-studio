@@ -1,10 +1,12 @@
 import 'io.dart';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, compute;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -394,6 +396,8 @@ class _EditorScreenState extends State<EditorScreen> {
               if (!nb.pages[_current.clamp(0, nb.pages.length - 1)].isPdf)
                 const PopupMenuItem(
                     value: 'template', child: Text('Modello di questa pagina…')),
+              if (nb.pages[_current.clamp(0, nb.pages.length - 1)].isPdf)
+                const PopupMenuItem(value: 'readable', child: Text('Rendi leggibile questa pagina…')),
               const PopupMenuItem(
                   value: 'delete', child: Text('Elimina questa pagina')),
               const PopupMenuDivider(),
@@ -742,15 +746,20 @@ class _EditorScreenState extends State<EditorScreen> {
                       key: ValueKey(pages[i].id),
                       left: widths[i] > baseW ? 12 : left,
                       top: tops[i],
-                      child: PageCanvas(
-                        page: pages[i],
-                        controller: ctl,
-                        displayWidth: widths[i],
-                        visible: _visible.contains(i),
-                        zoom: _zoom,
-                        media: _media!,
-                        onOpenItem: _openItem,
-                        splitDrag: widget.inSplit,
+                      child: GestureDetector(
+                        // solo il dito: la penna continua a scrivere normalmente
+                        supportedDevices: const {PointerDeviceKind.touch},
+                        onLongPress: pages[i].isPdf ? () => _pageLongPress(pages[i]) : null,
+                        child: PageCanvas(
+                          page: pages[i],
+                          controller: ctl,
+                          displayWidth: widths[i],
+                          visible: _visible.contains(i),
+                          zoom: _zoom,
+                          media: _media!,
+                          onOpenItem: _openItem,
+                          splitDrag: widget.inSplit,
+                        ),
                       ),
                     ),
                 ],
@@ -918,6 +927,9 @@ class _EditorScreenState extends State<EditorScreen> {
         final p = ctl.notebook.pages[idx];
         final r = await showTemplateSheet(context, p.template, p.paper, initialDate: p.date);
         if (r != null) ctl.setTemplate(idx, r.$1, r.$2, r.$3);
+        break;
+      case 'readable':
+        await _pageLongPress(_currentPage, fromMenu: true);
         break;
       case 'delete':
         if (ctl.notebook.pages.length <= 1) {
@@ -1218,6 +1230,15 @@ class _EditorScreenState extends State<EditorScreen> {
                 _insertImage(ImageSource.camera);
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('PDF come pagine'),
+              subtitle: const Text('Tutto il file o solo alcune pagine, dopo questa'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _insertPdfPages();
+              },
+            ),
             if (Platform.isAndroid)
               ListTile(
                 leading: const Icon(Icons.document_scanner_outlined),
@@ -1354,13 +1375,16 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   /// Foto → testo ordinato dall'AI → pagine PDF inserite dopo la pagina aperta.
-  Future<void> _photoToPdf(String path) async {
+  Future<void> _photoToPdf(String path, {Uint8List? pagePng, int? after}) async {
     final ctl = _ctl!;
-    final md = await withProgress(context, 'Leggo la foto…', () async {
-      final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
-      final frame = await codec.getNextFrame();
-      final png = (await frame.image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
-      frame.image.dispose();
+    final md = await withProgress(context, pagePng != null ? 'Leggo la pagina…' : 'Leggo la foto…', () async {
+      var png = pagePng;
+      if (png == null) {
+        final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+        final frame = await codec.getNextFrame();
+        png = (await frame.image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+        frame.image.dispose();
+      }
       return AiQuick.ask(
         'Trascrivi documenti fotografati in testo pulito, fedele all\'originale, senza inventare nulla.',
         'Trascrivi tutto il contenuto di questa foto (testo stampato e scrittura a mano) nella sua lingua originale, '
@@ -1385,10 +1409,11 @@ class _EditorScreenState extends State<EditorScreen> {
     try {
       final pdf = await MarkdownPdf.build(res.$2, 'foto_${DateTime.now().millisecondsSinceEpoch}');
       final pages = await Storage.instance.addPdf(ctl.notebook.id, pdf);
-      ctl.insertPages(_current, pages);
+      final at = after ?? _current;
+      ctl.insertPages(at, pages);
       _snack(pages.length == 1 ? 'Pagina PDF aggiunta' : '${pages.length} pagine PDF aggiunte');
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tops.length > _current + 1) _goToPage(_current + 1);
+        if (mounted && _tops.length > at + 1) _goToPage(at + 1);
       });
     } catch (e) {
       _snack('PDF non creato: $e');
@@ -2490,6 +2515,196 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  /// Inserisce un PDF (tutto o alcune pagine) dopo la pagina aperta.
+  Future<void> _insertPdfPages() async {
+    final ctl = _ctl!;
+    final res = await FolioPicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    final path = res?.files.single.path;
+    if (path == null || !mounted) return;
+    setState(() => _busy = true);
+    List<PageModel> pages;
+    try {
+      pages = await Storage.instance.addPdf(ctl.notebook.id, path);
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      _snack('Non riesco ad aprire il PDF: $e');
+      return;
+    }
+    if (mounted) setState(() => _busy = false);
+    if (pages.isEmpty || !mounted) return;
+    var from = 1, to = pages.length;
+    if (pages.length > 1) {
+      final range = await _askPageRange(pages.length);
+      if (range == null || !mounted) return; // il file copiato resta inutilizzato: lo pulisce "Pulizia dello spazio"
+      (from, to) = range;
+    }
+    final chosen = pages.sublist(from - 1, to);
+    final at = _current.clamp(0, ctl.notebook.pages.length - 1);
+    ctl.insertPages(at, chosen);
+    ctl.notebook.toc = null;
+    AutoToc.reset(ctl.notebook.id);
+    await SearchIndex.forget(ctl.notebook.id);
+    var scanned = false;
+    try {
+      final bytes = await File('${_media!.dirPath}/${chosen.first.src}').readAsBytes();
+      scanned = kIsWeb ? ScanOcr.isScanned(bytes) : await compute(ScanOcr.isScanned, bytes);
+    } catch (_) {}
+    _snack('${chosen.length == 1 ? 'Pagina aggiunta' : '${chosen.length} pagine aggiunte'}'
+        '${scanned ? ': sono scansioni, tieni premuto con il dito su una pagina per renderla leggibile' : ''}');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tops.length > at + 1) _goToPage(at + 1);
+    });
+  }
+
+  Future<(int, int)?> _askPageRange(int n) async {
+    final a = TextEditingController(text: '1'), b = TextEditingController(text: '$n');
+    var all = true;
+    return showDialog<(int, int)>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setS) => AlertDialog(
+          title: Text('Il PDF ha $n pagine'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            RadioListTile<bool>(
+                contentPadding: EdgeInsets.zero,
+                value: true,
+                groupValue: all,
+                title: const Text('Tutte le pagine'),
+                onChanged: (v) => setS(() => all = true)),
+            RadioListTile<bool>(
+                contentPadding: EdgeInsets.zero,
+                value: false,
+                groupValue: all,
+                title: const Text('Solo alcune'),
+                onChanged: (v) => setS(() => all = false)),
+            if (!all)
+              Row(children: [
+                const Text('dalla '),
+                SizedBox(width: 56, child: TextField(controller: a, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
+                const Text(' alla '),
+                SizedBox(width: 56, child: TextField(controller: b, keyboardType: TextInputType.number, textAlign: TextAlign.center)),
+              ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () {
+                if (all) return Navigator.pop(c, (1, n));
+                var x = int.tryParse(a.text.trim()) ?? 1, y = int.tryParse(b.text.trim()) ?? n;
+                x = x.clamp(1, n);
+                y = y.clamp(1, n);
+                if (x > y) (x, y) = (y, x);
+                Navigator.pop(c, (x, y));
+              },
+              child: const Text('Aggiungi'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool _readableBusy = false;
+
+  /// Dito premuto a lungo su una pagina: se è una scansione propongo di renderla leggibile.
+  Future<void> _pageLongPress(PageModel p, {bool fromMenu = false}) async {
+    if (!p.isPdf || _readableBusy) return;
+    final ctl = _ctl!;
+    final nb = ctl.notebook;
+    Uint8List bytes;
+    try {
+      bytes = await File('${_media!.dirPath}/${p.src}').readAsBytes();
+    } catch (_) {
+      return;
+    }
+    final store = await ScanOcr.load(nb.id);
+    final ocrDone = store.containsKey(ScanOcr.key(p));
+    final hasText = ocrDone ||
+        (kIsWeb ? ScanOcr.pageHasText((bytes, p.pdfIndex)) : await compute(ScanOcr.pageHasText, (bytes, p.pdfIndex)));
+    if (hasText && !ocrDone) {
+      // PDF con testo: non è una scansione
+      if (fromMenu) _snack('Questa pagina ha già il testo: non è una scansione');
+      return;
+    }
+    if (!mounted) return;
+    HapticFeedback.mediumImpact();
+    final others = [
+      for (final q in nb.pages)
+        if (q.isPdf && q.src == p.src && q.id != p.id && !store.containsKey(ScanOcr.key(q))) q
+    ];
+    final idx = nb.pages.indexOf(p);
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            title: Text('Pagina ${idx + 1} · scansione', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(ocrDone
+                ? 'È già leggibile: puoi selezionare, copiare e cercare il testo.'
+                : 'Vuoi renderla leggibile? Potrai selezionare, copiare e cercare il testo.'),
+          ),
+          if (!ocrDone && ScanOcr.available)
+            ListTile(
+              leading: const Icon(Icons.text_fields_rounded),
+              title: const Text('Rendi leggibile questa pagina'),
+              subtitle: const Text('La pagina resta identica, sotto c\'è il testo. Funziona senza internet'),
+              onTap: () => Navigator.pop(ctx, 'one'),
+            ),
+          if (!ocrDone && ScanOcr.available && others.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.library_books_outlined),
+              title: Text('Rendi leggibili tutte le ${others.length + 1} pagine di questa scansione'),
+              onTap: () => Navigator.pop(ctx, 'all'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.auto_awesome_outlined),
+            title: const Text('Riscrivila in un PDF pulito con l\'AI'),
+            subtitle: const Text('Aggiunge dopo questa pagina una versione ordinata: titoli, elenchi, tabelle'),
+            onTap: () => Navigator.pop(ctx, 'ai'),
+          ),
+        ]),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (pick == 'ai') {
+      final png = await NotebookMaterial.renderPagePng(p, _media!, 1600);
+      if (png == null || !mounted) {
+        _snack('Non riesco a leggere la pagina');
+        return;
+      }
+      await _photoToPdf('', pagePng: png, after: idx);
+      return;
+    }
+    final keys = {ScanOcr.key(p), if (pick == 'all') ...others.map(ScanOcr.key)};
+    _readableBusy = true;
+    var lines = 0;
+    try {
+      await withProgress(context, keys.length == 1 ? 'Leggo il testo della pagina…' : 'Leggo il testo di ${keys.length} pagine…', () async {
+        final st = await ScanOcr.run(nb, p.src, only: keys);
+        for (final k in keys) {
+          lines += (st[k]?.length ?? 0);
+        }
+        await ScanOcr.embed(nb, p.src, st, only: keys);
+        await SearchIndex.forget(nb.id);
+        AutoToc.reset(nb.id);
+        return true;
+      });
+    } catch (e) {
+      _snack('Lettura non riuscita: $e');
+      return;
+    } finally {
+      _readableBusy = false;
+    }
+    if (!mounted) return;
+    _media!.reloadPdf(p.src);
+    _snack(lines == 0
+        ? 'Non ho trovato testo in questa scansione'
+        : keys.length == 1
+            ? 'Pagina leggibile: ora puoi selezionare e cercare il testo'
+            : '${keys.length} pagine leggibili: ora puoi selezionare e cercare il testo');
+  }
+
   Future<void> _scanIntoNotebook() async {
     final path = await scanDocumentPdf();
     if (path == null) return;
@@ -2498,7 +2713,7 @@ class _EditorScreenState extends State<EditorScreen> {
     try {
       final pages = await Storage.instance.addPdf(ctl.notebook.id, path);
       ctl.insertPages(_current, pages);
-      _snack('${pages.length} pagine scansionate aggiunte');
+      _snack('${pages.length} pagine scansionate aggiunte: tieni premuto con il dito su una pagina per renderla leggibile');
     } catch (e) {
       _snack('Scansione non riuscita: $e');
     } finally {

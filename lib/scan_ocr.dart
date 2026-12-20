@@ -61,6 +61,25 @@ class ScanOcr {
     } catch (_) {}
   }
 
+  /// true se la pagina [r.$2] del PDF ha già del testo (non è solo un'immagine).
+  static bool pageHasText((Uint8List, int) r) {
+    final doc = sf.PdfDocument(inputBytes: r.$1);
+    try {
+      if (r.$2 >= doc.pages.count) return true;
+      return sf.PdfTextExtractor(doc).extractText(startPageIndex: r.$2, endPageIndex: r.$2).trim().length >= 30;
+    } catch (_) {
+      return true;
+    } finally {
+      doc.dispose();
+    }
+  }
+
+  /// Chiavi delle pagine il cui testo è già scritto dentro il PDF.
+  static const embeddedKey = '__embedded';
+
+  static bool isEmbedded(Map<String, List<dynamic>> store, PageModel p) =>
+      (store[embeddedKey] ?? const []).contains(key(p));
+
   /// true se il PDF non ha testo (scansione).
   static bool isScanned(Uint8List bytes) {
     final doc = sf.PdfDocument(inputBytes: bytes);
@@ -81,7 +100,7 @@ class ScanOcr {
   }
 
   /// Riconosce il testo delle pagine del file [src] che non sono ancora state lette.
-  static Future<Map<String, List<dynamic>>> run(Notebook nb, String src) async {
+  static Future<Map<String, List<dynamic>>> run(Notebook nb, String src, {Set<String>? only}) async {
     final store = await load(nb.id);
     if (!available) return store;
     busy.add(nb.id);
@@ -92,6 +111,7 @@ class ScanOcr {
     try {
       for (final p in nb.pages) {
         if (p.kind != 'pdf' || p.src != src || store.containsKey(key(p))) continue;
+        if (only != null && !only.contains(key(p))) continue;
         Uint8List? png;
         try {
           png = await NotebookMaterial.renderPagePng(p, media, 1600);
@@ -210,18 +230,22 @@ class ScanOcr {
 
   /// Scrive il testo riconosciuto, invisibile, dentro il PDF: così si può
   /// selezionare, copiare e cercare come in un PDF normale.
-  static Future<void> embed(Notebook nb, String src, Map<String, List<dynamic>> store) async {
+  static Future<void> embed(Notebook nb, String src, Map<String, List<dynamic>> store, {Set<String>? only}) async {
     final dir = (await Storage.instance.dirOf(nb.id)).path;
     final path = '$dir/${src.isEmpty ? 'source.pdf' : src}';
     final f = File(path);
     if (!await f.exists()) return;
     final doc = sf.PdfDocument(inputBytes: await f.readAsBytes());
     var wrote = 0;
+    final wroteKeys = <String>[];
     try {
       for (final p in nb.pages) {
         if (p.kind != 'pdf' || p.src != src || p.pdfIndex >= doc.pages.count) continue;
+        if (only != null && !only.contains(key(p))) continue;
+        if (isEmbedded(store, p)) continue; // già scritto: non lo duplico
         final lines = store[key(p)];
         if (lines == null || lines.isEmpty) continue;
+        wroteKeys.add(key(p));
         final page = doc.pages[p.pdfIndex];
         final size = page.getClientSize();
         final k = size.width / 1600; // le righe sono in pixel su 1600 di larghezza
@@ -257,6 +281,8 @@ class ScanOcr {
           await tmp.delete();
         } catch (_) {}
       }
+      store[embeddedKey] = [...(store[embeddedKey] ?? const []), ...wroteKeys];
+      await _save(nb.id, store);
     } finally {
       doc.dispose();
     }
