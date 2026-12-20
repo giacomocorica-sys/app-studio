@@ -176,6 +176,8 @@ class _EditorScreenState extends State<EditorScreen> {
         try {
           final fresh = await Storage.instance.load(nb.id);
           _ctl?.replaceFromRemote(fresh);
+          _media?.retryMissingPdfs();
+          if (mounted) setState(() {});
         } catch (_) {}
       });
     } catch (e) {
@@ -840,7 +842,10 @@ class _EditorScreenState extends State<EditorScreen> {
             left: 0,
             right: 0,
             child: Center(
-              child: Container(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.restricted || isBoard ? null : _askGoToPage,
+                child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(
                   color: const Color(0xCC1B2A4A),
@@ -857,11 +862,43 @@ class _EditorScreenState extends State<EditorScreen> {
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                 ),
               ),
+              ),
             ),
           ),
         ],
       );
     });
+  }
+
+  /// Tocco su "Pagina X di Y": scrivi il numero e ci vai.
+  Future<void> _askGoToPage() async {
+    final n = _ctl!.notebook.pages.length;
+    final c = TextEditingController();
+    void go(BuildContext ctx) {
+      final v = int.tryParse(c.text.trim());
+      if (v == null) return;
+      Navigator.pop(ctx, v);
+    }
+    final v = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Vai alla pagina'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(hintText: '1 – $n', helperText: 'Sei a pagina ${_current + 1} di $n'),
+          onSubmitted: (_) => go(ctx),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => go(ctx), child: const Text('Vai')),
+        ],
+      ),
+    );
+    if (v == null || !mounted) return;
+    _goToPage((v - 1).clamp(0, n - 1));
   }
 
   // ---------------------------------------------------------------------------

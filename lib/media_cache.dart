@@ -84,6 +84,13 @@ class MediaCache extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Riprova ad aprire i PDF che non si erano aperti (arrivati dopo con la sincronizzazione).
+  void retryMissingPdfs() {
+    for (final src in _pdfs.entries.where((e) => !e.value.loaded).map((e) => e.key).toList()) {
+      reloadPdf(src);
+    }
+  }
+
   PdfPageCache pdf(String src) {
     return _pdfs.putIfAbsent(src, () {
       final c = PdfPageCache('$dirPath/$src');

@@ -12,6 +12,9 @@ class PdfPageCache extends ChangeNotifier {
 
   final String path;
   PdfDocument? _doc;
+
+  /// false finché il file non si è aperto (es. PDF non ancora scaricato).
+  bool get loaded => _doc != null;
   Future<void>? _opening;
   bool _disposed = false;
 

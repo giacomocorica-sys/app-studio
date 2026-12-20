@@ -380,6 +380,7 @@ class SyncService extends ChangeNotifier {
     _state['device'] = _device;
     await _saveState();
     _listen();
+    unawaited(_repairFiles());
     status = 'Sincronizzata';
     notifyListeners();
   }
@@ -407,6 +408,38 @@ class SyncService extends ChangeNotifier {
 
   Map<String, dynamic> get _driveIds =>
       (_state['drive'] as Map<String, dynamic>?) ?? (_state['drive'] = <String, dynamic>{});
+
+  /// Elenco dei file su Drive di un quaderno (PDF, foto, audio…), come nel documento del quaderno.
+  Map<String, dynamic> _filesMap(String id) {
+    final out = <String, dynamic>{};
+    for (final e in _driveIds.entries) {
+      if (!e.key.startsWith('$id/') || e.value == null) continue;
+      final name = e.key.substring(id.length + 1);
+      out[name.replaceAll('.', '_')] = {'name': name, 'id': '${e.value}'};
+    }
+    return out;
+  }
+
+  /// Una volta sola: rimette nell'elenco i file che i salvataggi precedenti avevano cancellato,
+  /// così gli altri dispositivi scaricano i PDF mancanti (pagine bianche).
+  Future<void> _repairFiles() async {
+    if (_state['filesRepair'] == 1) return;
+    try {
+      final ids = {for (final k in _driveIds.keys) if (k.contains('/')) k.substring(0, k.indexOf('/'))};
+      for (final id in ids) {
+        final f = _filesMap(id);
+        if (f.isEmpty) continue;
+        final ref = _user.collection('notebooks').doc(id);
+        final cur = (await ref.get()).data();
+        if (cur == null || cur['deleted'] == true || cur['movedToShared'] == true) continue;
+        await ref.set({'files': f, 'device': _device}, SetOptions(merge: true));
+      }
+      _state['filesRepair'] = 1;
+      await _saveState();
+    } catch (e) {
+      debugPrint('Riparazione elenco file rimandata: $e');
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Invio delle modifiche locali
@@ -496,6 +529,8 @@ class SyncService extends ChangeNotifier {
       ];
       meta['device'] = _device;
       meta['deleted'] = false;
+      // senza questo il salvataggio cancellava l'elenco dei PDF e gli altri dispositivi vedevano pagine bianche
+      if (!shared) meta['files'] = _filesMap(id);
       if (shared) {
         meta['nbId'] = id;
         meta.remove('lk');
@@ -724,7 +759,11 @@ class SyncService extends ChangeNotifier {
         local = await Storage.instance.load(id);
       } catch (_) {}
       final remoteUpdated = (d['updated'] as num?)?.toInt() ?? 0;
-      if (share.isEmpty && local != null && local.updated >= remoteUpdated) return;
+      if (share.isEmpty && local != null && local.updated >= remoteUpdated) {
+        // pagine già aggiornate, ma i file (PDF, foto) possono arrivare dopo
+        if (await _downloadFiles(id, d)) remoteChanges.add(id);
+        return;
+      }
 
       final ref = share.isEmpty ? _user.collection('notebooks').doc(id) : _shared(share);
       if (d['kind'] == 'doc' || d['kind'] == 'sheet' || d['kind'] == 'slides') {
@@ -821,20 +860,26 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  Future<void> _downloadFiles(String id, Map<String, dynamic> d, {String share = ''}) async {
+  /// true se ha scaricato almeno un file.
+  Future<bool> _downloadFiles(String id, Map<String, dynamic> d, {String share = ''}) async {
     final dir = await Storage.instance.dirOf(id);
     if (!await dir.exists()) await dir.create(recursive: true);
     if (share.isNotEmpty) {
       await _downloadSharedFiles(share, dir);
-      return;
+      return false;
     }
     final api = _drive;
     final files = (d['files'] as Map?) ?? {};
+    var got = false;
     for (final v in files.values) {
       final m = Map<String, dynamic>.from(v as Map);
       final name = m['name'] as String;
       final f = File('${dir.path}/$name');
-      if (await f.exists()) continue;
+      // un file vuoto è un download interrotto: lo riprendo
+      if (await f.exists() && (cloudIsRemote(f.path) || await f.length() > 0)) {
+        _driveIds['$id/$name'] ??= m['id'];
+        continue;
+      }
       // iPhone/Mac: non scarico i file grandi, li prendo da Drive solo quando apri il quaderno
       if (cloudActive && name != 'thumb.png' && !name.endsWith('.json')) {
         cloudAddRemote(f.path, m['id'] as String, 0);
@@ -845,13 +890,19 @@ class SyncService extends ChangeNotifier {
       try {
         final media = await api.files.get(m['id'] as String,
             downloadOptions: drive.DownloadOptions.fullMedia) as drive.Media;
-        final sink = f.openWrite();
+        // scarico in un file a parte e lo rinomino alla fine: mai un PDF a metà
+        final part = File('${f.path}.part');
+        final sink = part.openWrite();
         await media.stream.pipe(sink);
+        await part.rename(f.path);
         _driveIds['$id/$name'] = m['id'];
+        got = true;
       } catch (e) {
         debugPrint('Download rimandato $name: $e');
       }
     }
+    if (got) await _saveState();
+    return got;
   }
 
   // ---------------------------------------------------------------------------
