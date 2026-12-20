@@ -25,6 +25,7 @@ import 'extras.dart';
 import 'formulas.dart';
 import 'models.dart';
 import 'sheet_model.dart';
+import 'ai.dart' show GeminiError;
 import 'smart_ink.dart';
 import 'storage.dart';
 import 'sync.dart';
@@ -1530,8 +1531,12 @@ class _WordSheetState extends State<_WordSheet> {
               '"esempio_it": "traduzione dell\'esempio"}');
       final j = jsonDecode(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) as Map<String, dynamic>;
       if (mounted) setState(() => _r = j);
+    } on NeedsGeminiKey {
+      if (mounted) setState(() => _err = 'Per la traduzione serve la chiave Gemini (gratuita): Impostazioni → AI.');
+    } on GeminiError catch (e) {
+      if (mounted) setState(() => _err = 'Traduzione non disponibile: ${e.message}');
     } catch (e) {
-      if (mounted) setState(() => _err = 'Traduzione non disponibile (serve internet e la chiave Gemini).');
+      if (mounted) setState(() => _err = 'Traduzione non disponibile: $e');
     }
   }
 

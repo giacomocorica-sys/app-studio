@@ -2698,6 +2698,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     if (!mounted) return;
     _media!.reloadPdf(p.src);
+    setState(() {});
     _snack(lines == 0
         ? 'Non ho trovato testo in questa scansione'
         : keys.length == 1
