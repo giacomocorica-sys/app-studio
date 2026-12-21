@@ -83,6 +83,10 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 .c-rev{background:repeating-linear-gradient(-45deg,#ff5a47 0 8px,#fff 8px 16px)}.c-rev span,.c-rev small{background:#fff;padding:0 5px;border-radius:3px}
 .dd{padding:6px 12px 10px}.ml{padding:6px 12px 10px;text-align:right}
 .dd .d,.ml b{font-size:22px;font-weight:600;line-height:1.15}
+.dd .d,.ml b{font-size:clamp(16px,5.4vw,22px)}
+@media (max-width:340px){.dr{grid-template-columns:minmax(0,1fr)}.ml{text-align:left;padding-top:0}}
+.lst div>b{flex:0 1 auto;min-width:min-content;max-width:42%;overflow-wrap:break-word;hyphens:auto}
+.lst div>span{flex:1 1 0;min-width:0;text-align:right}
 .m{color:var(--mut);font-size:13px}
 .if{grid-column:1/-1;margin:0 12px 10px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px dashed var(--line);display:grid;gap:1px;font-size:14px}.if span:first-child{font-size:13px;color:var(--mut)}.if b{font-size:16px}
 .dn{grid-column:1/-1;padding:0 12px 10px;font-size:13px;color:var(--mut)}
@@ -107,6 +111,7 @@ h2{font-size:20px;margin:16px 0 8px;line-height:1.2}
 .big p{margin:6px 0 0;font-size:14px;opacity:.85}
 .rg{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:-4px 0 14px;background:var(--card)}.rg div{display:grid;gap:1px}.rg span{font-size:13px;color:var(--mut)}.rg b{font-size:18px}.rg p{margin:6px 0 0;font-size:14px}.rg.warn{border-color:#e08a00;background:light-dark(#fff4e0,#33260f)}
 .rw{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.rw>span{flex:1 1 auto;min-width:min(6.5em,40%);overflow-wrap:break-word}.rw>b{flex:0 1 auto;min-width:0;max-width:62%;overflow-wrap:break-word}
 .rw b{font-size:20px;font-weight:600}
 </style>
 <section class="pg" id="in">
@@ -2052,7 +2057,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#mo').hidden=true
 let arm=false;$('#rs').addEventListener('click',e=>{if(!arm){arm=true;e.target.textContent='Tocca di nuovo per confermare';setTimeout(()=>{arm=false;e.target.textContent='Ripristina i valori predefiniti'},4000);return}
 arm=false;st.ov={};save();rProt();rDrugs();rSrc();e.target.textContent='Valori predefiniti ripristinati'});
 
-const PAGE='19 dicembre 2026 · 4';
+const PAGE='21 dicembre 2026 · 1';
 $("#pv").textContent='Contenuti del '+PAGE;
 if(window.AndroidApp){try{const up=()=>{try{AndroidApp.checkUpdate()}catch(e){}};$('#ap').hidden=false;$('#ub').hidden=false;
 $('#av').textContent='App Android, versione '+AndroidApp.version();$('#au').addEventListener('click',up);$('#ub').addEventListener('click',up)}catch(e){}}
