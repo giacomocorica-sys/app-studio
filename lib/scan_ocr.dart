@@ -288,10 +288,13 @@ class ScanOcr {
     return lines;
   }
 
+  // solo per le prove automatiche della versione web (?folioTestReread)
+  static bool get _testReread => kIsWeb && Uri.base.queryParameters.containsKey('folioTestReread');
+
   /// Pagine lette con le versioni prima della 3.3.2: il testo c'è ma non è allineato alle parole.
   static List<PageModel> legacy(Notebook nb, Map<String, List<dynamic>> store) => [
         for (final p in nb.pages)
-          if (p.isPdf && (store[key(p)]?.isNotEmpty ?? false) && !isEmbedded(store, p)) p
+          if (p.isPdf && (store[key(p)]?.isNotEmpty ?? false) && (!isEmbedded(store, p) || _testReread)) p
       ];
 
   /// Ricrea le pagine scansionate in un PDF nuovo: l'immagine della pagina (senza il vecchio testo)
