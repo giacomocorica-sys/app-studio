@@ -41,6 +41,7 @@ class PageCanvas extends StatefulWidget {
     required this.zoom,
     required this.media,
     required this.onOpenItem,
+    this.onLongPress,
     this.splitDrag = false,
   });
 
@@ -54,6 +55,9 @@ class PageCanvas extends StatefulWidget {
   final double zoom;
   final MediaCache media;
   final void Function(PageModel page, PageItem item) onOpenItem;
+
+  /// Dito fermo a lungo su una pagina PDF mentre il dito scrive (es. iPhone).
+  final VoidCallback? onLongPress;
 
   @override
   State<PageCanvas> createState() => _PageCanvasState();
@@ -77,6 +81,9 @@ class _PageCanvasState extends State<PageCanvas> {
   Offset? _lastErase;
 
   Timer? _holdTimer;
+  Timer? _lpTimer;
+  Offset? _lpStart;
+  bool _lpFired = false;
   Offset? _holdAnchor;
   bool _shapeLocked = false;
 
@@ -270,6 +277,21 @@ class _PageCanvasState extends State<PageCanvas> {
     PaperFeel.strokeStart();
     _addPoint(e);
     _armHold();
+    _lpFired = false;
+    _lpTimer?.cancel();
+    if (e.kind == PointerDeviceKind.touch && page.isPdf && widget.onLongPress != null) {
+      _lpStart = e.localPosition;
+      _lpTimer = Timer(const Duration(milliseconds: 600), () {
+        if (!mounted || _mode != _Mode.ink) return;
+        // il dito non si è mosso: non è un tratto, è una pressione lunga
+        _holdTimer?.cancel();
+        _mode = _Mode.none;
+        _live.value = null;
+        _pts = [];
+        _lpFired = true;
+        widget.onLongPress!();
+      });
+    }
   }
 
   void _onUpdate(PointerEvent e) {
@@ -289,6 +311,11 @@ class _PageCanvasState extends State<PageCanvas> {
         }
         _lastFeel = e.localPosition;
         _lastFeelT = e.timeStamp.inMicroseconds;
+        final ls = _lpStart;
+        if (_lpTimer != null && ls != null && (e.localPosition - ls).distance * widget.zoom > 8) {
+          _lpTimer!.cancel();
+          _lpTimer = null;
+        }
         _addPoint(e);
         final a = _holdAnchor;
         if (a == null || (e.localPosition - a).distance > 3) {
@@ -437,6 +464,8 @@ class _PageCanvasState extends State<PageCanvas> {
 
   void _onEnd() {
     _holdTimer?.cancel();
+    _lpTimer?.cancel();
+    _lpTimer = null;
     if (_mode == _Mode.ink) PaperFeel.strokeEnd();
     switch (_mode) {
       case _Mode.erase:
@@ -515,6 +544,10 @@ class _PageCanvasState extends State<PageCanvas> {
   }
 
   void _onTap(Offset local) {
+    if (_lpFired) {
+      _lpFired = false;
+      return;
+    }
     final pp = _pagePos(local);
     final mn = page.items.where((i) => i.kind == 'mnote' && i.rect.inflate(6).contains(pp)).firstOrNull;
     if (mn != null) {

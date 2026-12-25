@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Rect;
+import 'dart:ui' as ui show ImageByteFormat;
+import 'dart:ui' show Rect, Size;
+import 'package:flutter/material.dart' show Colors;
+import 'package:image/image.dart' as imglib;
+import 'package:pdfrx/pdfrx.dart' as rx;
+import 'io_helpers.dart' show openPdfFile;
 
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -230,6 +235,146 @@ class ScanOcr {
 
   /// Scrive il testo riconosciuto, invisibile, dentro il PDF: così si può
   /// selezionare, copiare e cercare come in un PDF normale.
+  /// Scrive le righe riconosciute come testo invisibile, ognuna larga quanto la riga vera
+  /// (così ogni parola cade sopra la parola della scansione). [k]: da pixel-su-1600 a punti.
+  static int drawLines(sf.PdfGraphics g, List<dynamic> lines, double k) {
+    var wrote = 0;
+    for (final raw in lines) {
+      final l = raw as List;
+      final h = (l[2] as num).toDouble() * k;
+      final x = (l[3] as num).toDouble() * k, y = (l[1] as num).toDouble() * k;
+      final w = (l.length > 4 ? (l[4] as num).toDouble() : 1600 - (l[3] as num).toDouble()) * k;
+      final txt = '${l[0]}';
+      if (txt.trim().isEmpty || h <= 0 || w <= 0) continue;
+      var size = math.max(4.0, h * 0.8);
+      try {
+        final mw = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size).measureString(txt).width;
+        if (mw > 0) size = (size * w / mw).clamp(3.0, h * 1.6);
+      } catch (_) {}
+      try {
+        g.drawString(txt, sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size),
+            bounds: Rect.fromLTWH(x, y + (h - size) / 2, w + size, math.max(h, size * 1.3)));
+        wrote++;
+      } catch (_) {}
+    }
+    return wrote;
+  }
+
+  /// Riconosce le righe di un'immagine: (testo, rettangolo in pixel dell'immagine).
+  static Future<List<(String, Rect)>> ocrImage(Uint8List png) async {
+    final lines = <(String, Rect)>[];
+    if (kIsWeb) {
+      lines.addAll(await webOcr(png));
+    } else if (Platform.isAndroid) {
+      final mk = TextRecognizer(script: TextRecognitionScript.latin);
+      try {
+        final tmp = File('${(await getTemporaryDirectory()).path}/scan_ocr_r.png');
+        await tmp.writeAsBytes(png);
+        final res = await mk.processImage(InputImage.fromFilePath(tmp.path));
+        for (final b in res.blocks) {
+          for (final l in b.lines) {
+            lines.add((l.text, l.boundingBox));
+          }
+        }
+      } finally {
+        mk.close();
+      }
+    } else if (WinNative.available) {
+      for (final l in await WinNative.ocr(png)) {
+        lines.add((l.$1, l.$2));
+      }
+    }
+    lines.sort((a, b) => a.$2.top.compareTo(b.$2.top));
+    return lines;
+  }
+
+  /// Pagine lette con le versioni prima della 3.3.2: il testo c'è ma non è allineato alle parole.
+  static List<PageModel> legacy(Notebook nb, Map<String, List<dynamic>> store) => [
+        for (final p in nb.pages)
+          if (p.isPdf && (store[key(p)]?.isNotEmpty ?? false) && !isEmbedded(store, p)) p
+      ];
+
+  /// Ricrea le pagine scansionate in un PDF nuovo: l'immagine della pagina (senza il vecchio testo)
+  /// più il testo riletto e allineato. Restituisce, per id di pagina, la pagina che punta al file nuovo.
+  /// Scritte, evidenziazioni e oggetti sopra la pagina restano come sono.
+  static Future<Map<String, PageModel>> rebuild(Notebook nb, List<PageModel> pages,
+      {void Function(int done, int total)? progress, bool Function()? cancelled}) async {
+    final dir = (await Storage.instance.dirOf(nb.id)).path;
+    final store = await load(nb.id);
+    final out = sf.PdfDocument();
+    out.pageSettings.margins.all = 0;
+    final newSrc = 'src_${DateTime.now().millisecondsSinceEpoch}.pdf';
+    final result = <String, PageModel>{};
+    final newLines = <String, List<dynamic>>{};
+    final opened = <String, rx.PdfDocument>{};
+    const wpx = 1800;
+    var n = 0;
+    try {
+      for (final p in pages) {
+        if (cancelled?.call() == true) break;
+        progress?.call(n, pages.length);
+        final d = opened[p.src] ??= await openPdfFile('$dir/${p.src}');
+        if (p.pdfIndex >= d.pages.length) continue;
+        final pg = d.pages[p.pdfIndex];
+        final hpx = (wpx * pg.height / pg.width).round();
+        final raw = await pg.render(
+            width: wpx, height: hpx, fullWidth: wpx.toDouble(), fullHeight: hpx.toDouble(), backgroundColor: Colors.white);
+        if (raw == null) continue;
+        final uiImg = await raw.createImage();
+        final pngData = await uiImg.toByteData(format: ui.ImageByteFormat.png);
+        uiImg.dispose();
+        final rgba = Uint8List.fromList(raw.pixels);
+        final fmtBgra = raw.format.toString().toLowerCase().contains('bgra');
+        raw.dispose();
+        if (pngData == null) continue;
+        final png = pngData.buffer.asUint8List();
+        List<(String, Rect)> lines;
+        try {
+          lines = await ocrImage(png);
+        } catch (_) {
+          continue;
+        }
+        final jpg = await compute(_jpeg, (rgba, wpx, hpx, fmtBgra));
+        out.pageSettings.size = Size(pg.width, pg.height);
+        final page = out.pages.add();
+        page.graphics.drawImage(sf.PdfBitmap(jpg), Rect.fromLTWH(0, 0, pg.width, pg.height));
+        final k1600 = 1600 / wpx;
+        final stored = [
+          for (final l in lines)
+            [l.$1, (l.$2.top * k1600).round(), (l.$2.height * k1600).round(), (l.$2.left * k1600).round(), (l.$2.width * k1600).round()]
+        ];
+        final g = page.graphics;
+        g.save();
+        g.setTransparency(0);
+        drawLines(g, stored, pg.width / 1600);
+        g.restore();
+        final np = PageModel.fromJson({...p.toJson(), 'src': newSrc, 'pi': out.pages.count - 1});
+        newLines[key(np)] = stored;
+        result[p.id] = np;
+        n++;
+      }
+      if (result.isEmpty) return result;
+      final bytes = Uint8List.fromList(await out.save());
+      await File('$dir/$newSrc').writeAsBytes(bytes, flush: true);
+      store.addAll(newLines);
+      store[embeddedKey] = [...(store[embeddedKey] ?? const []), ...newLines.keys];
+      await _save(nb.id, store);
+      progress?.call(n, pages.length);
+      return result;
+    } finally {
+      out.dispose();
+      for (final d in opened.values) {
+        d.dispose();
+      }
+    }
+  }
+
+  static Uint8List _jpeg((Uint8List, int, int, bool) a) {
+    final im = imglib.Image.fromBytes(
+        width: a.$2, height: a.$3, bytes: a.$1.buffer, numChannels: 4, order: a.$4 ? imglib.ChannelOrder.bgra : imglib.ChannelOrder.rgba);
+    return imglib.encodeJpg(im, quality: 82);
+  }
+
   static Future<void> embed(Notebook nb, String src, Map<String, List<dynamic>> store, {Set<String>? only}) async {
     final dir = (await Storage.instance.dirOf(nb.id)).path;
     final path = '$dir/${src.isEmpty ? 'source.pdf' : src}';
@@ -248,30 +393,10 @@ class ScanOcr {
         wroteKeys.add(key(p));
         final page = doc.pages[p.pdfIndex];
         final size = page.getClientSize();
-        final k = size.width / 1600; // le righe sono in pixel su 1600 di larghezza
         final g = page.graphics;
         g.save();
         g.setTransparency(0);
-        for (final raw in lines) {
-          final l = raw as List;
-          final h = (l[2] as num).toDouble() * k;
-          final x = (l[3] as num).toDouble() * k, y = (l[1] as num).toDouble() * k;
-          final w = (l.length > 4 ? (l[4] as num).toDouble() : 1600 - (l[3] as num).toDouble()) * k;
-          // grandezza scelta perché la riga occupi la stessa larghezza della scansione:
-          // così ogni parola cade sopra la parola vera (dizionario, evidenziatore, selezione)
-          final txt = '${l[0]}';
-          var size = math.max(4.0, h * 0.8);
-          try {
-            final mw = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size).measureString(txt).width;
-            if (mw > 0) size = (size * w / mw).clamp(3.0, h * 1.6);
-          } catch (_) {}
-          final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, size);
-          try {
-            g.drawString(txt, font,
-                bounds: Rect.fromLTWH(x, y + (h - size) / 2, w + size, math.max(h, size * 1.3)));
-            wrote++;
-          } catch (_) {}
-        }
+        wrote += drawLines(g, lines, size.width / 1600); // le righe sono in pixel su 1600 di larghezza
         g.restore();
       }
       if (wrote == 0) return;

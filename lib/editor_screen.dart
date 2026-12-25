@@ -177,6 +177,12 @@ class _EditorScreenState extends State<EditorScreen> {
           final fresh = await Storage.instance.load(nb.id);
           _ctl?.replaceFromRemote(fresh);
           _media?.retryMissingPdfs();
+          // PDF cambiati sull'altro dispositivo (testo delle scansioni, moduli): li riapro
+          for (final k in SyncService.updatedFiles.where((k) => k.startsWith('${nb.id}/')).toList()) {
+            SyncService.updatedFiles.remove(k);
+            final name = k.substring(nb.id.length + 1);
+            if (name.toLowerCase().endsWith('.pdf')) _media?.reloadPdf(name);
+          }
           if (mounted) setState(() {});
         } catch (_) {}
       });
@@ -761,6 +767,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           media: _media!,
                           onOpenItem: _openItem,
                           splitDrag: widget.inSplit,
+                          onLongPress: pages[i].isPdf ? () => _pageLongPress(pages[i]) : null,
                         ),
                       ),
                     ),
@@ -2641,6 +2648,54 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  /// Rilegge le pagine scansionate con il testo non allineato (versioni prima della 3.3.2).
+  Future<void> _rereadScans(List<PageModel> pages) async {
+    final ctl = _ctl!;
+    final nb = ctl.notebook;
+    await ctl.saveNow();
+    if (!mounted) return;
+    final progress = ValueNotifier<String>('Pagina 1 di ${pages.length}');
+    var cancel = false;
+    final nav = Navigator.of(context);
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 16),
+          Expanded(child: ValueListenableBuilder<String>(valueListenable: progress, builder: (_, v, __) => Text(v))),
+        ]),
+        actions: [TextButton(onPressed: () => cancel = true, child: const Text('Interrompi'))],
+      ),
+    );
+    Map<String, PageModel> res = {};
+    Object? err;
+    try {
+      res = await ScanOcr.rebuild(nb, pages,
+          progress: (d, t) => progress.value = 'Rileggo la pagina ${math.min(d + 1, t)} di $t…', cancelled: () => cancel);
+    } catch (e) {
+      err = e;
+    } finally {
+      nav.pop();
+    }
+    if (!mounted) return;
+    if (res.isEmpty) {
+      _snack(err != null ? 'Rilettura non riuscita: $err' : 'Nessuna pagina riletta');
+      return;
+    }
+    for (var i = 0; i < nb.pages.length; i++) {
+      final np = res[nb.pages[i].id];
+      if (np != null) nb.pages[i] = np;
+    }
+    ctl.pagesChanged();
+    await ctl.saveNow();
+    await SearchIndex.forget(nb.id);
+    AutoToc.reset(nb.id);
+    setState(() {});
+    _snack('${res.length} ${res.length == 1 ? 'pagina riletta' : 'pagine rilette'}: ora il testo è allineato alle parole');
+  }
+
   bool _readableBusy = false;
 
   /// Dito premuto a lungo su una pagina: se è una scansione propongo di renderla leggibile.
@@ -2656,6 +2711,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     final store = await ScanOcr.load(nb.id);
     final ocrDone = store.containsKey(ScanOcr.key(p));
+    final legacy = ScanOcr.legacy(nb, store);
     final hasText = ocrDone ||
         (kIsWeb ? ScanOcr.pageHasText((bytes, p.pdfIndex)) : await compute(ScanOcr.pageHasText, (bytes, p.pdfIndex)));
     if (hasText && !ocrDone) {
@@ -2694,6 +2750,13 @@ class _EditorScreenState extends State<EditorScreen> {
               title: Text('Rendi leggibili tutte le ${others.length + 1} pagine di questa scansione'),
               onTap: () => Navigator.pop(ctx, 'all'),
             ),
+          if (legacy.any((q) => q.id == p.id) && ScanOcr.available)
+            ListTile(
+              leading: const Icon(Icons.format_align_left_rounded),
+              title: Text(legacy.length == 1 ? 'Rileggi la pagina' : 'Rileggi le ${legacy.length} pagine lette con le versioni vecchie'),
+              subtitle: const Text('Il testo era un po\' spostato: il dizionario e la selezione prendevano la parola accanto'),
+              onTap: () => Navigator.pop(ctx, 'reread'),
+            ),
           ListTile(
             leading: const Icon(Icons.auto_awesome_outlined),
             title: const Text('Riscrivila in un PDF pulito con l\'AI'),
@@ -2704,6 +2767,10 @@ class _EditorScreenState extends State<EditorScreen> {
       ),
     );
     if (pick == null || !mounted) return;
+    if (pick == 'reread') {
+      await _rereadScans(legacy);
+      return;
+    }
     if (pick == 'ai') {
       final png = await NotebookMaterial.renderPagePng(p, _media!, 1600);
       if (png == null || !mounted) {

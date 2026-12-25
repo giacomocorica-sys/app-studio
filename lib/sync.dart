@@ -409,13 +409,22 @@ class SyncService extends ChangeNotifier {
   Map<String, dynamic> get _driveIds =>
       (_state['drive'] as Map<String, dynamic>?) ?? (_state['drive'] = <String, dynamic>{});
 
+  /// Versione di ogni file (quando è stato caricato l'ultima volta), per scaricare di nuovo
+  /// un PDF cambiato sull'altro dispositivo (testo delle scansioni, moduli compilati).
+  Map<String, dynamic> get _fileVer =>
+      (_state['fv'] as Map<String, dynamic>?) ?? (_state['fv'] = <String, dynamic>{});
+
+  /// File appena riscaricati perché cambiati altrove ("quaderno/nome"): l'editor li riapre.
+  static final updatedFiles = <String>{};
+
   /// Elenco dei file su Drive di un quaderno (PDF, foto, audio…), come nel documento del quaderno.
   Map<String, dynamic> _filesMap(String id) {
     final out = <String, dynamic>{};
     for (final e in _driveIds.entries) {
       if (!e.key.startsWith('$id/') || e.value == null) continue;
       final name = e.key.substring(id.length + 1);
-      out[name.replaceAll('.', '_')] = {'name': name, 'id': '${e.value}'};
+      final v = _fileVer[e.key];
+      out[name.replaceAll('.', '_')] = {'name': name, 'id': '${e.value}', if (v != null) 'v': v};
     }
     return out;
   }
@@ -588,6 +597,30 @@ class SyncService extends ChangeNotifier {
     for (final name in names) {
       final key = '${nb.id}/$name';
       final f = File('${dir.path}/$name');
+      if (_driveIds.containsKey(key) && !cloudActive && name != 'thumb.png' && await f.exists()) {
+        // Android/Windows: se il file è cambiato dopo il caricamento lo aggiorno su Drive
+        final mt = (await f.lastModified()).millisecondsSinceEpoch;
+        final at = (upAt[key] as num?)?.toInt();
+        if (at == null) {
+          upAt[key] = mt; // da ora in poi tengo il conto delle modifiche
+          await _saveState();
+        } else if (mt > at + 2000) {
+          try {
+            await api!.files.update(drive.File(), '${_driveIds[key]}', uploadMedia: drive.Media(f.openRead(), await f.length()));
+            final v = DateTime.now().millisecondsSinceEpoch;
+            upAt[key] = mt;
+            _fileVer[key] = v;
+            await _user.collection('notebooks').doc(nb.id).set({
+              'files': {name.replaceAll('.', '_'): {'name': name, 'id': '${_driveIds[key]}', 'v': v}},
+              'device': _device,
+            }, SetOptions(merge: true));
+            await _saveState();
+          } catch (e) {
+            debugPrint('Aggiornamento su Drive rimandato $name: $e');
+          }
+        }
+        continue;
+      }
       if (_driveIds.containsKey(key)) {
         // iPhone/Mac: il file è già su Drive → lo tolgo dalla memoria del telefono
         if (cloudActive && !cloudIsRemote(f.path) && await f.exists()) {
@@ -599,6 +632,12 @@ class SyncService extends ChangeNotifier {
               // modificato dopo il caricamento (es. testo delle scansioni): aggiorno la copia su Drive
               await api!.files.update(drive.File(), id, uploadMedia: drive.Media(f.openRead(), await f.length()));
               upAt[key] = mt;
+              final v = DateTime.now().millisecondsSinceEpoch;
+              _fileVer[key] = v;
+              await _user.collection('notebooks').doc(nb.id).set({
+                'files': {name.replaceAll('.', '_'): {'name': name, 'id': id, 'v': v}},
+                'device': _device,
+              }, SetOptions(merge: true));
               await _saveState();
             }
             cloudMarkRemote(f.path, id);
@@ -875,10 +914,18 @@ class SyncService extends ChangeNotifier {
       final m = Map<String, dynamic>.from(v as Map);
       final name = m['name'] as String;
       final f = File('${dir.path}/$name');
+      final key = '$id/$name';
+      final rv = (m['v'] as num?)?.toInt();
       // un file vuoto è un download interrotto: lo riprendo
       if (await f.exists() && (cloudIsRemote(f.path) || await f.length() > 0)) {
-        _driveIds['$id/$name'] ??= m['id'];
-        continue;
+        _driveIds[key] ??= m['id'];
+        if (cloudIsRemote(f.path) || rv == null) continue;
+        final lv = (_fileVer[key] as num?)?.toInt() ?? (await f.lastModified()).millisecondsSinceEpoch;
+        if (rv <= lv) {
+          _fileVer[key] ??= rv;
+          continue;
+        }
+        // cambiato sull'altro dispositivo: lo riscarico
       }
       // iPhone/Mac: non scarico i file grandi, li prendo da Drive solo quando apri il quaderno
       if (cloudActive && name != 'thumb.png' && !name.endsWith('.json')) {
@@ -894,8 +941,14 @@ class SyncService extends ChangeNotifier {
         final part = File('${f.path}.part');
         final sink = part.openWrite();
         await media.stream.pipe(sink);
+        if (await f.exists()) await f.delete();
         await part.rename(f.path);
-        _driveIds['$id/$name'] = m['id'];
+        _driveIds[key] = m['id'];
+        if (rv != null) _fileVer[key] = rv;
+        final up = (_state['upAt'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+        _state['upAt'] = up;
+        up[key] = (await f.lastModified()).millisecondsSinceEpoch; // scaricato, non modificato qui
+        updatedFiles.add(key);
         got = true;
       } catch (e) {
         debugPrint('Download rimandato $name: $e');
