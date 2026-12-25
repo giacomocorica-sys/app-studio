@@ -32,6 +32,13 @@
       </intent-filter>
     </receiver>
     <receiver android:name=".NkWatch" android:exported="false"/>
+    <receiver android:name=".Quiz" android:exported="false"/>
+    <service android:name=".WearService" android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/risultati"/>
+      </intent-filter>
+    </service>
     <service android:name=".SignInService" android:exported="false"/>
     <receiver android:name=".WordReceiver" android:exported="true">
       <intent-filter><action android:name="it.corica.servus.ADD_WORD"/></intent-filter>

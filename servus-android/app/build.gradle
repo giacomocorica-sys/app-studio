@@ -25,5 +25,6 @@ dependencies {
     implementation 'androidx.webkit:webkit:1.11.0'
     implementation 'androidx.core:core:1.13.1'
     implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
+    implementation 'com.google.android.gms:play-services-wearable:18.2.0'
     implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }

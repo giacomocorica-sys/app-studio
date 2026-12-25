@@ -46,6 +46,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             "https://raw.githubusercontent.com/giacomocorica-sys/maple-english/main/servus/index.html";
 
     WebView web;
+    static volatile MainActivity live;
     volatile TextToSpeech tts;
     volatile int state = 0; // 0 init, 1 ok, 2 voce mancante, 3 errore
     volatile String pendingAction;
@@ -78,6 +79,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        live = this;
         prefs = getSharedPreferences("servus_update", MODE_PRIVATE);
         // Dopo l'installazione di una nuova versione dell'app si riparte dalla pagina inclusa nell'app:
         // una copia scaricata prima potrebbe essere più vecchia.
@@ -288,6 +290,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         super.onResume();
         if (sync != null) sync.onStart();
         js("window.__inbox&&window.__inbox()");
+        js("window.quizPull&&quizPull()");
         if (pausedAt > 0 && SystemClock.elapsedRealtime() - pausedAt > 10 * 60_000L) {
             if (updatePending) { updatePending = false; web.reload(); }
             checkUpdate();
@@ -321,6 +324,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (nat != null) nat.destroy();
         try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception ignored) { }
         try { if (web != null) web.destroy(); } catch (Exception ignored) { }
+        if (live == this) live = null;
         super.onDestroy();
     }
 }

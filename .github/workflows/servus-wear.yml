@@ -1,0 +1,27 @@
+name: Servus Deutsch Orologio APK
+on:
+  push:
+    paths: ['servus-wear/**', '.github/workflows/servus-wear.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Compila
+        env: { WEAR_BUILD: '${{ github.run_number }}' }
+        run: |
+          cd servus-wear
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../Servus-Orologio-${{ github.run_number }}.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: servus-orologio-${{ github.run_number }}
+          name: Servus Deutsch Orologio ${{ github.run_number }}
+          files: Servus-Orologio-${{ github.run_number }}.apk

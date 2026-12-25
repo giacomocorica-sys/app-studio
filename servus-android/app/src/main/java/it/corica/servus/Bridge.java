@@ -21,7 +21,7 @@ public class Bridge {
     static final String[] HOSTS = {"claude.ai", "www.youtube.com", "youtube.com", "m.youtube.com", "open.spotify.com",
             "learngerman.dw.com", "www.dw.com", "easygerman.org", "www.easygerman.org", "slowgerman.com",
             "orf.at", "wien.orf.at", "sound.orf.at", "podcasts.apple.com",
-            "www.osd.at", "osd.at", "www.goethe.de", "goethe.de", "aistudio.google.com"};
+            "www.osd.at", "osd.at", "www.goethe.de", "goethe.de", "aistudio.google.com", "github.com"};
     final MainActivity a;
 
     Bridge(MainActivity a) { this.a = a; }
@@ -293,4 +293,10 @@ public class Bridge {
     // ---------- compiti di Nikolina ----------
     @JavascriptInterface public void nkConfig(String url, String key) { NkWatch.configure(a, url, key); }
     @JavascriptInterface public void nkCheck() { NkWatch.checkAsync(a); }
+
+    // domanda di ripasso nella notifica e app dell'orologio
+    @JavascriptInterface public void quizConfig(String cfg) { Quiz.configure(a, cfg); }
+    @JavascriptInterface public void quizDeck(String json) { Quiz.setDeck(a, json); WearPhone.sendDeck(a, json); }
+    @JavascriptInterface public String quizTake() { return Quiz.take(a); }
+    @JavascriptInterface public void quizTest() { Quiz.ask(a); }
 }

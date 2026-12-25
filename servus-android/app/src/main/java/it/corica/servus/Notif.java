@@ -139,6 +139,7 @@ public class Notif extends BroadcastReceiver {
             }
             schedule(c); // ripianifica il giorno dopo (e dopo riavvio/aggiornamento)
             NkWatch.schedule(c);
+            Quiz.schedule(c);
         } catch (Exception ignored) { }
         try { Widgets.refreshAll(c); } catch (Exception ignored) { }
     }
