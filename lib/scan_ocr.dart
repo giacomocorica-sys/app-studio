@@ -358,11 +358,6 @@ class ScanOcr {
       }
       if (result.isEmpty) return result;
       final bytes = Uint8List.fromList(await out.save());
-      if (_testReread) {
-        final chk = sf.PdfDocument(inputBytes: bytes);
-        debugPrint('REREAD lines=${newLines.values.map((l) => l.length).toList()} text="${sf.PdfTextExtractor(chk).extractText().replaceAll('\n', ' | ')}"');
-        chk.dispose();
-      }
       await File('$dir/$newSrc').writeAsBytes(bytes, flush: true);
       store.addAll(newLines);
       store[embeddedKey] = [...(store[embeddedKey] ?? const []), ...newLines.keys];

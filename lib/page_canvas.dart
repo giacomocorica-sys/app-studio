@@ -222,6 +222,7 @@ class _PageCanvasState extends State<PageCanvas> {
   Offset _pagePos(Offset local) => local * _toPage;
 
   void _onStart(PointerDownEvent e) {
+    _lpFired = false; // nuovo tocco: la pressione lunga precedente è finita
     final pos = _pagePos(e.localPosition);
     if (_wantsEraser(e)) {
       _mode = _Mode.erase;
