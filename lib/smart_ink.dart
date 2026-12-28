@@ -43,9 +43,9 @@ class AiQuick {
   }
 
   static Future<String> ask(String system, String prompt,
-      {Uint8List? png, Uint8List? audio, String audioMime = 'audio/mp4'}) async {
+      {Uint8List? png, Uint8List? audio, String audioMime = 'audio/mp4', bool search = false}) async {
     final g = await client();
-    final out = await g.generate(system: system, history: [
+    final out = await g.generate(system: system, search: search, history: [
       {
         'role': 'user',
         'parts': [

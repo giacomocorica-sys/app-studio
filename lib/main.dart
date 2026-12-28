@@ -29,6 +29,7 @@ import 'german_tools.dart';
 import 'report.dart';
 import 'reading_modes.dart';
 import 'v33_tools.dart' show WeeklyNotice;
+import 'v34_tools.dart' show DailyQuestion, GuidelineUpdates;
 import 'sync.dart';
 
 /// File passati all'avvio (Windows: "Apri con" / doppio clic su un PDF).
@@ -82,6 +83,8 @@ Future<void> main(List<String> args) async {
   Storage.instance.loadSettings().then((st) {
     if (st['wotd'] == true) GermanTools.scheduleWordOfDay();
     if (st['weeklyNotice'] == true) WeeklyNotice.schedule(true);
+    if (st['dq'] == true) DailyQuestion.schedule();
+    Future.delayed(const Duration(seconds: 20), GuidelineUpdates.autoCheck);
   });
 }
 

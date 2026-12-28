@@ -108,8 +108,13 @@ class GeminiClient {
     required String system,
     required List<Map<String, dynamic>> history,
     String? jsonSchemaHint,
+    bool search = false,
   }) async {
     final body = jsonEncode({
+      // ricerca Google (dati aggiornati): gratuita con un limite giornaliero
+      if (search) 'tools': [
+        {'google_search': {}}
+      ],
       'systemInstruction': {
         'parts': [
           {'text': system}
@@ -118,7 +123,7 @@ class GeminiClient {
       'contents': history,
       'generationConfig': {
         'temperature': 0.4,
-        if (jsonSchemaHint != null) 'responseMimeType': 'application/json',
+        if (jsonSchemaHint != null && !search) 'responseMimeType': 'application/json',
       },
     });
     final tried = <String>[];

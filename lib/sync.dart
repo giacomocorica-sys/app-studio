@@ -409,6 +409,10 @@ class SyncService extends ChangeNotifier {
   Map<String, dynamic> get _driveIds =>
       (_state['drive'] as Map<String, dynamic>?) ?? (_state['drive'] = <String, dynamic>{});
 
+  /// 142. Ultima versione di ogni pagina che entrambi i dispositivi conoscono (confermata dal server).
+  /// Serve a capire se una pagina è stata cambiata su due dispositivi senza che l'uno vedesse l'altro.
+  Map<String, dynamic> get _synced => (_state['sh'] as Map<String, dynamic>?) ?? (_state['sh'] = <String, dynamic>{});
+
   /// Versione di ogni file (quando è stato caricato l'ultima volta), per scaricare di nuovo
   /// un PDF cambiato sull'altro dispositivo (testo delle scansioni, moduli compilati).
   Map<String, dynamic> get _fileVer =>
@@ -487,6 +491,7 @@ class SyncService extends ChangeNotifier {
       }
       final batch = _db.batch();
       var changed = false;
+      final pushedNow = <String, String>{};
       if (nb.isOffice) {
         final content = jsonEncode(await Storage.instance.loadDoc(id));
         final h = md5.convert(utf8.encode(content)).toString();
@@ -525,7 +530,15 @@ class SyncService extends ChangeNotifier {
             'd': packed.substring(k * chunk, ((k + 1) * chunk).clamp(0, packed.length)),
           });
         }
-        batch.set(pref, {'h': h, 'n': n, 'device': _device, 'updated': DateTime.now().millisecondsSinceEpoch});
+        batch.set(pref, {
+          'h': h,
+          'n': n,
+          'device': _device,
+          'updated': DateTime.now().millisecondsSinceEpoch,
+          // versione da cui sono partito: chi riceve capisce se ha sovrascritto una sua modifica
+          if (!shared) 'p': '${_synced[key] ?? ''}',
+        });
+        if (!shared) pushedNow[key] = h;
         if (shared) _setBase(id, p);
       }
       if (shared) _setBasePages(id, nb);
@@ -548,6 +561,7 @@ class SyncService extends ChangeNotifier {
         batch.set(ref, meta);
       }
       await batch.commit();
+      _synced.addAll(pushedNow);
       await _saveState();
       if (changed) status = 'Sincronizzata';
       notifyListeners();
@@ -853,7 +867,21 @@ class SyncService extends ChangeNotifier {
           pm.items = ((content['it'] as List?) ?? [])
               .map((e) => PageItem.fromJson(Map<String, dynamic>.from(e as Map)))
               .toList();
+          if (share.isEmpty && localPage != null) {
+            final lc = jsonEncode({
+              's': localPage.strokes.map((s) => s.toJson()).toList(),
+              'it': localPage.items.map((i) => i.toJson()).toList(),
+            });
+            final lh = md5.convert(utf8.encode(lc)).toString();
+            final base = _synced[key] as String?;
+            final rh = '${pd['h']}', rp = '${pd['p'] ?? ''}';
+            // la pagina è cambiata qui e là (o là partendo da una versione vecchia): non perdo la mia
+            if (lh != rh && base != null && base.isNotEmpty && (lh != base || (rp.isNotEmpty && rp != base))) {
+              await Conflicts.add(id, pm.id, lc, '${pd['device'] ?? ''}');
+            }
+          }
           _pushedHash[key] = '${pd['h']}';
+          if (share.isEmpty) _synced[key] = '${pd['h']}';
           if (share.isNotEmpty) {
             if (localPage != null) {
               final m = _merge(localPage, pm.strokes, pm.items, _base(id, pm.id), preferLocal: false);
@@ -1228,5 +1256,46 @@ class SyncService extends ChangeNotifier {
     onFolders(await Storage.instance.folders());
     status = 'Sincronizzata';
     notifyListeners();
+  }
+}
+
+
+/// 142. Pagine cambiate su due dispositivi: la versione che sarebbe andata persa resta qui finché scegli.
+class Conflicts {
+  static final count = ValueNotifier<int>(0);
+
+  static Future<File> _file() async => File('${(await getApplicationDocumentsDirectory()).path}/conflitti.json');
+
+  static Future<List<Map<String, dynamic>>> all() async {
+    try {
+      final f = await _file();
+      if (!await f.exists()) return [];
+      return [for (final e in jsonDecode(await f.readAsString()) as List) Map<String, dynamic>.from(e as Map)];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> _write(List<Map<String, dynamic>> l) async {
+    await (await _file()).writeAsString(jsonEncode(l));
+    count.value = l.length;
+  }
+
+  static Future<void> add(String nb, String page, String content, String device) async {
+    final l = await all();
+    l.removeWhere((e) => e['nb'] == nb && e['page'] == page);
+    l.add({'nb': nb, 'page': page, 'c': content, 'at': DateTime.now().millisecondsSinceEpoch, 'dev': device});
+    while (l.length > 40) {
+      l.removeAt(0);
+    }
+    await _write(l);
+  }
+
+  static Future<List<Map<String, dynamic>>> of(String nb) async => (await all()).where((e) => e['nb'] == nb).toList();
+
+  static Future<void> remove(String nb, String page) async {
+    final l = await all();
+    l.removeWhere((e) => e['nb'] == nb && e['page'] == page);
+    await _write(l);
   }
 }

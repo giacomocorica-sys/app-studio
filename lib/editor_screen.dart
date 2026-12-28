@@ -54,6 +54,7 @@ import 'german_tools.dart';
 import 'reading_modes.dart';
 import 'v32_tools.dart';
 import 'v33_tools.dart';
+import 'v34_tools.dart';
 import 'report.dart';
 import 'scan_ocr.dart';
 
@@ -90,6 +91,10 @@ class _EditorScreenState extends State<EditorScreen> {
   int? _recStart;
   String? _recFile;
   int? _recPage;
+  // 137. Richiamo attivo: (pagina originale, pagina scritta a memoria)
+  (String, String)? _recall;
+  // 142. Pagine cambiate su due dispositivi
+  List<Map<String, dynamic>> _conflicts = const [];
   // 133/134. Momenti segnati durante la registrazione
   final List<Map<String, dynamic>> _recMarks = [];
   int _recSeenPage = -1;
@@ -174,6 +179,8 @@ class _EditorScreenState extends State<EditorScreen> {
       if (Platform.isAndroid && !widget.restricted) _fillCalendar(quiet: true);
       StudyStats.start(nb.id);
       if (!widget.restricted && !widget.inSplit) await OpenTabs.open(nb.id, nb.title);
+      unawaited(_loadConflicts());
+      Conflicts.count.addListener(_loadConflicts);
       Layers.version.addListener(_onLayers);
       if (widget.autoRecord) WidgetsBinding.instance.addPostFrameCallback((_) => _startRecording());
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
@@ -231,6 +238,7 @@ class _EditorScreenState extends State<EditorScreen> {
   void dispose() {
     final c0 = _ctl;
     if (c0 != null) OpenTabs.setPage(c0.notebook.id, _current);
+    Conflicts.count.removeListener(_loadConflicts);
     Layers.version.removeListener(_onLayers);
     StudyStats.stop();
     if (_focus) AppPrefs.applySystemUi();
@@ -524,6 +532,8 @@ class _EditorScreenState extends State<EditorScreen> {
                     zoomWinOn: _zoomWin),
               if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
+              if (_recall != null && !_present) _recallBanner(),
+              if (_conflicts.isNotEmpty && !_present && !widget.restricted) _conflictBanner(),
               Expanded(
                 child: Row(children: [
                   if (_wide && _thumbs && !_present) _thumbSidebar(ctl),
@@ -789,6 +799,25 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     ),
+                  if (_recall != null)
+                    for (var i = 0; i < pages.length; i++)
+                      if (pages[i].id == _recall!.$1)
+                        Positioned(
+                          left: widths[i] > baseW ? 12 : left,
+                          top: tops[i],
+                          width: widths[i],
+                          height: heights[i],
+                          child: Container(
+                            color: const Color(0xFFDDE3EC),
+                            alignment: Alignment.center,
+                            child: const Column(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.visibility_off_outlined, size: 40, color: Color(0xFF6B7280)),
+                              SizedBox(height: 8),
+                              Text('Pagina coperta\nriscrivila a memoria nella pagina dopo',
+                                  textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF4B5563), fontSize: 16)),
+                            ]),
+                          ),
+                        ),
                   // 133/134. Su ogni pagina (slide) i momenti della lezione che ne parlano: tocchi e riascolti da lì
                   ...() {
                     final marks = _marksByPage(ctl);
@@ -1687,6 +1716,195 @@ class _EditorScreenState extends State<EditorScreen> {
     });
   }
 
+  Future<void> _loadConflicts() async {
+    final c = _ctl;
+    if (c == null) return;
+    final ids = {for (final p in c.notebook.pages) p.id};
+    final l = (await Conflicts.of(c.notebook.id)).where((e) => ids.contains(e['page'])).toList();
+    if (mounted) setState(() => _conflicts = l);
+  }
+
+  Widget _conflictBanner() {
+    final ctl = _ctl!;
+    final first = _conflicts.first;
+    final n = ctl.notebook.pages.indexWhere((p) => p.id == first['page']) + 1;
+    return Material(
+      color: const Color(0xFFFFF3CD),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          const Icon(Icons.call_split_rounded, size: 18, color: Colors.black87),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                _conflicts.length == 1
+                    ? 'Pagina $n cambiata su due dispositivi: scegli quale tenere'
+                    : '${_conflicts.length} pagine cambiate su due dispositivi',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.black87)),
+          ),
+          FilledButton(onPressed: () => _resolveConflict(first), child: const Text('Scegli')),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _resolveConflict(Map<String, dynamic> c) async {
+    final ctl = _ctl!;
+    final idx = ctl.notebook.pages.indexWhere((p) => p.id == c['page']);
+    if (idx < 0) {
+      await Conflicts.remove(ctl.notebook.id, '${c['page']}');
+      return;
+    }
+    final page = ctl.notebook.pages[idx];
+    final content = Map<String, dynamic>.from(jsonDecode('${c['c']}') as Map);
+    final other = PageModel.fromJson(page.toJson())
+      ..strokes = [for (final e in (content['s'] as List? ?? const [])) Stroke.fromJson(Map<String, dynamic>.from(e as Map))]
+      ..items = [for (final e in (content['it'] as List? ?? const [])) PageItem.fromJson(Map<String, dynamic>.from(e as Map))];
+    _goToPage(idx);
+    final imgs = await withProgress(context, 'Preparo le due versioni…', () async {
+      return (await NotebookMaterial.renderPagePng(page, _media!, 900), await NotebookMaterial.renderPagePng(other, _media!, 900));
+    });
+    if (imgs == null || !mounted) return;
+    final when = DateTime.fromMillisecondsSinceEpoch((c['at'] as num).toInt());
+    final pick = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (ctx) {
+      final wide = MediaQuery.of(ctx).size.width > 700;
+      Widget col(String t, Uint8List? png) => Column(children: [
+            Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            if (png != null) DecoratedBox(decoration: BoxDecoration(border: Border.all(color: Colors.black12)), child: Image.memory(png)),
+          ]);
+      final a = col('Adesso (arrivata dall\'altro dispositivo)', imgs.$1);
+      final b = col('Quella che avevi qui prima (${when.day}/${when.month} ${when.hour}:${when.minute.toString().padLeft(2, '0')})', imgs.$2);
+      return Scaffold(
+        appBar: AppBar(title: Text('Pagina ${idx + 1}: quale tieni?')),
+        body: ListView(padding: const EdgeInsets.all(12), children: [
+          const Text('Questa pagina è stata modificata su due dispositivi senza che si vedessero: niente è andato perso, scegli tu.'),
+          const SizedBox(height: 10),
+          if (wide)
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: a), const SizedBox(width: 10), Expanded(child: b)])
+          else ...[a, const SizedBox(height: 14), b],
+        ]),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              OutlinedButton(onPressed: () => Navigator.pop(ctx, 'now'), child: const Text('Tieni quella di adesso')),
+              OutlinedButton(onPressed: () => Navigator.pop(ctx, 'old'), child: const Text('Rimetti quella di prima')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, 'both'), child: const Text('Tienile tutte e due')),
+            ]),
+          ),
+        ),
+      );
+    }));
+    if (pick == null || !mounted) return;
+    if (pick == 'old') {
+      final before = ctl.snap(page);
+      page.strokes = other.strokes;
+      page.items = other.items;
+      ctl.commit(page, before);
+    } else if (pick == 'both') {
+      ctl.insertBlankPage(idx, template: page.isPdf ? PageTemplate.plain : page.template);
+      final np = ctl.notebook.pages[idx + 1];
+      if (page.isPdf) {
+        // stessa pagina del PDF sotto la versione di prima
+        final copy = PageModel.fromJson({...page.toJson(), 'id': newId()})
+          ..strokes = [for (final st in other.strokes) st.copyWithPoints(st.pts, newId())]
+          ..items = [for (final it in other.items) it.copyWith(id: newId())];
+        ctl.notebook.pages[idx + 1] = copy;
+        ctl.pagesChanged();
+      } else {
+        for (final st in other.strokes) {
+          np.strokes.add(st.copyWithPoints(st.pts, newId()));
+        }
+        for (final it in other.items) {
+          ctl.addItem(np, it.copyWith(id: newId()));
+        }
+        ctl.pagesChanged();
+      }
+    }
+    await Conflicts.remove(ctl.notebook.id, '${c['page']}');
+    await ctl.saveNow();
+    _snack(pick == 'now' ? 'Tenuta la versione di adesso' : pick == 'old' ? 'Rimessa la versione di prima (puoi annullare)' : 'Versione di prima aggiunta come pagina dopo');
+  }
+
+  Future<void> _startRecall() async {
+    final ctl = _ctl!;
+    final idx = _current.clamp(0, ctl.notebook.pages.length - 1);
+    final orig = ctl.notebook.pages[idx];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Riscrivi a memoria'),
+        content: Text('Copro la pagina ${idx + 1} e aggiungo dopo una pagina bianca: scrivi tutto quello che ricordi. '
+            'Poi tocca "Confronta" per vedere le due pagine affiancate (e, se vuoi, cosa hai dimenticato).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Inizia')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    ctl.insertBlankPage(idx, template: orig.isPdf ? PageTemplate.lines : orig.template);
+    final np = ctl.notebook.pages[idx + 1];
+    ctl.addItem(np, PageItem(id: newId(), kind: 'text', x: 30, y: 14, w: 400, h: 18, text: 'A memoria · pagina ${idx + 1}', fontSize: 11, color: 0xFF8A8F98));
+    setState(() => _recall = (orig.id, np.id));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _goToPage(idx + 1);
+    });
+  }
+
+  Future<void> _endRecall({required bool compare}) async {
+    final r = _recall;
+    final ctl = _ctl!;
+    if (r == null) return;
+    final pages = ctl.notebook.pages;
+    final o = pages.where((p) => p.id == r.$1).firstOrNull, m = pages.where((p) => p.id == r.$2).firstOrNull;
+    if (compare && o != null && m != null) {
+      await ctl.saveNow();
+      if (!mounted) return;
+      await RecallCompare.show(context, o, m, _media!);
+      if (!mounted) return;
+      final keep = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Tengo la pagina scritta a memoria?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Eliminala')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tienila')),
+          ],
+        ),
+      );
+      if (keep == false) {
+        final i = pages.indexOf(m);
+        if (i >= 0) ctl.deletePage(i);
+      }
+    }
+    setState(() => _recall = null);
+  }
+
+  Widget _recallBanner() {
+    final ctl = _ctl!;
+    final r = _recall!;
+    final n = ctl.notebook.pages.indexWhere((p) => p.id == r.$1) + 1;
+    return Material(
+      color: const Color(0xFFE8EEF9),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          const Icon(Icons.psychology_alt_outlined, size: 18, color: Colors.black87),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Pagina $n coperta: riscrivila a memoria qui sotto',
+                overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black87)),
+          ),
+          TextButton(onPressed: () => _endRecall(compare: false), child: const Text('Annulla')),
+          FilledButton(onPressed: () => _endRecall(compare: true), child: const Text('Confronta')),
+        ]),
+      ),
+    );
+  }
+
   /// Per ogni pagina: (registrazione, momento, è un "non ho capito").
   Map<String, List<(PageItem, int, bool)>> _marksByPage(EditorController ctl) {
     final out = <String, List<(PageItem, int, bool)>>{};
@@ -2405,6 +2623,11 @@ class _EditorScreenState extends State<EditorScreen> {
                 title: const Text('Livello di un testo (A1/A2/B1…)'),
                 subtitle: const Text('E le parole che non hai ancora nel vocabolario'),
                 onTap: () => Navigator.pop(ctx, 'level')),
+            ListTile(
+                leading: const Icon(Icons.record_voice_over_outlined),
+                title: const Text('Parola sentita in reparto (a voce)'),
+                subtitle: const Text('La detti in tedesco: traduzione, esempio, Vocabolario e Servus'),
+                onTap: () => Navigator.pop(ctx, 'ward')),
             if (Platform.isAndroid)
               SwitchListTile(
                   secondary: const Icon(Icons.wb_sunny_outlined),
@@ -2445,6 +2668,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'listen':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VocabListen()));
+        break;
+      case 'ward':
+        await WardWords.run(context, notebookId: ctl.notebook.id);
         break;
       case 'level':
         await TextLevel.run(context);
@@ -2493,6 +2719,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ('pubmed', Icons.biotech_outlined, 'Articoli correlati su PubMed', null),
             ('slides', Icons.slideshow_outlined, 'Quaderno → diapositive (journal club)', null),
             ('chapters', Icons.summarize_outlined, 'Riassunto all\'inizio di ogni capitolo', 'Usa l\'indice del PDF o i titoli'),
+            ('case', Icons.local_hospital_outlined, 'Caso clinico dai miei appunti', 'Scenario a tappe: scegli cosa fai'),
           ])
             ListTile(
                 leading: Icon(e.$2),
@@ -2555,6 +2782,11 @@ class _EditorScreenState extends State<EditorScreen> {
         if (!mounted) return;
         final id = await NotebookToSlides.run(context, ctl, _media!);
         if (id != null && mounted) _snack('Diapositive create nella libreria');
+        break;
+      case 'case':
+        await ctl.saveNow();
+        if (!mounted) return;
+        await ClinicalCase.start(context, ctl.notebook, _media!);
         break;
       case 'chapters':
         await _chapterSummaries();
@@ -3925,6 +4157,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ('stamp', Icons.approval_outlined, 'Timbro (da ripassare, chiedere al tutor…)'),
             ('mnotes', Icons.sticky_note_2_outlined, 'Note a margine'),
             ('drug', Icons.medication_liquid_outlined, 'Nuova scheda farmaco'),
+            ('recall', Icons.psychology_alt_outlined, 'Riscrivi questa pagina a memoria'),
             if (AnestesiaLink.available) ('anest', Icons.medication_outlined, 'Apri l\'app Anestesia (calcolo dosi)'),
             ('report', Icons.bug_report_outlined, 'Segnala un problema'),
             if (Platform.isWindows) ('snip', Icons.screenshot_monitor_outlined, 'Ritaglio dello schermo nella pagina'),
@@ -3979,6 +4212,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'mnotes':
         await MarginNotes.open(context, ctl, _currentPage, goTo: _goToPage);
+        break;
+      case 'recall':
+        await _startRecall();
         break;
       case 'drug':
         final at = _current.clamp(0, ctl.notebook.pages.length - 1);

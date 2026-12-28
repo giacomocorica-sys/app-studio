@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'v32_tools.dart';
 import 'v33_tools.dart';
+import 'v34_tools.dart';
 import 'reading_modes.dart';
 import 'report.dart';
 import 'cloud_gate.dart';
@@ -1544,6 +1545,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             _tool(Icons.event_available_outlined, 'Scadenze', 'Corsi, ACLS/ATLS, esami, documenti: promemoria 30, 7 e 1 giorno prima', inDrawer, () => _push(const Scadenze())),
             _tool(Icons.cleaning_services_outlined, 'Pulizia dello spazio', 'Quanto occupa ogni quaderno; audio e video eliminabili', inDrawer, () => _push(const StorageCleanup())),
             if (Platform.isAndroid) _tool(Icons.notifications_active_outlined, 'Riepilogo della domenica', 'Notifica alle 18 con il ripasso della settimana', inDrawer, () => _weeklyToggle()),
+            _tool(Icons.quiz_outlined, 'Domanda del giorno', 'Una flashcard nella notifica, con le risposte (anche sul Galaxy Watch)', inDrawer,
+                () => DailyQuestion.settings(context)),
+            _tool(Icons.record_voice_over_outlined, 'Parola sentita in reparto', 'Dettala in tedesco: diventa una carta (anche in Servus)', inDrawer,
+                () => WardWords.run(context)),
             _tool(Icons.update_rounded, 'Sposta i giorni saltati del piano', 'Le righe non fatte vanno nei prossimi giorni e nel calendario', inDrawer, () => StudyPlanShift.run(context)),
             _tool(Icons.insights_outlined, 'Statistiche di studio', null, inDrawer, () => StudyStats.screen(context)),
             _tool(Icons.event_note_outlined, 'Piano di studio per un esame', null, inDrawer, () async {

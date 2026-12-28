@@ -15,6 +15,7 @@ import 'paths.dart';
 import 'search_index.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
+import 'v34_tools.dart' show GuidelineUpdates;
 import 'sync.dart';
 
 // =============================================================================
@@ -373,7 +374,8 @@ class GuidelinesView {
     return ys.last;
   }
 
-  static Future<void> open(BuildContext context, void Function(String id) openNb) async {
+  /// Le linee guida della libreria: (id, titolo, anno).
+  static Future<List<(String, String, int?)>> list() async {
     final all = await Storage.instance.list();
     final items = <(String, String, int?)>[];
     for (final m in all) {
@@ -387,11 +389,44 @@ class GuidelinesView {
       items.add((m.id, m.title, y));
     }
     items.sort((a, b) => (a.$3 ?? 0).compareTo(b.$3 ?? 0));
+    return items;
+  }
+
+  static Future<void> open(BuildContext context, void Function(String id) openNb) async {
+    final items = await list();
+    var upd = await GuidelineUpdates.results();
     if (!context.mounted) return;
     final now = DateTime.now().year;
+    var checking = '';
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (c) => Scaffold(
-        appBar: AppBar(title: const Text('Le mie linee guida')),
+      builder: (c) => StatefulBuilder(builder: (c, setS) => Scaffold(
+        appBar: AppBar(title: const Text('Le mie linee guida'), actions: [
+          if (items.isNotEmpty)
+            TextButton.icon(
+              icon: checking.isEmpty
+                  ? const Icon(Icons.travel_explore_rounded)
+                  : const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              label: Text(checking.isEmpty ? 'Ci sono versioni nuove?' : checking),
+              onPressed: checking.isNotEmpty
+                  ? null
+                  : () async {
+                      setS(() => checking = 'Controllo…');
+                      try {
+                        final n = await GuidelineUpdates.check(force: true, progress: (a, b) => setS(() => checking = '$a di $b…'));
+                        upd = await GuidelineUpdates.results();
+                        if (c.mounted) {
+                          ScaffoldMessenger.of(c).showSnackBar(SnackBar(
+                              content: Text(n == 0 ? 'Nessuna versione nuova trovata' : '$n linee guida hanno una versione nuova')));
+                        }
+                      } on NeedsGeminiKey {
+                        if (c.mounted) {
+                          ScaffoldMessenger.of(c).showSnackBar(const SnackBar(content: Text('Serve la chiave Gemini: Impostazioni → AI')));
+                        }
+                      }
+                      setS(() => checking = '');
+                    },
+            ),
+        ]),
         body: items.isEmpty
             ? const Padding(
                 padding: EdgeInsets.all(24),
@@ -408,16 +443,19 @@ class GuidelinesView {
                       color: it.$3 == null ? null : (now - it.$3! > 5 ? const Color(0xFFD0393B) : (now - it.$3! > 3 ? const Color(0xFFE0A030) : const Color(0xFF1F8A4C))),
                     ),
                     title: Text(it.$2),
-                    subtitle: Text(it.$3 == null
-                        ? 'Anno non trovato: aggiungilo al titolo'
-                        : '${it.$3} · ${now - it.$3! > 5 ? 'più di 5 anni: verifica se c\'è una versione nuova' : (now - it.$3! > 3 ? 'da ricontrollare presto' : 'recente')}'),
+                    subtitle: Text((it.$3 == null
+                            ? 'Anno non trovato: aggiungilo al titolo'
+                            : '${it.$3} · ${now - it.$3! > 5 ? 'più di 5 anni: verifica se c\'è una versione nuova' : (now - it.$3! > 3 ? 'da ricontrollare presto' : 'recente')}') +
+                        ((upd[it.$1] as Map?)?['n'] == true ? '\n🆕 Versione nuova: ${(upd[it.$1] as Map)['i']}' : '')),
+                    trailing: (upd[it.$1] as Map?)?['n'] == true ? const Icon(Icons.fiber_new_rounded, color: Color(0xFFD0393B)) : null,
+                    isThreeLine: (upd[it.$1] as Map?)?['n'] == true,
                     onTap: () {
                       Navigator.pop(c);
                       openNb(it.$1);
                     },
                   ),
               ]),
-      ),
+      )),
     ));
   }
 }

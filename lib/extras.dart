@@ -28,6 +28,7 @@ import 'pdf_cache.dart';
 import 'search_index.dart';
 import 'smart_ink.dart';
 import 'storage.dart';
+import 'v34_tools.dart' show DailyQuestion, dailyQuestionBackground;
 import 'io_helpers.dart';
 
 // -----------------------------------------------------------------------------
@@ -717,9 +718,12 @@ class StudyReminder {
   static Future<void> _ensure() async {
     if (_init) return;
     tzdata.initializeTimeZones();
-    await _n.initialize(const InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-    ));
+    // stessi pulsanti della domanda del giorno, anche se il plugin parte da qui
+    await _n.initialize(
+      const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+      onDidReceiveNotificationResponse: DailyQuestion.handle,
+      onDidReceiveBackgroundNotificationResponse: dailyQuestionBackground,
+    );
     _init = true;
   }
 
