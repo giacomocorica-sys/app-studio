@@ -953,6 +953,7 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
           if (!widget.restricted && !isBoard && ctl.notebook.pages.length > 3)
             Positioned(
+              key: const ValueKey('scrubber'),
               right: 0,
               top: 8,
               bottom: 56,
@@ -5733,6 +5734,7 @@ class _ScrubberState extends State<_Scrubber> {
         child: Stack(clipBehavior: Clip.none, children: [
           if (_drag != null)
             Positioned(
+              key: const ValueKey('bubble'),
               right: 34,
               top: (top - 40).clamp(0.0, math.max(0.0, c.maxHeight - 190)),
               child: Material(
@@ -5750,6 +5752,7 @@ class _ScrubberState extends State<_Scrubber> {
               ),
             ),
           Positioned(
+            key: const ValueKey('handle'),
             right: 2,
             top: top,
             child: GestureDetector(

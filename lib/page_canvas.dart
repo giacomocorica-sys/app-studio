@@ -2358,6 +2358,7 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
   bool _isStylus = false;
   Offset? _downLocal;
   Duration? _downAt;
+  Duration? _multiUntil;
   double _moved = 0;
 
   @override
@@ -2379,6 +2380,12 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
     final drawable = allow?.call(event) ?? false;
     // Un secondo dito poco dopo il primo: è un gesto (pizzico, tocco a due o tre dita),
     // non scrittura. Annullo il tratto appena iniziato dal primo dito.
+    if (event.kind == PointerDeviceKind.touch && _multiUntil != null && event.timeStamp < _multiUntil!) {
+      // terzo dito (o successivi) dello stesso gesto
+      _multiUntil = event.timeStamp + const Duration(milliseconds: 400);
+      _ignored.add(event.pointer);
+      return;
+    }
     final first = _drawingPointer;
     if (first != null &&
         !_isStylus &&
@@ -2390,6 +2397,7 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
       onCancel?.call();
       _ignored.add(first);
       _ignored.add(event.pointer);
+      _multiUntil = event.timeStamp + const Duration(milliseconds: 400);
       return;
     }
     if (!drawable || _drawingPointer != null) {
