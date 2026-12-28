@@ -14,6 +14,7 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'ai.dart' show NotebookMaterial;
+import 'media_cache.dart';
 import 'editor_controller.dart';
 import 'extras.dart';
 import 'folio_plus.dart' show VocabStore;
