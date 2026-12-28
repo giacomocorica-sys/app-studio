@@ -475,9 +475,14 @@ class PageItem {
     this.file = '',
     this.duration = 0,
     this.st = 0,
-  });
+    List<Map<String, dynamic>>? marks,
+  }) : marks = marks ?? [];
 
   final String id;
+
+  /// Registrazioni: momenti segnati durante la lezione, {t: ms dall'inizio, k: 'page'|'q', p: id pagina}.
+  /// 'page' = da qui si parla di quella pagina (slide), 'q' = "non ho capito".
+  List<Map<String, dynamic>> marks;
 
   /// Inizio della registrazione (ms dal 1970) per le note vocali.
   int st;
@@ -508,6 +513,7 @@ class PageItem {
         file: file,
         duration: duration,
         st: st,
+        marks: [for (final m in marks) Map<String, dynamic>.from(m)],
       );
 
   Map<String, dynamic> toJson() => {
@@ -523,6 +529,7 @@ class PageItem {
         'c': color,
         'f': file,
         'd': duration,
+        if (marks.isNotEmpty) 'mk': marks,
       };
 
   factory PageItem.fromJson(Map<String, dynamic> j) => PageItem(
@@ -538,6 +545,7 @@ class PageItem {
         file: j['f'] as String? ?? '',
         duration: (j['d'] as num?)?.toInt() ?? 0,
         st: (j['st'] as num?)?.toInt() ?? 0,
+        marks: [for (final m in (j['mk'] as List? ?? const [])) Map<String, dynamic>.from(m as Map)],
       );
 }
 

@@ -479,3 +479,21 @@ List<(int, int)> findSilences(Uint8List w, {int minMs = 1500}) {
   }
   return out;
 }
+
+
+/// Il pezzo di trascrizione intorno al momento [ms] (usa i riferimenti [mm:ss] o [h:mm:ss]).
+String transcriptAround(String transcript, int ms, {int before = 30000, int after = 90000}) {
+  final re = RegExp(r'\[(?:(\d+):)?(\d+):(\d{2})(?:\.\d+)?\]');
+  final lines = transcript.split('\n');
+  var cur = -1;
+  final out = StringBuffer();
+  for (final l in lines) {
+    final m = re.firstMatch(l);
+    if (m != null) {
+      final h = int.tryParse(m.group(1) ?? '0') ?? 0;
+      cur = ((h * 60 + int.parse(m.group(2)!)) * 60 + int.parse(m.group(3)!)) * 1000;
+    }
+    if (cur >= 0 && cur >= ms - before && cur <= ms + after) out.writeln(l);
+  }
+  return out.toString();
+}

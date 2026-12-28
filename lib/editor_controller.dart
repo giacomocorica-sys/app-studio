@@ -88,10 +88,6 @@ class EditorController extends ChangeNotifier {
   List<String> toolbarOrder = [];
   Set<String> toolbarHidden = {};
 
-  /// 128. Finestra di ingrandimento per scrivere.
-  bool zoomWindow = false;
-  double zoomWindowScale = 2.5;
-
   List<PenPreset> penSlots = defaultPenSlots();
   List<PenPreset> highlighterSlots = defaultHighlighterSlots();
   int penIndex = 0;
@@ -171,7 +167,6 @@ class EditorController extends ChangeNotifier {
       tapGestures = s['tapGestures'] as bool? ?? true;
       toolbarOrder = [for (final x in (s['tbOrder'] as List? ?? const [])) '$x'];
       toolbarHidden = {for (final x in (s['tbHidden'] as List? ?? const [])) '$x'};
-      zoomWindowScale = ((s['zwScale'] as num?)?.toDouble() ?? 2.5).clamp(1.5, 4.0);
       penIndex = math.min((s['penIndex'] as num?)?.toInt() ?? 0, penSlots.length - 1);
       highlighterIndex =
           math.min((s['hlIndex'] as num?)?.toInt() ?? 0, highlighterSlots.length - 1);
@@ -225,7 +220,6 @@ class EditorController extends ChangeNotifier {
         'tapGestures': tapGestures,
         'tbOrder': toolbarOrder,
         'tbHidden': toolbarHidden.toList(),
-        'zwScale': zoomWindowScale,
         'penIndex': penIndex,
         'hlIndex': highlighterIndex,
     });

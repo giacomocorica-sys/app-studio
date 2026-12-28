@@ -90,6 +90,10 @@ class _EditorScreenState extends State<EditorScreen> {
   int? _recStart;
   String? _recFile;
   int? _recPage;
+  // 133/134. Momenti segnati durante la registrazione
+  final List<Map<String, dynamic>> _recMarks = [];
+  int _recSeenPage = -1;
+  int _recSeenSince = 0;
   Timer? _recTimer;
   final AudioPlayer _player = AudioPlayer();
   PageItem? _playing;
@@ -511,7 +515,13 @@ class _EditorScreenState extends State<EditorScreen> {
           Column(
             children: [
               if (!_present && !widget.restricted && !widget.inSplit) _tabsBar(ctl),
-              if (!_present) _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet, restricted: widget.restricted),
+              if (!_present)
+                _Toolbar(
+                    ctl: ctl,
+                    onEraserSheet: _eraserSheet,
+                    restricted: widget.restricted,
+                    onZoomWin: widget.restricted ? null : _toggleZoomWindow,
+                    zoomWinOn: _zoomWin),
               if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
               Expanded(
@@ -779,6 +789,37 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     ),
+                  // 133/134. Su ogni pagina (slide) i momenti della lezione che ne parlano: tocchi e riascolti da lì
+                  ...() {
+                    final marks = _marksByPage(ctl);
+                    return [
+                      for (var i = 0; i < pages.length; i++)
+                        if (marks[pages[i].id] != null)
+                          Positioned(
+                            left: (widths[i] > baseW ? 12 : left) + widths[i] - 8,
+                            top: tops[i] + 6,
+                            child: FractionalTranslation(
+                              translation: const Offset(-1, 0),
+                              child: Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                children: [
+                                  for (final m in marks[pages[i].id]!.take(6))
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      backgroundColor: m.$3 ? const Color(0xFFFFF3CD) : const Color(0xFFE8EEF9),
+                                      avatar: Icon(m.$3 ? Icons.help_outline_rounded : Icons.play_arrow_rounded, size: 16, color: Colors.black87),
+                                      label: Text(_fmtMs(m.$2), style: const TextStyle(fontSize: 12, color: Colors.black87)),
+                                      tooltip: m.$3 ? 'Qui non avevi capito: riascolta' : 'La lezione parla di questa pagina da qui',
+                                      onPressed: () => _playAt(m.$1, m.$2),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                    ];
+                  }(),
                 ],
               ),
             ),
@@ -1615,7 +1656,9 @@ class _EditorScreenState extends State<EditorScreen> {
           _recFile = name;
           _recPage = _current;
         });
+        _recMarksStart();
         _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          _recTrackPage();
           if (mounted) setState(() {});
         });
         return;
@@ -1637,9 +1680,82 @@ class _EditorScreenState extends State<EditorScreen> {
       _recFile = name;
       _recPage = _current;
     });
+    _recMarksStart();
     _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _recTrackPage();
       if (mounted) setState(() {});
     });
+  }
+
+  /// Per ogni pagina: (registrazione, momento, è un "non ho capito").
+  Map<String, List<(PageItem, int, bool)>> _marksByPage(EditorController ctl) {
+    final out = <String, List<(PageItem, int, bool)>>{};
+    for (final p in ctl.notebook.pages) {
+      for (final it in p.items) {
+        if (it.kind != 'audio' || it.marks.isEmpty) continue;
+        final pageMarks = it.marks.where((m) => m['k'] == 'page').length;
+        for (final m in it.marks) {
+          final isQ = m['k'] == 'q';
+          // una sola slide per tutta la lezione: niente segni inutili
+          if (!isQ && pageMarks < 2) continue;
+          (out['${m['p']}'] ??= []).add((it, (m['t'] as num).toInt(), isQ));
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> _playAt(PageItem it, int ms) async {
+    await _playAudio(it);
+    try {
+      await _player.seek(Duration(milliseconds: ms));
+    } catch (_) {}
+  }
+
+  void _recMarksStart() {
+    _recMarks.clear();
+    final pages = _ctl!.notebook.pages;
+    _recSeenPage = _current;
+    _recSeenSince = DateTime.now().millisecondsSinceEpoch;
+    if (pages.isNotEmpty) _recMarks.add({'t': 0, 'k': 'page', 'p': pages[_current.clamp(0, pages.length - 1)].id});
+  }
+
+  /// 133. Se resti su una pagina (slide) almeno 2 secondi, da quel momento la lezione parla di lei.
+  void _recTrackPage() {
+    final start = _recStart;
+    final ctl = _ctl;
+    if (start == null || ctl == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_current != _recSeenPage) {
+      _recSeenPage = _current;
+      _recSeenSince = now;
+      return;
+    }
+    if (now - _recSeenSince < 2000) return;
+    final pages = ctl.notebook.pages;
+    final pid = pages[_current.clamp(0, pages.length - 1)].id;
+    final lastPage = _recMarks.lastWhere((m) => m['k'] == 'page', orElse: () => const {})['p'];
+    if (lastPage != pid) _recMarks.add({'t': math.max(0, _recSeenSince - start), 'k': 'page', 'p': pid});
+  }
+
+  /// 134. "Non ho capito": segna il momento; nel riassunto c'è la spiegazione di quel punto.
+  void _recDidntGet() {
+    final start = _recStart;
+    final ctl = _ctl;
+    if (start == null || ctl == null) return;
+    final t = DateTime.now().millisecondsSinceEpoch - start;
+    final pages = ctl.notebook.pages;
+    _recMarks.add({'t': math.max(0, t - 15000), 'k': 'q', 'p': pages[_current.clamp(0, pages.length - 1)].id});
+    HapticFeedback.mediumImpact();
+    _snack('Segnato a ${_fmtMs(t)}: nel riassunto troverai la spiegazione di questo punto');
+  }
+
+  static String _fmtMs(int ms) {
+    final s = ms ~/ 1000;
+    final h = s ~/ 3600;
+    final mm = ((s % 3600) ~/ 60).toString().padLeft(h > 0 ? 2 : 1, '0');
+    final ss = (s % 60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
   }
 
   Future<void> _stopRecording() async {
@@ -1674,8 +1790,10 @@ class _EditorScreenState extends State<EditorScreen> {
         file: file,
         duration: dur,
         st: start,
+        marks: [for (final m in _recMarks) if ((m['t'] as int) < dur) Map<String, dynamic>.from(m)],
       ),
     );
+    _recMarks.clear();
     setState(() {
       _recStart = null;
       _recFile = null;
@@ -1705,6 +1823,13 @@ class _EditorScreenState extends State<EditorScreen> {
                           : 'Scrivi pure: i tratti restano collegati all\'audio'),
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.black54)),
+            ),
+            TextButton.icon(
+              onPressed: _recDidntGet,
+              icon: const Icon(Icons.help_outline_rounded, size: 18),
+              label: Text(_recMarks.where((m) => m['k'] == 'q').isEmpty
+                  ? 'Non ho capito'
+                  : 'Non ho capito (${_recMarks.where((m) => m['k'] == 'q').length})'),
             ),
             TextButton(onPressed: _stopRecording, child: const Text('Stop')),
           ],
@@ -2044,17 +2169,28 @@ class _EditorScreenState extends State<EditorScreen> {
         actions: {'notes': 'Riassunto + flashcard', 'page': 'Inserisci in una pagina'});
     if (res == null) return;
     if (res.$1 == 'notes') {
-      await _lectureNotes(res.$2);
+      await _lectureNotes(res.$2, marks: it.marks);
     } else {
       _insertTextPages(res.$2, heading: 'TRASCRIZIONE');
     }
   }
 
   /// Dalla trascrizione: appunti strutturati in pagine + flashcard di ripasso.
-  Future<void> _lectureNotes(String transcript) async {
+  Future<void> _lectureNotes(String transcript, {List<Map<String, dynamic>> marks = const []}) async {
     final ctl = _ctl!;
+    final qs = [for (final m in marks) if (m['k'] == 'q') (m['t'] as num).toInt()];
     final r = await withProgress(context, 'Preparo riassunto e flashcard…', () async {
-      final sum = await LongTranscriber.summarize(transcript);
+      var sum = await LongTranscriber.summarize(transcript);
+      if (qs.isNotEmpty) {
+        // 134. spiegazione dei punti segnati con "Non ho capito"
+        final parts = <String>[];
+        for (final t in qs) {
+          final ex = transcriptAround(transcript, t, before: 30000, after: 90000);
+          if (ex.trim().isEmpty) continue;
+          parts.add('### Al minuto ${_fmtMs(t + 15000)}\n${await AiQuick.ask('Sei un tutor di medicina paziente e chiaro. Rispondi in italiano.', 'Durante la lezione non ho capito questo passaggio. Spiegamelo in modo semplice (massimo 150 parole), con un esempio clinico se utile, e dimmi la cosa da ricordare. Non inventare dati che non sono nel testo; se servono, scrivi "da verificare".\n\n$ex')}');
+        }
+        if (parts.isNotEmpty) sum = '$sum\n\n## Punti che non avevi capito\n\n${parts.join('\n\n')}';
+      }
       final cards = await LongTranscriber.flashcards(transcript);
       return (sum, cards);
     });
@@ -3994,7 +4130,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final page = _pageOfItem(it);
     final text = page?.items.firstWhere((i) => i.id == it.id, orElse: () => it).text ?? it.text;
     if (text.trim().isEmpty || !mounted) return;
-    await _lectureNotes(text);
+    await _lectureNotes(text, marks: page?.items.firstWhere((i) => i.id == it.id, orElse: () => it).marks ?? it.marks);
   }
 
   /// Riassunto strutturato di un articolo scientifico in una pagina.
@@ -4622,6 +4758,7 @@ const toolMeta = <String, (IconData, String)>{
   'dict': (Icons.translate_rounded, 'Dizionario: tocca una parola'),
   'speak': (Icons.record_voice_over_outlined, 'Pronuncia: tocca una parola tedesca'),
   'hand': (Icons.pan_tool_alt_rounded, 'Sposta'),
+  'zoomwin': (Icons.zoom_in_map_rounded, 'Finestra ingrandita: scrivi grande, sulla pagina viene piccolo'),
 };
 
 /// Strumenti disponibili in questo quaderno, nell'ordine scelto (i nuovi in fondo).
@@ -4637,6 +4774,7 @@ List<String> toolbarIds(EditorController ctl, bool restricted) {
         RegExp('deutsch|tedesco', caseSensitive: false).hasMatch(ctl.notebook.title))
       'speak',
     'hand',
+    if (!restricted) 'zoomwin',
   ];
   return [
     for (final id in ctl.toolbarOrder)
@@ -4726,10 +4864,12 @@ Future<void> showToolbarSheet(BuildContext context, EditorController ctl, bool r
 }
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.ctl, required this.onEraserSheet, this.restricted = false});
+  const _Toolbar({required this.ctl, required this.onEraserSheet, this.restricted = false, this.onZoomWin, this.zoomWinOn = false});
   final EditorController ctl;
   final VoidCallback onEraserSheet;
   final bool restricted;
+  final VoidCallback? onZoomWin;
+  final bool zoomWinOn;
 
   @override
   Widget build(BuildContext context) {
@@ -4774,6 +4914,25 @@ class _Toolbar extends StatelessWidget {
               again: () => showPenSheet(context, ctl, ctl.highlighterSlots[ctl.highlighterIndex]));
         case 'eraser':
           return toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet);
+        case 'zoomwin':
+          return Tooltip(
+            message: toolMeta['zoomwin']!.$2,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Material(
+                color: zoomWinOn ? cs.primary : Colors.transparent,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onZoomWin,
+                  child: SizedBox(
+                      width: 42,
+                      height: 42,
+                      child: Icon(toolMeta['zoomwin']!.$1, size: 21, color: zoomWinOn ? cs.onPrimary : cs.onSurfaceVariant)),
+                ),
+              ),
+            ),
+          );
         default:
           final m = toolMeta[id]!;
           return toolBtn(toolById[id]!, m.$1, m.$2);
@@ -4842,7 +5001,8 @@ class _Toolbar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final id in toolbarIds(ctl, restricted))
-                  if (!ctl.toolbarHidden.contains(id) || ctl.tool == toolById[id]) buildTool(id),
+                  if ((id != 'zoomwin' || onZoomWin != null) && (!ctl.toolbarHidden.contains(id) || ctl.tool == toolById[id]))
+                    buildTool(id),
                 Tooltip(
                   message: 'Personalizza la barra',
                   child: IconButton(
