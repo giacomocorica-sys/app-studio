@@ -141,6 +141,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         nat = new Native(this);
         web.addJavascriptInterface(new Bridge(this), "AndroidTTS");
         web.loadUrl(START);
+        shareFrom(getIntent(), 2500);
 
         try { Notif.channel(this); Notif.schedule(this); } catch (Exception ignored) { }
         try { NkWatch.schedule(this); } catch (Exception ignored) { }
@@ -209,6 +210,27 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });
     }
 
+    /** Testo condiviso da un'altra app («Condividi» o selezione di testo): si apre in «I tuoi testi». */
+    private void shareFrom(Intent i, long delay) {
+        if (i == null) return;
+        String t = null;
+        try {
+            if (Intent.ACTION_SEND.equals(i.getAction())) {
+                CharSequence c = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (c != null) t = c.toString();
+            } else if ("android.intent.action.PROCESS_TEXT".equals(i.getAction())) {
+                CharSequence c = i.getCharSequenceExtra("android.intent.extra.PROCESS_TEXT");
+                if (c != null) t = c.toString();
+            }
+        } catch (Exception ignored) { }
+        if (t == null || t.trim().isEmpty()) return;
+        if (t.length() > 8000) t = t.substring(0, 8000);
+        final String code = "(function t(n){if(window.__shared){window.__shared(" + org.json.JSONObject.quote(t) + ");}else if(n<60)setTimeout(function(){t(n+1)},500);})(0)";
+        i.setAction(Intent.ACTION_MAIN);
+        WebView w = web;
+        if (w != null) w.postDelayed(() -> js(code), delay);
+    }
+
     void js(String code) {
         WebView w = web;
         if (w != null) w.post(() -> { try { w.evaluateJavascript(code, null); } catch (Throwable ignored) { } });
@@ -270,6 +292,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         super.onNewIntent(i);
         setIntent(i);
         if (wordsFrom(i) > 0) js("window.__inbox&&window.__inbox()");
+        shareFrom(i, 300);
         String act = actionOf(i);
         if (act != null) {
             pendingAction = null;
