@@ -422,16 +422,31 @@ Future<void> showEraserSheet(
                     changed();
                   },
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Solo evidenziatore'),
-                  subtitle: const Text('Cancella l\'evidenziatore senza toccare l\'inchiostro'),
-                  value: ctl.eraserHighlighterOnly,
-                  onChanged: (v) {
-                    ctl.eraserHighlighterOnly = v;
+                const SizedBox(height: 6),
+                const Text('Cosa cancella'),
+                const SizedBox(height: 6),
+                SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('Tutto')),
+                    ButtonSegment(value: 1, label: Text('Solo penna')),
+                    ButtonSegment(value: 2, label: Text('Solo evidenziatore')),
+                  ],
+                  selected: {ctl.eraserHighlighterOnly ? 2 : ctl.eraserPenOnly ? 1 : 0},
+                  onSelectionChanged: (v) {
+                    ctl.eraserPenOnly = v.first == 1;
+                    ctl.eraserHighlighterOnly = v.first == 2;
                     changed();
                   },
                 ),
+                const SizedBox(height: 4),
+                Text(
+                    ctl.eraserHighlighterOnly
+                        ? 'Toglie le evidenziazioni senza toccare quello che hai scritto'
+                        : ctl.eraserPenOnly
+                            ? 'Toglie quello che hai scritto senza toccare le evidenziazioni'
+                            : 'Cancella penna ed evidenziatore',
+                    style: Theme.of(ctx).textTheme.bodySmall),
                 const SizedBox(height: 4),
                 const Text(
                     'Il tasto della S Pen usa queste stesse impostazioni: tienilo premuto mentre tocchi lo schermo per cancellare al volo.'),

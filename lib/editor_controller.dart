@@ -79,6 +79,18 @@ class EditorController extends ChangeNotifier {
   EraserMode eraserMode = EraserMode.stroke;
   double eraserSize = 18; // pixel sullo schermo
   bool eraserHighlighterOnly = false;
+  bool eraserPenOnly = false; // cancella l'inchiostro senza toccare l'evidenziatore
+
+  /// 127. Tocco a due dita = annulla, tre dita = ripeti.
+  bool tapGestures = true;
+
+  /// 129. Barra degli strumenti personalizzata: ordine e strumenti nascosti.
+  List<String> toolbarOrder = [];
+  Set<String> toolbarHidden = {};
+
+  /// 128. Finestra di ingrandimento per scrivere.
+  bool zoomWindow = false;
+  double zoomWindowScale = 2.5;
 
   List<PenPreset> penSlots = defaultPenSlots();
   List<PenPreset> highlighterSlots = defaultHighlighterSlots();
@@ -155,6 +167,11 @@ class EditorController extends ChangeNotifier {
       eraserMode = (s['eraserMode'] == 'partial') ? EraserMode.partial : EraserMode.stroke;
       eraserSize = (s['eraserSize'] as num?)?.toDouble() ?? 18;
       eraserHighlighterOnly = s['eraserHlOnly'] as bool? ?? false;
+      eraserPenOnly = !eraserHighlighterOnly && (s['eraserPenOnly'] as bool? ?? false);
+      tapGestures = s['tapGestures'] as bool? ?? true;
+      toolbarOrder = [for (final x in (s['tbOrder'] as List? ?? const [])) '$x'];
+      toolbarHidden = {for (final x in (s['tbHidden'] as List? ?? const [])) '$x'};
+      zoomWindowScale = ((s['zwScale'] as num?)?.toDouble() ?? 2.5).clamp(1.5, 4.0);
       penIndex = math.min((s['penIndex'] as num?)?.toInt() ?? 0, penSlots.length - 1);
       highlighterIndex =
           math.min((s['hlIndex'] as num?)?.toInt() ?? 0, highlighterSlots.length - 1);
@@ -204,6 +221,11 @@ class EditorController extends ChangeNotifier {
         'eraserMode': eraserMode.name,
         'eraserSize': eraserSize,
         'eraserHlOnly': eraserHighlighterOnly,
+        'eraserPenOnly': eraserPenOnly,
+        'tapGestures': tapGestures,
+        'tbOrder': toolbarOrder,
+        'tbHidden': toolbarHidden.toList(),
+        'zwScale': zoomWindowScale,
         'penIndex': penIndex,
         'hlIndex': highlighterIndex,
     });

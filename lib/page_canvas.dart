@@ -898,7 +898,8 @@ class _PageCanvasState extends State<PageCanvas> {
     List<Stroke>? out;
     for (var i = 0; i < strokes.length; i++) {
       final s = strokes[i];
-      final skip = ctl.eraserHighlighterOnly && s.type != PenType.highlighter;
+      final skip = (ctl.eraserHighlighterOnly && s.type != PenType.highlighter) ||
+          (ctl.eraserPenOnly && s.type == PenType.highlighter);
       if (skip || !_hitBounds(s, p, r)) {
         out?.add(s);
         continue;
@@ -2356,6 +2357,7 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
   final Set<int> _ignored = {};
   bool _isStylus = false;
   Offset? _downLocal;
+  Duration? _downAt;
   double _moved = 0;
 
   @override
@@ -2375,12 +2377,28 @@ class DrawRecognizer extends OneSequenceGestureRecognizer {
     startTrackingPointer(event.pointer, event.transform);
     resolve(GestureDisposition.accepted);
     final drawable = allow?.call(event) ?? false;
+    // Un secondo dito poco dopo il primo: è un gesto (pizzico, tocco a due o tre dita),
+    // non scrittura. Annullo il tratto appena iniziato dal primo dito.
+    final first = _drawingPointer;
+    if (first != null &&
+        !_isStylus &&
+        event.kind == PointerDeviceKind.touch &&
+        _moved < 24 &&
+        _downAt != null &&
+        event.timeStamp - _downAt! < const Duration(milliseconds: 350)) {
+      _finish();
+      onCancel?.call();
+      _ignored.add(first);
+      _ignored.add(event.pointer);
+      return;
+    }
     if (!drawable || _drawingPointer != null) {
       _ignored.add(event.pointer);
       return;
     }
     _drawingPointer = event.pointer;
     _downLocal = event.localPosition;
+    _downAt = event.timeStamp;
     _moved = 0;
     _isStylus = event.kind == PointerDeviceKind.stylus ||
         event.kind == PointerDeviceKind.invertedStylus;

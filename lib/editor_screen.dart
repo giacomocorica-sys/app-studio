@@ -169,6 +169,7 @@ class _EditorScreenState extends State<EditorScreen> {
       });
       if (Platform.isAndroid && !widget.restricted) _fillCalendar(quiet: true);
       StudyStats.start(nb.id);
+      if (!widget.restricted && !widget.inSplit) await OpenTabs.open(nb.id, nb.title);
       Layers.version.addListener(_onLayers);
       if (widget.autoRecord) WidgetsBinding.instance.addPostFrameCallback((_) => _startRecording());
       _remoteSub = SyncService.instance.remoteChanges.stream.listen((id) async {
@@ -224,6 +225,8 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    final c0 = _ctl;
+    if (c0 != null) OpenTabs.setPage(c0.notebook.id, _current);
     Layers.version.removeListener(_onLayers);
     StudyStats.stop();
     if (_focus) AppPrefs.applySystemUi();
@@ -507,6 +510,7 @@ class _EditorScreenState extends State<EditorScreen> {
         children: [
           Column(
             children: [
+              if (!_present && !widget.restricted && !widget.inSplit) _tabsBar(ctl),
               if (!_present) _Toolbar(ctl: ctl, onEraserSheet: _eraserSheet, restricted: widget.restricted),
               if (!_present) _ContextBar(ctl: ctl),
               if (_recStart != null) _recBanner(),
@@ -517,8 +521,12 @@ class _EditorScreenState extends State<EditorScreen> {
                 child: Listener(
                   onPointerDown: (e) {
                     if (e.kind == PointerDeviceKind.touch) _swipeStart = e.position;
+                    _gestureDown(e);
                   },
+                  onPointerMove: _gestureMove,
+                  onPointerCancel: (e) => _gestureUp(e, cancel: true),
                   onPointerUp: (e) {
+                    _gestureUp(e);
                     final st = _swipeStart;
                     _swipeStart = null;
                     if (!_pageMode || st == null || e.kind != PointerDeviceKind.touch) return;
@@ -872,6 +880,18 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
             ),
           ),
+          if (!widget.restricted && !isBoard && ctl.notebook.pages.length > 3)
+            Positioned(
+              right: 0,
+              top: 8,
+              bottom: 56,
+              child: _Scrubber(
+                count: ctl.notebook.pages.length,
+                current: _current,
+                thumb: (i) => PageThumb(page: ctl.notebook.pages[i], ctl: ctl, media: _media!, width: 110),
+                onGo: _goToPage,
+              ),
+            ),
         ],
       );
     });
@@ -4463,6 +4483,98 @@ class _EditorScreenState extends State<EditorScreen> {
         ],
       );
 
+  /// 132. Schede dei quaderni aperti, come in un browser.
+  Widget _tabsBar(EditorController ctl) {
+    return ValueListenableBuilder<List<(String, String)>>(
+      valueListenable: OpenTabs.tabs,
+      builder: (context, tabs, _) {
+        if (tabs.length < 2) return const SizedBox.shrink();
+        final cs = Theme.of(context).colorScheme;
+        return SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            children: [
+              for (final t in tabs)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InputChip(
+                    visualDensity: VisualDensity.compact,
+                    selected: t.$1 == ctl.notebook.id,
+                    showCheckmark: false,
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(t.$1 == ctl.notebook.id ? ctl.notebook.title : t.$2, overflow: TextOverflow.ellipsis),
+                    ),
+                    onPressed: t.$1 == ctl.notebook.id ? null : () => _switchTab(t.$1),
+                    onDeleted: () {
+                      OpenTabs.close(t.$1);
+                      if (t.$1 == ctl.notebook.id) Navigator.of(context).maybePop();
+                    },
+                    deleteIcon: Icon(Icons.close_rounded, size: 16, color: cs.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _switchTab(String id) async {
+    final ctl = _ctl!;
+    OpenTabs.setPage(ctl.notebook.id, _current);
+    await ctl.saveNow();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(PageRouteBuilder(
+      pageBuilder: (_, __, ___) => EditorScreen(notebookId: id, initialPage: OpenTabs.pageOf(id)),
+      transitionDuration: const Duration(milliseconds: 120),
+      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+    ));
+  }
+
+  // 127. Tocco con due dita = annulla, con tre dita = ripeti (come GoodNotes).
+  final _gDown = <int, Offset>{};
+  int _gMax = 0;
+  bool _gMoved = false;
+  Duration? _gStart;
+
+  void _gestureDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    if (_gDown.isEmpty) {
+      _gMax = 0;
+      _gMoved = false;
+      _gStart = e.timeStamp;
+    }
+    _gDown[e.pointer] = e.position;
+    _gMax = math.max(_gMax, _gDown.length);
+  }
+
+  void _gestureMove(PointerMoveEvent e) {
+    final d = _gDown[e.pointer];
+    if (d != null && (e.position - d).distance > 14) _gMoved = true;
+  }
+
+  void _gestureUp(PointerEvent e, {bool cancel = false}) {
+    if (_gDown.remove(e.pointer) == null) return;
+    if (cancel) _gMoved = true;
+    if (_gDown.isNotEmpty) return;
+    final st = _gStart;
+    if (_gMoved || st == null || _gMax < 2 || e.timeStamp - st > const Duration(milliseconds: 400)) return;
+    final ctl = _ctl;
+    if (ctl == null || widget.restricted || !ctl.tapGestures) return;
+    if (_gMax == 2 && ctl.canUndo) {
+      ctl.undo();
+      HapticFeedback.selectionClick();
+      _snack('Annullato');
+    } else if (_gMax == 3 && ctl.canRedo) {
+      ctl.redo();
+      HapticFeedback.selectionClick();
+      _snack('Ripetuto');
+    }
+  }
+
   void _eraserSheet() {
     final ctl = _ctl!;
     showEraserSheet(context, ctl, () {
@@ -4481,6 +4593,137 @@ class _EditorScreenState extends State<EditorScreen> {
 
 // -----------------------------------------------------------------------------
 // Barra degli strumenti
+
+const toolById = {
+  'pen': Tool.pen,
+  'highlighter': Tool.highlighter,
+  'eraser': Tool.eraser,
+  'lasso': Tool.lasso,
+  'text': Tool.text,
+  'pdfText': Tool.pdfText,
+  'redact': Tool.redact,
+  'tape': Tool.tape,
+  'laser': Tool.laser,
+  'dict': Tool.dict,
+  'speak': Tool.speak,
+  'hand': Tool.hand,
+};
+
+const toolMeta = <String, (IconData, String)>{
+  'pen': (Icons.edit_rounded, 'Penna'),
+  'highlighter': (Icons.border_color_rounded, 'Evidenziatore'),
+  'eraser': (Icons.cleaning_services_rounded, 'Gomma'),
+  'lasso': (Icons.highlight_alt_rounded, 'Lazo'),
+  'text': (Icons.text_fields_rounded, 'Testo'),
+  'pdfText': (Icons.find_replace_rounded, 'Modifica testo del PDF'),
+  'redact': (Icons.rectangle_rounded, 'Oscura'),
+  'tape': (Icons.texture_rounded, 'Nastro adesivo (tocca per scoprire)'),
+  'laser': (Icons.adjust_rounded, 'Puntatore laser'),
+  'dict': (Icons.translate_rounded, 'Dizionario: tocca una parola'),
+  'speak': (Icons.record_voice_over_outlined, 'Pronuncia: tocca una parola tedesca'),
+  'hand': (Icons.pan_tool_alt_rounded, 'Sposta'),
+};
+
+/// Strumenti disponibili in questo quaderno, nell'ordine scelto (i nuovi in fondo).
+List<String> toolbarIds(EditorController ctl, bool restricted) {
+  final avail = <String>[
+    'pen', 'highlighter', 'eraser', 'lasso', 'text',
+    if (!restricted && ctl.notebook.pages.any((p) => p.isPdf)) 'pdfText',
+    if (!restricted) 'redact',
+    if (!restricted) 'tape',
+    if (!restricted) 'laser',
+    'dict',
+    if (ctl.notebook.pages.any((p) => p.template.name.startsWith('de')) ||
+        RegExp('deutsch|tedesco', caseSensitive: false).hasMatch(ctl.notebook.title))
+      'speak',
+    'hand',
+  ];
+  return [
+    for (final id in ctl.toolbarOrder)
+      if (avail.contains(id)) id,
+    for (final id in avail)
+      if (!ctl.toolbarOrder.contains(id)) id,
+  ];
+}
+
+/// 129. Ordine e strumenti visibili della barra, più i gesti con le dita.
+Future<void> showToolbarSheet(BuildContext context, EditorController ctl, bool restricted) {
+  return showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      final ids = toolbarIds(ctl, restricted);
+      void save(List<String> order) {
+        ctl.toolbarOrder = order;
+        ctl.settingsChanged();
+        setS(() {});
+      }
+
+      return SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.75,
+          child: Column(children: [
+            const ListTile(
+              title: Text('Barra degli strumenti', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('Trascina per cambiare l\'ordine, spegni quelli che non usi'),
+            ),
+            Expanded(
+              child: ReorderableListView(
+                buildDefaultDragHandles: false,
+                onReorder: (a, b) {
+                  final l = List<String>.of(ids);
+                  if (b > a) b--;
+                  l.insert(b, l.removeAt(a));
+                  save(l);
+                },
+                children: [
+                  for (var i = 0; i < ids.length; i++)
+                    ListTile(
+                      key: ValueKey(ids[i]),
+                      leading: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_indicator_rounded)),
+                      title: Row(children: [
+                        Icon(toolMeta[ids[i]]!.$1, size: 20),
+                        const SizedBox(width: 12),
+                        Flexible(child: Text(toolMeta[ids[i]]!.$2)),
+                      ]),
+                      trailing: ids[i] == 'pen'
+                          ? null
+                          : Switch(
+                              value: !ctl.toolbarHidden.contains(ids[i]),
+                              onChanged: (v) {
+                                v ? ctl.toolbarHidden.remove(ids[i]) : ctl.toolbarHidden.add(ids[i]);
+                                save(ids);
+                              },
+                            ),
+                    ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            SwitchListTile(
+              secondary: const Icon(Icons.touch_app_outlined),
+              title: const Text('Tocco a due dita: annulla · tre dita: ripeti'),
+              value: ctl.tapGestures,
+              onChanged: (v) {
+                ctl.tapGestures = v;
+                ctl.settingsChanged();
+                setS(() {});
+              },
+            ),
+            TextButton(
+              onPressed: () {
+                ctl.toolbarHidden.clear();
+                save([]);
+              },
+              child: const Text('Ripristina la barra di partenza'),
+            ),
+          ]),
+        ),
+      );
+    }),
+  );
+}
 
 class _Toolbar extends StatelessWidget {
   const _Toolbar({required this.ctl, required this.onEraserSheet, this.restricted = false});
@@ -4520,6 +4763,21 @@ class _Toolbar extends StatelessWidget {
           ),
         ),
       );
+    }
+
+    Widget buildTool(String id) {
+      switch (id) {
+        case 'pen':
+          return toolBtn(Tool.pen, Icons.edit_rounded, 'Penna', again: () => showPenSheet(context, ctl, ctl.penSlots[ctl.penIndex]));
+        case 'highlighter':
+          return toolBtn(Tool.highlighter, Icons.border_color_rounded, 'Evidenziatore',
+              again: () => showPenSheet(context, ctl, ctl.highlighterSlots[ctl.highlighterIndex]));
+        case 'eraser':
+          return toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet);
+        default:
+          final m = toolMeta[id]!;
+          return toolBtn(toolById[id]!, m.$1, m.$2);
+      }
     }
 
     final slots = ctl.tool == Tool.highlighter
@@ -4583,22 +4841,15 @@ class _Toolbar extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                toolBtn(Tool.pen, Icons.edit_rounded, 'Penna',
-                    again: () => showPenSheet(context, ctl, ctl.penSlots[ctl.penIndex])),
-                toolBtn(Tool.highlighter, Icons.border_color_rounded, 'Evidenziatore',
-                    again: () => showPenSheet(context, ctl, ctl.highlighterSlots[ctl.highlighterIndex])),
-                toolBtn(Tool.eraser, Icons.cleaning_services_rounded, 'Gomma', again: onEraserSheet),
-                toolBtn(Tool.lasso, Icons.highlight_alt_rounded, 'Lazo'),
-                toolBtn(Tool.text, Icons.text_fields_rounded, 'Testo'),
-                if (!restricted && ctl.notebook.pages.any((p) => p.isPdf))
-                  toolBtn(Tool.pdfText, Icons.find_replace_rounded, 'Modifica testo del PDF'),
-                if (!restricted) toolBtn(Tool.redact, Icons.rectangle_rounded, 'Oscura'),
-                if (!restricted) toolBtn(Tool.tape, Icons.texture_rounded, 'Nastro adesivo (tocca per scoprire)'),
-                if (!restricted) toolBtn(Tool.laser, Icons.adjust_rounded, 'Puntatore laser'),
-                toolBtn(Tool.dict, Icons.translate_rounded, 'Dizionario: tocca una parola'),
-                if (ctl.notebook.pages.any((p) => p.template.name.startsWith('de')) || RegExp('deutsch|tedesco', caseSensitive: false).hasMatch(ctl.notebook.title))
-                  toolBtn(Tool.speak, Icons.record_voice_over_outlined, 'Pronuncia: tocca una parola tedesca'),
-                toolBtn(Tool.hand, Icons.pan_tool_alt_rounded, 'Sposta'),
+                for (final id in toolbarIds(ctl, restricted))
+                  if (!ctl.toolbarHidden.contains(id) || ctl.tool == toolById[id]) buildTool(id),
+                Tooltip(
+                  message: 'Personalizza la barra',
+                  child: IconButton(
+                    icon: Icon(Icons.tune_rounded, size: 20, color: cs.onSurfaceVariant),
+                    onPressed: () => showToolbarSheet(context, ctl, restricted),
+                  ),
+                ),
                 Container(
                   width: 1,
                   height: 28,
@@ -5037,4 +5288,160 @@ class _RulerOverlayState extends State<_RulerOverlay> {
       },
     );
   }
+}
+
+
+/// 131. Barra laterale per scorrere veloce: trascini la maniglia e vedi la pagina in anteprima.
+class _Scrubber extends StatefulWidget {
+  const _Scrubber({required this.count, required this.current, required this.thumb, required this.onGo});
+  final int count, current;
+  final Widget Function(int index) thumb;
+  final void Function(int index) onGo;
+  @override
+  State<_Scrubber> createState() => _ScrubberState();
+}
+
+class _ScrubberState extends State<_Scrubber> {
+  int? _drag;
+  double _y = 0;
+  double _h = 1;
+  Timer? _jump;
+
+  int _indexAt(double y) => ((y / _h) * (widget.count - 1)).round().clamp(0, widget.count - 1);
+
+  void _update(double y) {
+    final i = _indexAt(y);
+    if (i == _drag) return;
+    setState(() => _drag = i);
+    HapticFeedback.selectionClick();
+    _jump?.cancel();
+    _jump = Timer(const Duration(milliseconds: 160), () => widget.onGo(i));
+  }
+
+  @override
+  void dispose() {
+    _jump?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      const handle = 54.0;
+      _h = math.max(1, c.maxHeight - handle);
+      final idx = _drag ?? widget.current.clamp(0, widget.count - 1);
+      final top = _h * (widget.count <= 1 ? 0 : idx / (widget.count - 1));
+      return SizedBox(
+        width: _drag != null ? 190 : 26,
+        child: Stack(clipBehavior: Clip.none, children: [
+          if (_drag != null)
+            Positioned(
+              right: 34,
+              top: (top - 40).clamp(0.0, math.max(0.0, c.maxHeight - 190)),
+              child: Material(
+                elevation: 6,
+                borderRadius: BorderRadius.circular(12),
+                color: const Color(0xEE1B2A4A),
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    ClipRRect(borderRadius: BorderRadius.circular(6), child: SizedBox(width: 110, child: widget.thumb(idx))),
+                    const SizedBox(height: 6),
+                    Text('Pagina ${idx + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
+            ),
+          Positioned(
+            right: 2,
+            top: top,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragStart: (d) {
+                _y = top;
+                _update(_y);
+              },
+              onVerticalDragUpdate: (d) {
+                _y = (_y + d.delta.dy).clamp(0.0, _h);
+                _update(_y);
+              },
+              onVerticalDragEnd: (_) {
+                final i = _drag;
+                _jump?.cancel();
+                setState(() => _drag = null);
+                if (i != null) widget.onGo(i);
+              },
+              child: Container(
+                width: 22,
+                height: handle,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xCC1B2A4A),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: const Color(0x55D4B47E)),
+                ),
+                child: const Icon(Icons.unfold_more_rounded, size: 16, color: Colors.white),
+              ),
+            ),
+          ),
+        ]),
+      );
+    });
+  }
+}
+
+
+/// Quaderni aperti di recente (schede), con la pagina a cui eri.
+class OpenTabs {
+  static final tabs = ValueNotifier<List<(String, String)>>([]);
+  static final _page = <String, int>{};
+  static bool _loaded = false;
+
+  static Future<void> _load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final st = await Storage.instance.loadSettings();
+      final l = <(String, String)>[];
+      for (final e in (st['openTabs'] as List? ?? const [])) {
+        final m = Map<String, dynamic>.from(e as Map);
+        l.add(('${m['id']}', '${m['t']}'));
+        _page['${m['id']}'] = (m['p'] as num?)?.toInt() ?? 0;
+      }
+      final ids = {for (final n in await Storage.instance.list()) n.id};
+      tabs.value = l.where((t) => ids.contains(t.$1)).toList();
+    } catch (_) {}
+  }
+
+  static Future<void> _save() => Storage.instance.saveSettings({
+        'openTabs': [
+          for (final t in tabs.value) {'id': t.$1, 't': t.$2, 'p': _page[t.$1] ?? 0}
+        ]
+      });
+
+  static Future<void> open(String id, String title) async {
+    await _load();
+    final l = tabs.value.where((t) => t.$1 != id).toList();
+    final at = tabs.value.indexWhere((t) => t.$1 == id);
+    if (at >= 0) {
+      l.insert(at, (id, title));
+    } else {
+      l.add((id, title));
+      if (l.length > 8) l.removeAt(0);
+    }
+    tabs.value = l;
+    await _save();
+  }
+
+  static void close(String id) {
+    tabs.value = tabs.value.where((t) => t.$1 != id).toList();
+    _save();
+  }
+
+  static void setPage(String id, int p) {
+    _page[id] = p;
+    _save();
+  }
+
+  static int pageOf(String id) => _page[id] ?? 0;
 }
