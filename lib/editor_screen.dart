@@ -58,6 +58,8 @@ import 'v33_tools.dart';
 import 'v34_tools.dart';
 import 'report.dart';
 import 'scan_ocr.dart';
+import 'call_side.dart';
+import 'package:image/image.dart' as img;
 
 /// Progetto Claude dedicato all'app, per le modifiche più impegnative.
 const String claudeProjectUrl =
@@ -101,6 +103,11 @@ class _EditorScreenState extends State<EditorScreen> {
   // pausa della registrazione
   int? _recPausedAt;
   int _recPausedMs = 0;
+  // videochiamata affiancata (Windows)
+  CallWindow? _call;
+  bool _callTop = false;
+  SlideWatcher? _slides;
+  int _slideCount = 0;
   int _recSeenPage = -1;
   int _recSeenSince = 0;
   Timer? _recTimer;
@@ -122,6 +129,10 @@ class _EditorScreenState extends State<EditorScreen> {
   List<double> _tops = [];
   List<double> _heights = [];
   double _vh = 0;
+  double _vw = 0;
+  double _contentH = 0;
+  double _contentW = 0;
+  double _minS = 1, _maxS = 6;
 
   // Presentazione, righello, timer di studio
   bool _present = false;
@@ -246,6 +257,8 @@ class _EditorScreenState extends State<EditorScreen> {
     Layers.version.removeListener(_onLayers);
     StudyStats.stop();
     if (_focus) AppPrefs.applySystemUi();
+    _slides?.stop();
+    if (_callTop) CallSide.topmost(false);
     _tc.removeListener(_onTransform);
     _tc.dispose();
     _recTimer?.cancel();
@@ -368,11 +381,23 @@ class _EditorScreenState extends State<EditorScreen> {
                     ctl: ctl, media: _media!, currentPage: _current))),
           ),
           IconButton(
-            tooltip: _recStart == null ? 'Registra nota vocale' : 'Ferma registrazione',
+            tooltip: _recStart == null ? 'Registra nota vocale (Ctrl+Maiusc+R)' : 'Ferma registrazione (Ctrl+Maiusc+R)',
             icon: Icon(_recStart == null ? Icons.mic_none : Icons.stop_circle,
                 color: _recStart == null ? null : Colors.red),
             onPressed: _recStart == null ? _startRecording : _stopRecording,
           ),
+          if (_recStart != null)
+            IconButton(
+              tooltip: _recPausedAt == null ? 'Metti in pausa la registrazione (Ctrl+Maiusc+P)' : 'Riprendi la registrazione (Ctrl+Maiusc+P)',
+              icon: Icon(_recPausedAt == null ? Icons.pause_circle_outline : Icons.play_circle_outline, color: Colors.orange.shade800),
+              onPressed: _recTogglePause,
+            ),
+          if (CallSide.available && _call == null && !widget.restricted)
+            IconButton(
+              tooltip: 'Affianca alla videochiamata (Meet, Zoom, Teams…)',
+              icon: const Icon(Icons.video_call_outlined),
+              onPressed: _joinCall,
+            ),
           if (_recStart != null)
             IconButton(
               tooltip: 'Segna questo momento come importante',
@@ -517,6 +542,39 @@ class _EditorScreenState extends State<EditorScreen> {
           const SingleActivator(LogicalKeyboardKey.escape): () {
             if (_present) _setPresent(false);
           },
+          // PC: zoom, pagine, registrazione, lezione online
+          const SingleActivator(LogicalKeyboardKey.equal, control: true): () => _zoomBy(1.2),
+          const SingleActivator(LogicalKeyboardKey.add, control: true): () => _zoomBy(1.2),
+          const SingleActivator(LogicalKeyboardKey.numpadAdd, control: true): () => _zoomBy(1.2),
+          const SingleActivator(LogicalKeyboardKey.minus, control: true): () => _zoomBy(1 / 1.2),
+          const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true): () => _zoomBy(1 / 1.2),
+          const SingleActivator(LogicalKeyboardKey.digit0, control: true): _zoomReset,
+          const SingleActivator(LogicalKeyboardKey.numpad0, control: true): _zoomReset,
+          const SingleActivator(LogicalKeyboardKey.home, control: true): () => _goToPage(0),
+          const SingleActivator(LogicalKeyboardKey.end, control: true): () => _goToPage(ctl.notebook.pages.length - 1),
+          const SingleActivator(LogicalKeyboardKey.keyG, control: true): _askGoToPage,
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () => _addPage(withTemplate: false),
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true, shift: true): () => _addPage(withTemplate: true),
+          const SingleActivator(LogicalKeyboardKey.keyR, control: true, shift: true): () => _recStart == null ? _startRecording() : _stopRecording(),
+          const SingleActivator(LogicalKeyboardKey.keyP, control: true, shift: true): _recTogglePause,
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true, shift: true): () {
+            if (_recStart != null) _voiceBookmark();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () {
+            if (_call != null) {
+              _grabSlide();
+            } else if (CallSide.available) {
+              _joinCall();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.keyM, control: true, shift: true): () {
+            if (CallSide.available) _call == null ? _joinCall() : _leaveCall();
+          },
+          const SingleActivator(LogicalKeyboardKey.f11): () {
+            if (CallSide.available) CallSide.fullscreen();
+          },
+          const SingleActivator(LogicalKeyboardKey.f1): _shortcutsHelp,
+          const SingleActivator(LogicalKeyboardKey.slash, control: true): _shortcutsHelp,
         },
         child: Focus(
           focusNode: _keys,
@@ -535,6 +593,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     onZoomWin: widget.restricted ? null : _toggleZoomWindow,
                     zoomWinOn: _zoomWin),
               if (!_present) _ContextBar(ctl: ctl),
+              if (_call != null && !_present) _callBar(),
               if (_recStart != null) _recBanner(),
               if (_recall != null && !_present) _recallBanner(),
               if (_conflicts.isNotEmpty && !_present && !widget.restricted) _conflictBanner(),
@@ -758,6 +817,11 @@ class _EditorScreenState extends State<EditorScreen> {
         y += h + _gap;
       }
       final total = y + 80;
+      _contentH = total;
+      _contentW = maxW;
+      _vw = cons.maxWidth;
+      _minS = isBoard ? 0.2 : 1;
+      _maxS = isBoard ? 10 : 6;
       _baseW = baseW;
       _left = left;
       _tops = tops;
@@ -776,7 +840,10 @@ class _EditorScreenState extends State<EditorScreen> {
             minScale: isBoard ? 0.2 : 1,
             maxScale: isBoard ? 10 : 6,
             scaleEnabled: !ctl.lockZoom,
-            child: SizedBox(
+            // dentro il visore: la rotellina arriva qui prima e scorre invece di ingrandire
+            child: Listener(
+              onPointerSignal: _wheel,
+              child: SizedBox(
               width: maxW,
               height: total,
               child: Stack(
@@ -855,6 +922,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   }(),
                 ],
               ),
+            ),
             ),
           ),
           )),
@@ -1934,6 +2002,155 @@ class _EditorScreenState extends State<EditorScreen> {
     try {
       await _player.seek(Duration(milliseconds: ms));
     } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Folio accanto alla videochiamata (Windows)
+
+  Future<void> _joinCall() async {
+    final w = await CallSide.pick(context);
+    if (w == null || !mounted) return;
+    final ok = await CallSide.tile(w.id);
+    setState(() {
+      _call = w;
+      _slides?.stop();
+      _slides = null;
+    });
+    if (!ok) _snack('Non riesco a spostare la finestra: affiancale tu, il resto funziona lo stesso');
+    if (_recStart == null && mounted) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Registro anche la lezione?'),
+          content: const Text('Registro l\'audio della videochiamata: quello che scrivi resta collegato al momento in cui lo hai scritto. '
+              'Puoi mettere in pausa quando vuoi.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Registra')),
+          ],
+        ),
+      );
+      if (go == true && mounted) await _startRecording();
+    }
+  }
+
+  void _leaveCall() {
+    _slides?.stop();
+    if (_callTop) CallSide.topmost(false);
+    setState(() {
+      _call = null;
+      _slides = null;
+      _callTop = false;
+    });
+  }
+
+  Future<void> _callOnTop(bool on) async {
+    await CallSide.topmost(on);
+    setState(() => _callTop = on);
+  }
+
+  /// Cattura la slide dalla finestra della chiamata in una pagina nuova.
+  Future<void> _grabSlide({img.Image? im, bool auto = false}) async {
+    final c = _call;
+    final ctl = _ctl;
+    if (c == null || ctl == null) return;
+    try {
+      im ??= await CallSide.grab(c.id);
+    } catch (_) {
+      im = null;
+    }
+    if (im == null) {
+      if (!auto) _snack('Non vedo la finestra della lezione: è ridotta a icona o chiusa?');
+      return;
+    }
+    _slides?.seen(CallSide.fingerprint(im));
+    final jpg = img.encodeJpg(im, quality: 85);
+    final tmp = await getTemporaryDirectory();
+    final f = File('${tmp.path}/slide_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    await f.writeAsBytes(jpg);
+    final name = await Storage.instance.addMedia(ctl.notebook.id, f.path, 'img');
+    final at = _current.clamp(0, ctl.notebook.pages.length - 1);
+    ctl.insertBlankPage(at, template: PageTemplate.lines, paper: 0xFFFFFFFF);
+    final page = ctl.notebook.pages[at + 1];
+    final w = page.w * 0.92;
+    final h = w * im.height / im.width;
+    ctl.addItem(page, PageItem(id: newId(), kind: 'image', x: (page.w - w) / 2, y: 24, w: w, h: math.min(h, page.h * 0.6), file: name));
+    _slideCount++;
+    if (_recStart != null) _recMarks.add({'t': _recPos(), 'k': 'slide', 'p': page.id});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tops.length > at + 1) _goToPage(at + 1);
+    });
+    _snack(auto ? 'Slide nuova aggiunta (pagina ${at + 2})' : 'Slide aggiunta: scrivi pure sotto');
+  }
+
+  Future<void> _autoSlides(bool on) async {
+    final c = _call;
+    if (c == null) return;
+    if (!on) {
+      _slides?.stop();
+      setState(() {});
+      return;
+    }
+    _slides ??= SlideWatcher(c.id, (im) => _grabSlide(im: im, auto: true));
+    List<int>? cur;
+    try {
+      final im = await CallSide.grab(c.id);
+      if (im != null) cur = CallSide.fingerprint(im);
+    } catch (_) {}
+    _slides!.start(current: cur);
+    setState(() {});
+    _snack('Quando cambia la slide la aggiungo io in una pagina nuova');
+  }
+
+  Widget _callBar() {
+    final c = _call!;
+    final auto = _slides?.running == true;
+    return Material(
+      color: const Color(0xFFE8F5E9),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(children: [
+          Icon(Icons.video_call_rounded, color: Colors.green.shade800, size: 18),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 220),
+            child: Text(c.app ?? c.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 8),
+          TextButton.icon(
+            onPressed: () => _grabSlide(),
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+            label: Text(_slideCount == 0 ? 'Cattura slide (Ctrl+Maiusc+S)' : 'Cattura slide ($_slideCount)'),
+          ),
+          FilterChip(
+            label: const Text('Slide automatiche'),
+            selected: auto,
+            onSelected: _autoSlides,
+          ),
+          const SizedBox(width: 6),
+          FilterChip(
+            label: const Text('Folio sempre davanti'),
+            selected: _callTop,
+            onSelected: _callOnTop,
+          ),
+          IconButton(
+            tooltip: 'Riaffianca le finestre',
+            icon: const Icon(Icons.vertical_split_rounded),
+            onPressed: () => CallSide.tile(c.id),
+          ),
+          if (_recStart == null)
+            TextButton.icon(onPressed: _startRecording, icon: const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16), label: const Text('Registra'))
+          else
+            TextButton.icon(
+              onPressed: _recTogglePause,
+              icon: Icon(_recPausedAt == null ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 18),
+              label: Text(_recPausedAt == null ? 'Pausa (Ctrl+Maiusc+P)' : 'Riprendi (Ctrl+Maiusc+P)'),
+            ),
+          IconButton(tooltip: 'Chiudi il collegamento', icon: const Icon(Icons.close_rounded), onPressed: _leaveCall),
+        ]),
+      ),
+    );
   }
 
   /// Punto della registrazione (ms di audio), senza le pause.
@@ -3357,6 +3574,114 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Mouse e tastiera sul PC
+
+  /// Rotellina: scorre le pagine (non ingrandisce); Ctrl+rotellina ingrandisce
+  /// dove c'è il puntatore; Maiusc+rotellina scorre in orizzontale.
+  void _wheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent) return;
+    if (e.kind == PointerDeviceKind.trackpad) return; // il touchpad lo gestisce già bene
+    GestureBinding.instance.pointerSignalResolver.register(e, (ev) {
+      final se = ev as PointerScrollEvent;
+      final box = _viewerKey.currentContext?.findRenderObject() as RenderBox?;
+      final local = box?.globalToLocal(se.position) ?? se.localPosition;
+      if (HardwareKeyboard.instance.isControlPressed) {
+        _zoomBy(se.scrollDelta.dy < 0 ? 1.15 : 1 / 1.15, focal: local);
+        return;
+      }
+      var dx = se.scrollDelta.dx, dy = se.scrollDelta.dy;
+      if (HardwareKeyboard.instance.isShiftPressed && dx == 0) {
+        dx = dy;
+        dy = 0;
+      }
+      _panBy(-dx, -dy);
+    });
+  }
+
+  void _panBy(double dx, double dy) {
+    final m = _tc.value.clone();
+    final s = m.getMaxScaleOnAxis();
+    var tx = m.getTranslation().x + dx, ty = m.getTranslation().y + dy;
+    final contentW = _contentW * s;
+    final contentH = _contentH * s;
+    tx = contentW <= _vw ? 0 : tx.clamp(_vw - contentW, 0.0).toDouble();
+    ty = contentH <= _vh ? 0 : ty.clamp(_vh - contentH, 0.0).toDouble();
+    m.setTranslationRaw(tx, ty, 0);
+    _tc.value = m;
+  }
+
+  void _zoomBy(double f, {Offset? focal}) {
+    if (_ctl?.lockZoom == true) return;
+    final m = _tc.value;
+    final s = m.getMaxScaleOnAxis();
+    final ns = (s * f).clamp(_minS, _maxS).toDouble();
+    if ((ns - s).abs() < 1e-4) return;
+    final k = ns / s;
+    final p = focal ?? Offset(_vw / 2, _vh / 3);
+    final t = m.getTranslation();
+    final n = Matrix4.identity()
+      ..translate(p.dx - (p.dx - t.x) * k, p.dy - (p.dy - t.y) * k)
+      ..scale(ns);
+    _tc.value = n;
+    _panBy(0, 0);
+  }
+
+  void _zoomReset() {
+    final m = _tc.value;
+    final s = m.getMaxScaleOnAxis();
+    final top = -m.getTranslation().y / s;
+    _tc.value = Matrix4.identity()..translate(0.0, -top);
+    _panBy(0, 0);
+  }
+
+  void _shortcutsHelp() {
+    const rows = [
+      ('Rotellina', 'Scorri le pagine'),
+      ('Ctrl + rotellina', 'Ingrandisci o riduci dove c\'è il mouse'),
+      ('Maiusc + rotellina', 'Scorri in orizzontale'),
+      ('Ctrl + / Ctrl − / Ctrl 0', 'Zoom avanti, indietro, 100%'),
+      ('Pag↑ / Pag↓ · Alt ← / Alt →', 'Pagina precedente / successiva'),
+      ('Ctrl Home / Ctrl Fine', 'Prima / ultima pagina'),
+      ('Ctrl G', 'Vai alla pagina…'),
+      ('Ctrl N / Ctrl Maiusc N', 'Pagina nuova / con modello'),
+      ('Ctrl Z / Ctrl Y', 'Annulla / ripeti'),
+      ('Spazio', 'Mano (sposta la pagina)'),
+      ('M', 'Miniature delle pagine'),
+      ('Ctrl Maiusc R', 'Avvia / ferma registrazione'),
+      ('Ctrl Maiusc P', 'Pausa / riprendi registrazione'),
+      ('Ctrl Maiusc B', 'Segna il momento importante'),
+      ('Ctrl Maiusc M', 'Affianca alla videochiamata / scollega'),
+      ('Ctrl Maiusc S', 'Cattura la slide della videochiamata'),
+      ('F11', 'Schermo intero'),
+      ('F1 · Ctrl /', 'Questo elenco'),
+    ];
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tasti rapidi sul PC'),
+        content: SizedBox(
+          width: 460,
+          child: ListView(shrinkWrap: true, children: [
+            for (final r in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  SizedBox(width: 190, child: Text(r.$1, style: const TextStyle(fontWeight: FontWeight.w600))),
+                  Expanded(child: Text(r.$2)),
+                ]),
+              ),
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Le lettere degli strumenti (penna, gomma…) si cambiano in Impostazioni penna.', style: TextStyle(fontSize: 12)),
+            ),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Chiudi'))],
+      ),
+    );
+  }
+
   void _goToPage(int i) {
     if (_pageMode) {
       final n = _ctl!.notebook.pages.length;
@@ -4225,6 +4550,7 @@ class _EditorScreenState extends State<EditorScreen> {
             ('recall', Icons.psychology_alt_outlined, 'Riscrivi questa pagina a memoria'),
             if (AnestesiaLink.available) ('anest', Icons.medication_outlined, 'Apri l\'app Anestesia (calcolo dosi)'),
             ('report', Icons.bug_report_outlined, 'Segnala un problema'),
+            if (CallSide.available) ('call', Icons.video_call_rounded, 'Affianca alla videochiamata (Meet, Zoom, Teams…)'),
             if (Platform.isWindows) ('snip', Icons.screenshot_monitor_outlined, 'Ritaglio dello schermo nella pagina'),
             if (nb.isShared) ('chat', Icons.chat_bubble_outline, 'Chat del quaderno'),
           ])
@@ -4395,6 +4721,9 @@ class _EditorScreenState extends State<EditorScreen> {
         break;
       case 'calc':
         await QuickCalc.show(context);
+        break;
+      case 'call':
+        await _joinCall();
         break;
       case 'snip':
         _snack('Seleziona la zona dello schermo da ritagliare');
