@@ -98,6 +98,9 @@ class _EditorScreenState extends State<EditorScreen> {
   List<Map<String, dynamic>> _conflicts = const [];
   // 133/134. Momenti segnati durante la registrazione
   final List<Map<String, dynamic>> _recMarks = [];
+  // pausa della registrazione
+  int? _recPausedAt;
+  int _recPausedMs = 0;
   int _recSeenPage = -1;
   int _recSeenSince = 0;
   Timer? _recTimer;
@@ -1915,6 +1918,7 @@ class _EditorScreenState extends State<EditorScreen> {
         if (it.kind != 'audio' || it.marks.isEmpty) continue;
         final pageMarks = it.marks.where((m) => m['k'] == 'page').length;
         for (final m in it.marks) {
+          if (m['k'] != 'q' && m['k'] != 'page') continue;
           final isQ = m['k'] == 'q';
           // una sola slide per tutta la lezione: niente segni inutili
           if (!isQ && pageMarks < 2) continue;
@@ -1932,8 +1936,46 @@ class _EditorScreenState extends State<EditorScreen> {
     } catch (_) {}
   }
 
+  /// Punto della registrazione (ms di audio), senza le pause.
+  int _recPos() {
+    final st = _recStart;
+    if (st == null) return 0;
+    final now = _recPausedAt ?? DateTime.now().millisecondsSinceEpoch;
+    return math.max(0, now - st - _recPausedMs);
+  }
+
+  Future<void> _recTogglePause() async {
+    if (_recStart == null) return;
+    try {
+      if (_recPausedAt == null) {
+        if (_recSystem) {
+          await SystemAudio.pause();
+        } else {
+          await _recorder.pause();
+        }
+        setState(() => _recPausedAt = DateTime.now().millisecondsSinceEpoch);
+      } else {
+        if (_recSystem) {
+          await SystemAudio.resume();
+        } else {
+          await _recorder.resume();
+        }
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final d = now - _recPausedAt!;
+        final at = _recPos();
+        _recPausedMs += d;
+        _recMarks.add({'t': at, 'k': 'pause', 'd': d});
+        setState(() => _recPausedAt = null);
+      }
+    } catch (e) {
+      _snack('Pausa non riuscita: $e');
+    }
+  }
+
   void _recMarksStart() {
     _recMarks.clear();
+    _recPausedAt = null;
+    _recPausedMs = 0;
     final pages = _ctl!.notebook.pages;
     _recSeenPage = _current;
     _recSeenSince = DateTime.now().millisecondsSinceEpoch;
@@ -1951,11 +1993,11 @@ class _EditorScreenState extends State<EditorScreen> {
       _recSeenSince = now;
       return;
     }
-    if (now - _recSeenSince < 2000) return;
+    if (now - _recSeenSince < 2000 || _recPausedAt != null) return;
     final pages = ctl.notebook.pages;
     final pid = pages[_current.clamp(0, pages.length - 1)].id;
     final lastPage = _recMarks.lastWhere((m) => m['k'] == 'page', orElse: () => const {})['p'];
-    if (lastPage != pid) _recMarks.add({'t': math.max(0, _recSeenSince - start), 'k': 'page', 'p': pid});
+    if (lastPage != pid) _recMarks.add({'t': math.max(0, _recPos() - (now - _recSeenSince)), 'k': 'page', 'p': pid});
   }
 
   /// 134. "Non ho capito": segna il momento; nel riassunto c'è la spiegazione di quel punto.
@@ -1963,7 +2005,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final start = _recStart;
     final ctl = _ctl;
     if (start == null || ctl == null) return;
-    final t = DateTime.now().millisecondsSinceEpoch - start;
+    final t = _recPos();
     final pages = ctl.notebook.pages;
     _recMarks.add({'t': math.max(0, t - 15000), 'k': 'q', 'p': pages[_current.clamp(0, pages.length - 1)].id});
     HapticFeedback.mediumImpact();
@@ -1981,6 +2023,8 @@ class _EditorScreenState extends State<EditorScreen> {
   Future<void> _stopRecording() async {
     final start = _recStart, file = _recFile;
     _recTimer?.cancel();
+    // fermata mentre era in pausa: la pausa finale non entra nella registrazione
+    final dur0 = _recPos();
     if (_recSystem) {
       _recSystem = false;
       try {
@@ -1994,7 +2038,9 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     PaperFeel.muted = false;
     if (start == null || file == null) return;
-    final dur = DateTime.now().millisecondsSinceEpoch - start;
+    final dur = dur0;
+    _recPausedAt = null;
+    _recPausedMs = 0;
     final ctl = _ctl!;
     final page = ctl.notebook.pages[(_recPage ?? _current).clamp(0, ctl.notebook.pages.length - 1)];
     final n = page.items.where((i) => i.kind == 'audio').length;
@@ -2022,21 +2068,24 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _recBanner() {
-    final secs = ((DateTime.now().millisecondsSinceEpoch - (_recStart ?? 0)) / 1000).floor();
+    final secs = _recPos() ~/ 1000;
+    final paused = _recPausedAt != null;
     return Material(
-      color: const Color(0xFFFFEBEE),
+      color: paused ? const Color(0xFFFFF3CD) : const Color(0xFFFFEBEE),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(
           children: [
-            const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
+            Icon(paused ? Icons.pause_circle_filled : Icons.fiber_manual_record, color: paused ? Colors.orange : Colors.red, size: 16),
             const SizedBox(width: 8),
-            Text('Registrazione ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}',
+            Text('${paused ? 'In pausa' : 'Registrazione'} ${_fmtMs(secs * 1000)}',
                 style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600)),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                  _recSystem
+                  paused
+                      ? 'Quello che succede adesso non viene registrato'
+                      : _recSystem
                       ? 'Audio del computer: scrivi pure, i tratti restano collegati'
                       : (Platform.isAndroid
                           ? 'Solo microfono (Android non permette di registrare Zoom/Meet): scrivi pure'
@@ -2045,11 +2094,16 @@ class _EditorScreenState extends State<EditorScreen> {
                   style: TextStyle(color: Colors.black54)),
             ),
             TextButton.icon(
-              onPressed: _recDidntGet,
+              onPressed: paused ? null : _recDidntGet,
               icon: const Icon(Icons.help_outline_rounded, size: 18),
               label: Text(_recMarks.where((m) => m['k'] == 'q').isEmpty
                   ? 'Non ho capito'
                   : 'Non ho capito (${_recMarks.where((m) => m['k'] == 'q').length})'),
+            ),
+            IconButton(
+              tooltip: paused ? 'Riprendi la registrazione' : 'Metti in pausa',
+              icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, color: Colors.black87),
+              onPressed: _recTogglePause,
             ),
             TextButton(onPressed: _stopRecording, child: const Text('Stop')),
           ],
@@ -2084,7 +2138,16 @@ class _EditorScreenState extends State<EditorScreen> {
         }
       }
       setState(() => _pos = d);
-      _ctl!.playback.value = PlaybackState(it.st, it.st + it.duration, it.st + d.inMilliseconds);
+      // con le pause: il tempo "vero" in cui hai scritto è più avanti dell'audio
+      final ms = d.inMilliseconds;
+      var before = 0, total = 0;
+      for (final m in it.marks) {
+        if (m['k'] != 'pause') continue;
+        final pd = (m['d'] as num).toInt();
+        total += pd;
+        if ((m['t'] as num) <= ms) before += pd;
+      }
+      _ctl!.playback.value = PlaybackState(it.st, it.st + it.duration + total, it.st + ms + before);
     });
     _doneSub = _player.onPlayerComplete.listen((_) {
       if (!mounted) return;
@@ -4118,7 +4181,7 @@ class _EditorScreenState extends State<EditorScreen> {
   void _voiceBookmark() {
     final ctl = _ctl!;
     final page = _currentPage;
-    final s = (DateTime.now().millisecondsSinceEpoch - _recStart!) ~/ 1000;
+    final s = _recPos() ~/ 1000;
     final n = page.items.where((i) => i.id.startsWith('mark_')).length;
     ctl.addItem(
         page,

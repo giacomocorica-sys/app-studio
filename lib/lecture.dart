@@ -49,6 +49,9 @@ class SystemAudio {
     await _ch.invokeMethod('start', {'sys': _sys, if (_mic != null) 'mic': _mic});
   }
 
+  static Future<void> pause() => _ch.invokeMethod('pause');
+  static Future<void> resume() => _ch.invokeMethod('resume');
+
   /// Ferma e unisce i due flussi in un unico WAV. Ritorna un eventuale avviso.
   static Future<String?> stop() async {
     final r = Map<String, dynamic>.from(await _ch.invokeMethod<Map>('stop') ?? {});

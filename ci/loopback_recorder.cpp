@@ -96,6 +96,7 @@ class Resampler {
 struct Capture {
   std::thread thread;
   std::atomic<bool> stop{false};
+  std::atomic<bool> paused{false};
   std::wstring path;
   bool loopback = false;
   std::string error;
@@ -132,8 +133,31 @@ void Run(Capture* c) {
     rs.Init((int)fmt->nSamplesPerSec);
     client->Start();
     auto t0 = std::chrono::steady_clock::now();
+    double pausedSecs = 0;
+    bool wasPaused = false;
+    auto pauseStart = t0;
     while (!c->stop) {
       Sleep(15);
+      // In pausa: butto via quello che arriva e non conto il tempo
+      if (c->paused) {
+        if (!wasPaused) {
+          wasPaused = true;
+          pauseStart = std::chrono::steady_clock::now();
+        }
+        UINT32 pk = 0;
+        while (SUCCEEDED(cap->GetNextPacketSize(&pk)) && pk > 0) {
+          BYTE* d = nullptr;
+          UINT32 fr = 0;
+          DWORD f2 = 0;
+          if (FAILED(cap->GetBuffer(&d, &fr, &f2, nullptr, nullptr))) break;
+          cap->ReleaseBuffer(fr);
+        }
+        continue;
+      }
+      if (wasPaused) {
+        wasPaused = false;
+        pausedSecs += std::chrono::duration<double>(std::chrono::steady_clock::now() - pauseStart).count();
+      }
       UINT32 packet = 0;
       while (SUCCEEDED(cap->GetNextPacketSize(&packet)) && packet > 0) {
         BYTE* data = nullptr;
@@ -159,7 +183,7 @@ void Run(Capture* c) {
       }
       // Se nessuna app suona, Windows non manda dati: riempio di silenzio
       // così la durata resta uguale al tempo reale (e agli appunti).
-      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() - pausedSecs;
       const size_t want = (size_t)(secs * kOutRate);
       if (want > wav.samples() + kOutRate / 5) {
         std::vector<int16_t> zeros(want - wav.samples() - kOutRate / 10, 0);
@@ -220,6 +244,13 @@ void RegisterLoopbackRecorder(flutter::BinaryMessenger* messenger) {
             g_mic = std::make_unique<Capture>();
             g_mic->path = Wide(mic);
             g_mic->thread = std::thread(Run, g_mic.get());
+          }
+          return result->Success(EncodableValue(true));
+        }
+        if (method == "pause" || method == "resume") {
+          const bool p = method == "pause";
+          for (auto* c : {g_sys.get(), g_mic.get()}) {
+            if (c) c->paused = p;
           }
           return result->Success(EncodableValue(true));
         }
